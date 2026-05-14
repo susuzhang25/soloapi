@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.adapters.anthropic_adapter import AnthropicAdapter
-from app.core.auth import verify_gateway_key
+from app.core.auth import Principal, verify_gateway_key
 from app.core.logger import get_logger
 from app.core.rate_limit import get_client_key, get_rate_limit_manager
 from app.core.router import ClientType

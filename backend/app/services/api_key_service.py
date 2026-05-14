@@ -56,6 +56,8 @@ class ApiKeyService:
             name=data.name,
             key_hash=key_hash,
             key_prefix=key_prefix,
+            user_id=data.user_id,
+            tags=data.tags,
             expires_at=data.expires_at,
             rate_limit_per_minute=data.rate_limit_per_minute,
             daily_limit_usd=data.daily_limit_usd,
@@ -114,6 +116,7 @@ class ApiKeyService:
         row_dict = {
             "id": ak.id,
             "provider_id": ak.provider_id,
+            "user_id": ak.user_id,
             "name": ak.name,
             "key_prefix": ak.key_prefix,
             "is_active": ak.is_active,
