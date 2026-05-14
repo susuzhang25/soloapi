@@ -1,8 +1,4 @@
-"""
-Session Service（会话管理）
-- 为多轮对话维护会话 ID
-- 可选：持久化会话上下文到数据库 cache 表
-"""
+"""Session Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -30,9 +26,9 @@ class SessionData:
 
 
 class SessionService:
-    """内存会话管理（TTL = 1 小时，到期自动清理）"""
+    """SessionService implementation."""
 
-    TTL = 3600  # 秒
+    TTL = 3600  # Internal implementation note.
 
     def __init__(self) -> None:
         self._sessions: dict[str, SessionData] = {}
@@ -68,7 +64,7 @@ class SessionService:
             self._sessions.pop(session_id, None)
 
     async def cleanup_expired(self) -> int:
-        """清理过期会话，返回清理数量"""
+        """cleanup expired helper."""
         now = time.time()
         async with self._lock:
             expired = [
@@ -83,9 +79,9 @@ class SessionService:
         return len(expired)
 
     async def run_cleanup_loop(self) -> None:
-        """后台定期清理"""
+        """run cleanup loop helper."""
         while True:
-            await asyncio.sleep(600)  # 每 10 分钟
+            await asyncio.sleep(600)  # Internal implementation note.
             await self.cleanup_expired()
 
 

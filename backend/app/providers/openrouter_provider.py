@@ -1,8 +1,4 @@
-"""
-OpenRouter Provider
-OpenRouter 提供统一 OpenAI 兼容接口，支持数百种模型
-复用 OpenAIProvider，添加 OpenRouter 特定请求头
-"""
+"""Openrouter Provider module."""
 from __future__ import annotations
 
 from app.models.provider import Provider
@@ -12,7 +8,7 @@ OPENROUTER_API_BASE = "https://openrouter.ai/api"
 
 
 class OpenRouterProvider(OpenAIProvider):
-    """OpenRouter 聚合路由（OpenAI 兼容协议）"""
+    """OpenRouterProvider implementation."""
 
     def __init__(self, provider: Provider) -> None:
         super().__init__(provider)
@@ -21,7 +17,7 @@ class OpenRouterProvider(OpenAIProvider):
 
     def _merged_headers(self) -> dict[str, str]:
         headers = super()._merged_headers()
-        # OpenRouter 推荐携带 HTTP-Referer 和 X-Title
+        # Internal implementation note.
         config = self.provider.config or {}
         if site_url := config.get("site_url", ""):
             headers["HTTP-Referer"] = site_url

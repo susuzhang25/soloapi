@@ -1,14 +1,4 @@
-"""
-模型级健康检查服务
-
-对每个供应商的每个 supported_models 发送轻量探测请求（"Say pong"，max_tokens=5），
-结果写入 provider_model_health 表。
-
-调用频率：
-  - 默认后台循环每 model_health_check_interval 秒（默认 300）检查一次全量
-  - 支持 per-provider config JSON 覆盖：{"model_health_check_interval": 120}
-  - 管理 API 可随时触发立即检查
-"""
+"""Model Health Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -43,17 +33,15 @@ def init_model_health_service() -> "ModelHealthService":
 # ─────────────────────────────────────────────────────────────────────────────
 
 class ModelHealthService:
-    """
-    检查各供应商每个模型是否可用，结果持久化到 provider_model_health 表。
-    """
+    """ModelHealthService implementation."""
 
     def __init__(self) -> None:
         pass
 
-    # ── 公共接口 ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def check_all(self, triggered_by: str = "auto") -> dict:
-        """检查所有启用供应商的全部模型，返回汇总结果"""
+        """check all helper."""
         from app.services.provider_pool import get_pool
 
         pool = get_pool()
@@ -92,7 +80,7 @@ class ModelHealthService:
         return {"total_ok": total_ok, "total_fail": total_fail, "providers": results}
 
     async def check_provider(self, provider_id: str, triggered_by: str = "manual") -> dict:
-        """检查单个供应商的所有模型，返回 {model_id: {...}} 字典"""
+        """check provider helper."""
         from app.services.provider_pool import get_pool
 
         pool = get_pool()
@@ -105,7 +93,7 @@ class ModelHealthService:
         return await self._check_provider_models(provider_id, triggered_by)
 
     async def get_health(self, provider_id: Optional[str] = None) -> list[dict]:
-        """查询数据库中最新的模型健康状态"""
+        """get health helper."""
         if provider_id:
             sql = text(
                 "SELECT * FROM provider_model_health WHERE provider_id = :provider_id"
@@ -122,7 +110,7 @@ class ModelHealthService:
         return [dict(r) for r in rows]
 
     async def get_broken(self) -> list[dict]:
-        """只返回 is_healthy=0 的记录"""
+        """get broken helper."""
         sql = text(
             "SELECT * FROM provider_model_health"
             " WHERE is_healthy = 0"
@@ -133,14 +121,14 @@ class ModelHealthService:
             rows = result.mappings().all()
         return [dict(r) for r in rows]
 
-    # ── 后台循环 ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def run_loop(self) -> None:
-        """后台定期检查循环，启动时立即做一次全量检查"""
+        """run loop helper."""
         settings = get_settings()
         default_interval = settings.model_health_check_interval
 
-        # 服务启动后稍等 30 秒再做首次检查，避免和 provider pool 初始化竞争
+        # Internal implementation note.
         await asyncio.sleep(30)
 
         while True:
@@ -151,12 +139,12 @@ class ModelHealthService:
 
             await asyncio.sleep(default_interval)
 
-    # ── 内部实现 ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def _check_provider_models(
         self, provider_id: str, triggered_by: str
     ) -> dict[str, dict]:
-        """对单个供应商的所有模型并发探测，写库并返回结果"""
+        """ check provider models helper."""
         from app.services.provider_pool import get_pool
 
         pool = get_pool()
@@ -164,7 +152,7 @@ class ModelHealthService:
         if not provider:
             return {}
 
-        # 支持 per-provider 超时覆盖
+        # Internal implementation note.
         settings = get_settings()
         timeout = provider.config.get("model_health_check_timeout", settings.model_health_check_timeout)
 
@@ -181,18 +169,19 @@ class ModelHealthService:
             else:
                 results[model] = probe
 
-        # 批量写入数据库
+        # Internal implementation note.
         now = int(time.time())
         upsert_sql = text("""
             INSERT INTO provider_model_health
-                (provider_id, model_id, is_healthy, error_message, latency_ms, last_check_at, checked_by)
-            VALUES (:provider_id, :model_id, :is_healthy, :error_message, :latency_ms, :last_check_at, :checked_by)
+                (provider_id, model_id, is_healthy, error_message, latency_ms, last_check_at, checked_by, updated_at)
+            VALUES (:provider_id, :model_id, :is_healthy, :error_message, :latency_ms, :last_check_at, :checked_by, :updated_at)
             ON CONFLICT(provider_id, model_id) DO UPDATE SET
                 is_healthy    = excluded.is_healthy,
                 error_message = excluded.error_message,
                 latency_ms    = excluded.latency_ms,
                 last_check_at = excluded.last_check_at,
-                checked_by    = excluded.checked_by
+                checked_by    = excluded.checked_by,
+                updated_at    = excluded.updated_at
         """)
         async with get_session() as session:
             for model, v in results.items():
@@ -204,10 +193,11 @@ class ModelHealthService:
                     "latency_ms": v.get("latency_ms"),
                     "last_check_at": now,
                     "checked_by": triggered_by,
+                    "updated_at": now,
                 })
             await session.commit()
 
-        # 日志摘要
+        # Internal implementation note.
         ok_count = sum(1 for v in results.values() if v["healthy"])
         logger.info(
             "model_health_checked",
@@ -222,7 +212,7 @@ class ModelHealthService:
     async def _probe_model(
         self, provider_id: str, model: str, timeout: int
     ) -> dict:
-        """向指定模型发送极简测试请求，返回 {healthy, latency_ms, error}"""
+        """ probe model helper."""
         from app.services.provider_pool import get_pool
 
         pool = get_pool()
@@ -236,7 +226,7 @@ class ModelHealthService:
 
         start = time.monotonic()
         try:
-            # 直接调用指定 provider，不走故障转移
+            # Internal implementation note.
             await asyncio.wait_for(
                 pool.execute(req, provider_id=provider_id),
                 timeout=timeout,
@@ -249,8 +239,8 @@ class ModelHealthService:
             latency_ms = int((time.monotonic() - start) * 1000)
             return {"healthy": False, "latency_ms": latency_ms, "error": str(e)}
 
-    # ── 数据库初始化（确保旧库兼容）────────────────────────────────────────────
+    # Internal implementation note.
 
     async def ensure_table(self) -> None:
-        """幂等建表，兼容已存在的旧数据库（表由 create_all_tables 管理）"""
+        """ensure table helper."""
         pass  # Tables are now managed by SQLModel metadata via create_all_tables()

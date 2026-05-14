@@ -1,15 +1,4 @@
-"""
-Anthropic Provider
-直接调用 Anthropic API（Claude Plan）
-
-架构：LiteLLM Adapter 模式
-  UnifiedRequest
-    → llms.utils.unified_to_openai()  → OpenAI 标准 dict
-    → AnthropicConfig.transform_request()  → Anthropic /v1/messages 格式
-    → HTTP POST
-    → AnthropicConfig.transform_response() → OpenAI 标准 dict
-    → llms.utils.openai_to_unified()  → UnifiedResponse
-"""
+"""Anthropic Provider module."""
 from __future__ import annotations
 
 import time
@@ -32,7 +21,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 
 
 class AnthropicProvider(BaseProvider):
-    """调用官方 Anthropic API（AnthropicConfig 负责格式转换）"""
+    """AnthropicProvider implementation."""
 
     _config = AnthropicConfig()
 
@@ -40,7 +29,7 @@ class AnthropicProvider(BaseProvider):
         super().__init__(provider)
         self._base = self.base_url or ANTHROPIC_API_BASE
         settings = get_settings()
-        # 复用连接池，避免每次请求创建客户端导致 TLS/连接握手开销。
+        # Internal implementation note.
         limits = httpx.Limits(
             max_connections=200,
             max_keepalive_connections=64,
@@ -62,7 +51,7 @@ class AnthropicProvider(BaseProvider):
             http2=True,
         )
 
-    # ── 内部工具 ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     def _build_headers(self) -> dict[str, str]:
         return {
@@ -91,7 +80,7 @@ class AnthropicProvider(BaseProvider):
 
         latency_ms = int((time.monotonic() - start) * 1000)
 
-        # Anthropic 响应 → OpenAI dict → UnifiedResponse
+        # Internal implementation note.
         openai_resp = self._config.transform_response(data)
         return openai_to_unified(openai_resp, request, latency_ms, self.provider_id)
 

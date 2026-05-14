@@ -1,6 +1,4 @@
-"""
-统一内部请求/响应模型 + RequestLog SQLModel 表模型
-"""
+"""Request Log module."""
 from __future__ import annotations
 
 import time
@@ -11,10 +9,10 @@ from pydantic import BaseModel, Field
 from sqlmodel import SQLModel as _SQLModel, Field as _Field
 
 
-# ── 统一内部消息格式 ──────────────────────────────────────────────────────────
+# Internal implementation note.
 
 class ContentBlock(BaseModel):
-    """Anthropic 风格的内容块"""
+    """ContentBlock implementation."""
     type: str  # "text" | "image" | "tool_use" | "tool_result"
     text: Optional[str] = None
     # image
@@ -33,7 +31,7 @@ class Message(BaseModel):
     content: Union[str, list[ContentBlock]]
 
     def text_content(self) -> str:
-        """提取纯文本内容"""
+        """text content helper."""
         if isinstance(self.content, str):
             return self.content
         parts = []
@@ -50,7 +48,7 @@ class ToolDefinition(BaseModel):
 
 
 class UnifiedRequest(BaseModel):
-    """网关内部统一请求格式（基于 Anthropic 格式扩展）"""
+    """UnifiedRequest implementation."""
     model: str
     messages: list[Message]
     system: Optional[str] = None
@@ -64,10 +62,10 @@ class UnifiedRequest(BaseModel):
     stop_sequences: Optional[list[str]] = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    # 网关内部字段
+    # Internal implementation note.
     request_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     client_type: Optional[str] = None  # "anthropic" | "openai" | "gemini"
-    original_model: Optional[str] = None  # 原始请求模型名
+    original_model: Optional[str] = None  # Internal implementation note.
 
 
 class TokenUsage(BaseModel):
@@ -82,7 +80,7 @@ class TokenUsage(BaseModel):
 
 
 class UnifiedResponse(BaseModel):
-    """网关内部统一响应格式"""
+    """UnifiedResponse implementation."""
     id: str = Field(default_factory=lambda: f"msg_{uuid.uuid4().hex[:24]}")
     model: str
     role: str = "assistant"
@@ -105,7 +103,7 @@ class UnifiedResponse(BaseModel):
 
 
 class StreamChunk(BaseModel):
-    """流式传输块"""
+    """StreamChunk implementation."""
     type: str  # "message_start" | "content_block_delta" | "message_delta" | "message_stop"
     index: Optional[int] = None
     delta: Optional[dict[str, Any]] = None
@@ -113,10 +111,10 @@ class StreamChunk(BaseModel):
     message: Optional[dict[str, Any]] = None
 
 
-# ── RequestLog 数据库表模型 ───────────────────────────────────────────────────
+# Internal implementation note.
 
 class RequestLog(_SQLModel, table=True):
-    """请求日志，对应 request_logs 表"""
+    """RequestLog implementation."""
     __tablename__ = "request_logs"
 
     id: Optional[int] = _Field(default=None, primary_key=True)
@@ -151,10 +149,10 @@ class RequestLog(_SQLModel, table=True):
     completed_at: Optional[int] = None
 
 
-# ── RequestLog 写入 Schema（Pydantic，供 MetricsService 使用）────────────────
+# Internal implementation note.
 
 class RequestLogCreate(BaseModel):
-    """创建请求日志"""
+    """RequestLogCreate implementation."""
     request_id: str
     provider_id: Optional[str] = None
     endpoint_id: Optional[int] = None

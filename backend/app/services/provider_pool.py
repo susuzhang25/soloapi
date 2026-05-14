@@ -1,13 +1,9 @@
-"""
-Provider Pool（Provider 调度层）
-- 从数据库加载所有启用的 Provider
-- 根据 app_type / model 匹配候选列表
-- 结合 FailoverManager 选出可用 Provider
-- 提供 execute() 方法：自动故障转移发起请求
-"""
+"""Provider pool scheduling logic."""
 from __future__ import annotations
 
 import asyncio
+import time as _time
+from dataclasses import dataclass, field as dc_field
 from typing import AsyncGenerator, Optional
 
 import httpx
@@ -23,9 +19,26 @@ from app.providers.base import BaseProvider
 
 logger = get_logger(__name__)
 
+POOL_TTL_SECONDS = 300  # Provider pool scheduling logic.
+
+
+@dataclass
+class ModelPoolEntry:
+    """ModelPoolEntry implementation."""
+    model_key: str
+    candidates: list  # Provider pool scheduling logic.
+    last_used_at: float = dc_field(default_factory=_time.monotonic)
+
+    def is_warm(self, ttl: int = POOL_TTL_SECONDS) -> bool:
+        """is warm helper."""
+        return _time.monotonic() - self.last_used_at < ttl
+
+    def touch(self) -> None:
+        self.last_used_at = _time.monotonic()
+
 
 def _make_provider(p: Provider) -> BaseProvider:
-    """根据 provider_type 实例化对应的 Provider 客户端"""
+    """ make provider helper."""
     from app.providers.anthropic_provider import AnthropicProvider
     from app.providers.gemini_provider import GeminiProvider
     from app.providers.newapi_provider import NewAPIProvider
@@ -43,12 +56,12 @@ def _make_provider(p: Provider) -> BaseProvider:
         return NewAPIProvider(p)
     if "openrouter" in name:
         return OpenRouterProvider(p)
-    # 默认 OpenAI 兼容
+    # Provider pool scheduling logic.
     return OpenAIProvider(p)
 
 
 class ProviderPool:
-    """Provider 池，负责调度与健康管理"""
+    """ProviderPool implementation."""
 
     def __init__(self) -> None:
         self._failover = get_failover_manager()
@@ -56,11 +69,14 @@ class ProviderPool:
         self._providers: list[Provider] = []
         self._provider_map: dict[str, Provider] = {}
         self._client_map: dict[str, BaseProvider] = {}
+        # Provider pool scheduling logic.
+        self._model_cache: dict[str, ModelPoolEntry] = {}
+        self._model_cache_lock = asyncio.Lock()
 
-    # ── 数据加载 ──────────────────────────────────────────────────────────────
+    # Provider pool scheduling logic.
 
     async def load(self) -> None:
-        """从数据库加载所有启用的 Provider"""
+        """load helper."""
         from sqlmodel import select
         async with get_session() as session:
             stmt = (
@@ -80,17 +96,70 @@ class ProviderPool:
                 self._provider_map[p.id] = p
                 self._client_map[p.id] = _make_provider(p)
 
+        # Provider pool scheduling logic.
+        self._model_cache.clear()
         logger.info("provider_pool_loaded", count=len(self._providers))
 
     async def get_all_providers(self) -> list[Provider]:
         async with self._lock:
             return list(self._providers)
 
+    async def remove_provider(self, provider_id: str) -> None:
+        """remove provider helper."""
+        async with self._lock:
+            self._providers = [p for p in self._providers if p.id != provider_id]
+            self._provider_map.pop(provider_id, None)
+            client = self._client_map.pop(provider_id, None)
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
+        # Provider pool scheduling logic.
+        self.invalidate_model_cache(provider_id)
+
+    async def add_provider_to_pool(self, provider: Provider) -> None:
+        """add provider to pool helper."""
+        if not provider.is_enabled:
+            return
+        client = _make_provider(provider)
+        async with self._lock:
+            if provider.id not in self._provider_map:
+                self._providers.append(provider)
+                # Provider pool scheduling logic.
+                self._providers.sort(key=lambda p: (p.priority or 0, p.sort_index or 0))
+            else:
+                # Provider pool scheduling logic.
+                self._providers = [provider if p.id == provider.id else p for p in self._providers]
+            self._provider_map[provider.id] = provider
+            self._client_map[provider.id] = client
+        # Provider pool scheduling logic.
+        self.invalidate_model_cache()
+        logger.info("provider_added_to_pool", provider_id=provider.id)
+
+    async def update_provider_in_pool(self, provider: Provider) -> None:
+        """update provider in pool helper."""
+        await self.remove_provider(provider.id)
+        await self.add_provider_to_pool(provider)
+        logger.info("provider_updated_in_pool", provider_id=provider.id)
+
+    def invalidate_model_cache(self, provider_id: Optional[str] = None) -> None:
+        """invalidate model cache helper."""
+        if provider_id is None:
+            self._model_cache.clear()
+        else:
+            stale = [
+                k for k, e in self._model_cache.items()
+                if any(p.id == provider_id for p in e.candidates)
+            ]
+            for k in stale:
+                del self._model_cache[k]
+
     async def get_provider(self, provider_id: str) -> Optional[Provider]:
         async with self._lock:
             return self._provider_map.get(provider_id)
 
-    # ── 选择 Provider ─────────────────────────────────────────────────────────
+    # Provider pool scheduling logic.
 
     def _select_candidates(
         self,
@@ -99,14 +168,7 @@ class ProviderPool:
         exclude: Optional[set[str]] = None,
         mapping_svc=None,
     ) -> list[Provider]:
-        """选择符合条件的候选 provider（已按 priority/sort_index 排序）
-
-        匹配规则（优先级递减）：
-        1. supported_models 大小写不敏感包含 model
-        2. default_model 大小写不敏感等于 model
-        3. model_mappings 表中存在该 (model, provider_id) 的显式映射
-        未设置 supported_models 的供应商对任何 model 均接受。
-        """
+        """ select candidates helper."""
         candidates = []
         exclude = exclude or set()
         model_lower = model.lower() if model else None
@@ -119,9 +181,9 @@ class ProviderPool:
             if model and p.supported_models:
                 supported_lower = [m.lower() for m in p.supported_models]
                 default_lower = (p.default_model or "").lower()
-                # 大小写不敏感匹配 supported_models / default_model
+                # Provider pool scheduling logic.
                 matched = model_lower in supported_lower or model_lower == default_lower
-                # 或者 model_mappings 表中有显式映射
+                # Provider pool scheduling logic.
                 if not matched and mapping_svc is not None:
                     matched = mapping_svc.has_mapping(model, p.id)
                 if not matched:
@@ -132,10 +194,62 @@ class ProviderPool:
 
         return candidates
 
-    # ── 执行请求（含故障转移）────────────────────────────────────────────────
+    def _filter_by_model(
+        self,
+        model: Optional[str],
+        app_type: Optional[str],
+        mapping_svc,
+    ) -> list[Provider]:
+        """ filter by model helper."""
+        from app.services.model_normalizer import models_match
+
+        candidates: list[Provider] = []
+        for p in self._providers:
+            if app_type and p.app_type and p.app_type != app_type:
+                continue
+            if model and p.supported_models:
+                matched = any(models_match(model, m) for m in p.supported_models)
+                if not matched and p.default_model:
+                    matched = models_match(model, p.default_model)
+                if not matched and mapping_svc is not None:
+                    matched = mapping_svc.has_mapping(model, p.id)
+                if not matched:
+                    continue
+            candidates.append(p)
+        return candidates
+
+    async def _get_candidates_for_model(
+        self,
+        model: str,
+        app_type: Optional[str],
+        mapping_svc,
+    ) -> list[Provider]:
+        """ get candidates for model helper."""
+        from app.services.model_normalizer import normalize_model
+
+        cache_key = f"{normalize_model(model)}|{app_type or ''}"
+
+        async with self._model_cache_lock:
+            entry = self._model_cache.get(cache_key)
+            if entry and entry.is_warm():
+                entry.touch()
+                return entry.candidates
+
+        # Provider pool scheduling logic.
+        async with self._lock:
+            candidates = self._filter_by_model(model, app_type, mapping_svc)
+
+        new_entry = ModelPoolEntry(model_key=cache_key, candidates=list(candidates))
+        async with self._model_cache_lock:
+            self._model_cache[cache_key] = new_entry
+
+        logger.info("model_pool_built", model_key=cache_key, count=len(candidates))
+        return candidates
+
+    # Provider pool scheduling logic.
 
     def _get_services(self):
-        """延迟获取号池和模型映射服务（避免循环导入）"""
+        """ get services helper."""
         from app.services.key_pool_service import get_key_pool_service
         from app.services.model_mapping_service import get_model_mapping_service
         try:
@@ -154,13 +268,8 @@ class ProviderPool:
         provider_id: str,
         mapping_svc,
     ) -> UnifiedRequest:
-        """应用模型映射，返回新的请求对象（无映射时返回原对象）。
-
-        优先级：
-        1. model_mappings 表中的显式映射（平台名 → 供应商实际名）
-        2. supported_models 中大小写不敏感匹配的实际名称（修正大小写）
-        """
-        # 1. 优先查 model_mappings 表
+        """ apply model mapping helper."""
+        # Provider pool scheduling logic.
         if mapping_svc is not None:
             provider_model = mapping_svc.map_model(request.model, provider_id)
             if provider_model != request.model:
@@ -169,7 +278,7 @@ class ProviderPool:
                     "original_model": request.original_model or request.model,
                 })
 
-        # 2. 无显式映射时：从 supported_models 回落到大小写匹配的实际名称
+        # Provider pool scheduling logic.
         provider = self._provider_map.get(provider_id)
         if provider and provider.supported_models:
             model_lower = request.model.lower()
@@ -193,14 +302,14 @@ class ProviderPool:
 
     @staticmethod
     def _restore_model(resp: UnifiedResponse, original_model: Optional[str]) -> UnifiedResponse:
-        """将响应中的供应商模型名恢复为平台统一模型名"""
+        """ restore model helper."""
         if original_model and resp.model != original_model:
             return resp.model_copy(update={"model": original_model})
         return resp
 
     @staticmethod
     def _is_rate_limit(exc: Exception) -> bool:
-        """判断是否为 429 限流错误"""
+        """ is rate limit helper."""
         if isinstance(exc, httpx.HTTPStatusError):
             return exc.response.status_code == 429
         return "429" in str(exc) or "rate_limit" in str(exc).lower()
@@ -211,10 +320,7 @@ class ProviderPool:
         app_type: Optional[str] = None,
         provider_id: Optional[str] = None,
     ) -> UnifiedResponse:
-        """
-        执行非流式请求，自动故障转移。
-        集成号池（Key 轮转 + 冷却）和模型映射（平台名 → 供应商名）。
-        """
+        """execute helper."""
         settings = get_settings()
         max_attempts = settings.failover_max_attempts if settings.failover_enabled else 1
         tried: set[str] = set()
@@ -223,23 +329,24 @@ class ProviderPool:
 
         key_pool, mapping_svc = self._get_services()
 
+        # Provider pool scheduling logic.
+        base_candidates = await self._get_candidates_for_model(request.model, app_type, mapping_svc)
+
         for attempt in range(max_attempts):
-            # 选择目标 Provider
+            # Provider pool scheduling logic.
             if provider_id and provider_id not in tried:
                 async with self._lock:
                     client = self._client_map.get(provider_id)
                 target_id = provider_id
             else:
-                async with self._lock:
-                    candidates = self._select_candidates(
-                        app_type=app_type,
-                        model=request.model,
-                        exclude=tried,
-                        mapping_svc=mapping_svc,
-                    )
-                if not candidates:
+                # Provider pool scheduling logic.
+                available = [
+                    p for p in base_candidates
+                    if p.id not in tried and self._failover.is_available(p.id)
+                ]
+                if not available:
                     break
-                target = candidates[0]
+                target = available[0]
                 target_id = target.id
                 async with self._lock:
                     client = self._client_map.get(target_id)
@@ -248,13 +355,13 @@ class ProviderPool:
                 tried.add(target_id)
                 continue
 
-            # 号池：选下一个可用 Key
+            # Provider pool scheduling logic.
             pool_key: Optional[str] = None
             if key_pool:
                 pool_key = await key_pool.pick_key(target_id)
             effective_client = client.with_api_key(pool_key) if pool_key else client
 
-            # 模型映射
+            # Provider pool scheduling logic.
             platform_model = request.original_model or request.model
             exec_req = self._apply_model_mapping(request, target_id, mapping_svc)
 
@@ -287,7 +394,7 @@ class ProviderPool:
                     cooldown = 120 if is_rl else 30
                     await key_pool.mark_error(target_id, pool_key, str(e)[:200], cooldown)
 
-                # 429 只换 Key 不计入供应商故障；其他错误计入供应商故障
+                # Provider pool scheduling logic.
                 if not is_rl:
                     await self._failover.record_failure(target_id)
 
@@ -314,11 +421,7 @@ class ProviderPool:
         app_type: Optional[str] = None,
         provider_id: Optional[str] = None,
     ) -> tuple[str, AsyncGenerator[str, None]]:
-        """
-        执行流式请求，返回 (selected_provider_id, sse_generator)。
-        集成号池（Key 选择）和模型映射（平台名 → 供应商名）。
-        注：流式请求的 Key 成功/失败反馈发生在生成器内部，此处仅做 Key 选择。
-        """
+        """execute stream helper."""
         settings = get_settings()
         max_attempts = settings.failover_max_attempts if settings.failover_enabled else 1
         tried: set[str] = set()
@@ -327,22 +430,23 @@ class ProviderPool:
 
         key_pool, mapping_svc = self._get_services()
 
+        # Provider pool scheduling logic.
+        base_candidates = await self._get_candidates_for_model(request.model, app_type, mapping_svc)
+
         for attempt in range(max_attempts):
             if provider_id and provider_id not in tried:
                 async with self._lock:
                     client = self._client_map.get(provider_id)
                 target_id = provider_id
             else:
-                async with self._lock:
-                    candidates = self._select_candidates(
-                        app_type=app_type,
-                        model=request.model,
-                        exclude=tried,
-                        mapping_svc=mapping_svc,
-                    )
-                if not candidates:
+                # Provider pool scheduling logic.
+                available = [
+                    p for p in base_candidates
+                    if p.id not in tried and self._failover.is_available(p.id)
+                ]
+                if not available:
                     break
-                target = candidates[0]
+                target = available[0]
                 target_id = target.id
                 async with self._lock:
                     client = self._client_map.get(target_id)
@@ -351,19 +455,19 @@ class ProviderPool:
                 tried.add(target_id)
                 continue
 
-            # 号池：选 Key
+            # Provider pool scheduling logic.
             pool_key: Optional[str] = None
             if key_pool:
                 pool_key = await key_pool.pick_key(target_id)
             effective_client = client.with_api_key(pool_key) if pool_key else client
 
-            # 模型映射
+            # Provider pool scheduling logic.
             exec_req = self._apply_model_mapping(request, target_id, mapping_svc)
 
             try:
                 gen = effective_client.chat_stream(exec_req)
                 await self._failover.record_success(target_id)
-                # 异步标记 Key 使用（best-effort）
+                # Provider pool scheduling logic.
                 if pool_key and key_pool:
                     asyncio.ensure_future(key_pool.mark_success(target_id, pool_key))
                 return target_id, gen
@@ -404,7 +508,7 @@ class ProviderPool:
             headers={"X-Fault-Type": last_fault_type.value},
         )
 
-    # ── 健康管理 ──────────────────────────────────────────────────────────────
+    # Provider pool scheduling logic.
 
     async def update_health(
         self, provider_id: str, success: bool, response_time_ms: int = 0
@@ -414,7 +518,7 @@ class ProviderPool:
         else:
             await self._failover.record_failure(provider_id)
 
-        # 同步写入数据库（best effort）
+        # Provider pool scheduling logic.
         try:
             from sqlalchemy import text as _text
             import time as _time
@@ -424,14 +528,23 @@ class ProviderPool:
             sql = _text("""
                 INSERT INTO provider_health
                     (provider_id, app_type, is_healthy, status,
-                     last_response_time_ms, last_check_at, updated_at)
+                     consecutive_failures, failure_rate, avg_response_time_ms,
+                     last_response_time_ms, last_success_at, last_failure_at,
+                     last_check_at, updated_at)
                 VALUES (:provider_id, :app_type, :is_healthy, :status,
-                        :last_response_time_ms, :now, :now)
+                        :consecutive_failures, :failure_rate, :avg_response_time_ms,
+                        :last_response_time_ms, :last_success_at, :last_failure_at,
+                        :now, :now)
                 ON CONFLICT(provider_id) DO UPDATE SET
                     app_type = excluded.app_type,
                     is_healthy = excluded.is_healthy,
                     status = excluded.status,
+                    consecutive_failures = excluded.consecutive_failures,
+                    failure_rate = excluded.failure_rate,
+                    avg_response_time_ms = excluded.avg_response_time_ms,
                     last_response_time_ms = excluded.last_response_time_ms,
+                    last_success_at = excluded.last_success_at,
+                    last_failure_at = excluded.last_failure_at,
                     last_check_at = excluded.last_check_at,
                     updated_at = excluded.updated_at
             """)
@@ -441,7 +554,12 @@ class ProviderPool:
                     "app_type": app_type,
                     "is_healthy": 1 if success else 0,
                     "status": "healthy" if success else "unhealthy",
+                    "consecutive_failures": 0 if success else 1,
+                    "failure_rate": 0.0 if success else 1.0,
+                    "avg_response_time_ms": response_time_ms,
                     "last_response_time_ms": response_time_ms,
+                    "last_success_at": now if success else None,
+                    "last_failure_at": None if success else now,
                     "now": now,
                 })
                 await session.commit()
@@ -449,7 +567,7 @@ class ProviderPool:
             logger.warning("health_db_update_failed", provider_id=provider_id, error=str(e))
 
 
-# ── 应用级单例 ────────────────────────────────────────────────────────────────
+# Provider pool scheduling logic.
 
 _pool: Optional[ProviderPool] = None
 

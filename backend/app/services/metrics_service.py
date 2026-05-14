@@ -1,9 +1,4 @@
-"""
-Metrics Service（指标收集）
-- 异步写入请求日志到数据库
-- 计算请求成本
-- 提供统计查询接口
-"""
+"""Metrics Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -29,7 +24,7 @@ def _calc_cost(
     cache_creation_per_million: float = 0.0,
     multiplier: float = 1.0,
 ) -> dict[str, str]:
-    """计算各项成本，返回字符串格式（保留 10 位精度）"""
+    """ calc cost helper."""
     def _fmt(v: float) -> str:
         return str(Decimal(str(v)).quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP))
 
@@ -49,14 +44,14 @@ def _calc_cost(
 
 
 class MetricsService:
-    """指标收集与日志写入"""
+    """MetricsService implementation."""
 
     def __init__(self) -> None:
         self._queue: asyncio.Queue[RequestLogCreate] = asyncio.Queue()
         self._writer_task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
-        """启动后台写入协程"""
+        """start helper."""
         self._writer_task = asyncio.create_task(self._writer_loop())
         logger.info("metrics_service_started")
 
@@ -67,7 +62,7 @@ class MetricsService:
                 await self._writer_task
             except asyncio.CancelledError:
                 pass
-        # 刷写剩余记录
+        # Internal implementation note.
         await self._flush()
 
     async def _writer_loop(self) -> None:
@@ -125,19 +120,20 @@ class MetricsService:
             logger.error("metrics_flush_failed", error=str(e), count=len(records))
 
     def record(self, log: RequestLogCreate) -> None:
-        """非阻塞写入队列"""
+        """record helper."""
         try:
             self._queue.put_nowait(log)
         except asyncio.QueueFull:
             logger.warning("metrics_queue_full", request_id=log.request_id)
 
-    # ── 查询接口 ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def get_stats(
         self,
         start_ts: Optional[int] = None,
         end_ts: Optional[int] = None,
         provider_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> dict[str, Any]:
         conditions = ["1=1"]
         params: dict[str, Any] = {}
@@ -150,6 +146,9 @@ class MetricsService:
         if provider_id:
             conditions.append("provider_id = :provider_id")
             params["provider_id"] = provider_id
+        if user_id:
+            conditions.append("user_id = :user_id")
+            params["user_id"] = user_id
 
         query = f"""
             SELECT

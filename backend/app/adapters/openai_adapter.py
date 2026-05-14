@@ -1,10 +1,4 @@
-"""
-OpenAI 协议适配器
-职责：
-  1. 将 OpenAI Chat Completions 请求解析为 UnifiedRequest
-  2. 将 UnifiedResponse 序列化为 OpenAI 格式响应
-  3. 将 Anthropic SSE 流转换为 OpenAI SSE 流
-"""
+"""Openai Adapter module."""
 from __future__ import annotations
 
 import json
@@ -23,9 +17,9 @@ from app.models.request_log import (
 
 
 class OpenAIAdapter:
-    """OpenAI Chat Completions API ↔ Unified 格式转换"""
+    """OpenAIAdapter implementation."""
 
-    # ── 请求：OpenAI → Unified ───────────────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     def to_unified(body: dict[str, Any], client_type: str = "openai") -> UnifiedRequest:
@@ -91,11 +85,11 @@ class OpenAIAdapter:
             original_model=body["model"],
         )
 
-    # ── 响应：Unified → OpenAI ───────────────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     def from_unified(resp: UnifiedResponse) -> dict[str, Any]:
-        # 提取文本和工具调用
+        # Internal implementation note.
         text = ""
         tool_calls = []
         content_data = resp.content
@@ -151,7 +145,7 @@ class OpenAIAdapter:
         }
         return result
 
-    # ── 流式：Anthropic SSE → OpenAI SSE ────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     async def stream_from_anthropic(
@@ -159,9 +153,7 @@ class OpenAIAdapter:
         model: str,
         completion_id: str,
     ) -> AsyncGenerator[str, None]:
-        """
-        将 Anthropic SSE 流转换为 OpenAI SSE 流
-        """
+        """stream from anthropic helper."""
         created = int(time.time())
 
         async for line in stream:

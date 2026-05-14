@@ -1,11 +1,4 @@
-"""
-数据库连接池管理
-
-优化的数据库连接池，支持：
-- 连接池大小管理
-- 连接健康检查
-- 自动重连
-"""
+"""Database manager helpers."""
 from __future__ import annotations
 
 import asyncio
@@ -24,14 +17,7 @@ logger = get_logger(__name__)
 
 
 class DatabaseManager:
-    """
-    数据库连接池管理器
-
-    功能：
-    - 连接池大小管理
-    - 连接健康检查
-    - 连接池统计
-    """
+    """DatabaseManager implementation."""
 
     def __init__(
         self,
@@ -51,13 +37,13 @@ class DatabaseManager:
         self._session_factory: Optional[async_sessionmaker] = None
 
     def initialize(self) -> AsyncEngine:
-        """初始化数据库引擎"""
+        """initialize helper."""
         is_sqlite = "sqlite" in self.db_url
         connect_args = {"check_same_thread": False} if is_sqlite else {}
 
         pool_config = {}
         if not is_sqlite:
-            # PostgreSQL 使用连接池
+            # Database manager helpers.
             pool_config = {
                 "pool_size": self._pool_size,
                 "max_overflow": self._max_overflow,
@@ -73,7 +59,7 @@ class DatabaseManager:
             **pool_config,
         )
 
-        # SQLite 外键约束
+        # Database manager helpers.
         if is_sqlite:
             @event.listens_for(self._engine.sync_engine, "connect")
             def _set_sqlite_pragma(dbapi_conn, _connection_record):
@@ -97,11 +83,7 @@ class DatabaseManager:
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession, None]:
-        """
-        数据库会话上下文
-
-        自动处理提交、回滚和关闭
-        """
+        """session helper."""
         if self._session_factory is None:
             raise RuntimeError("Database not initialized. Call initialize() first.")
 
@@ -116,7 +98,7 @@ class DatabaseManager:
                 await session.close()
 
     async def health_check(self) -> bool:
-        """数据库健康检查"""
+        """health check helper."""
         if self._engine is None:
             return False
 
@@ -129,7 +111,7 @@ class DatabaseManager:
             return False
 
     async def get_stats(self) -> dict:
-        """获取连接池统计"""
+        """get stats helper."""
         if self._engine is None:
             return {}
 
@@ -141,7 +123,7 @@ class DatabaseManager:
         }
 
     async def create_tables(self) -> None:
-        """创建所有表"""
+        """create tables helper."""
         if self._engine is None:
             raise RuntimeError("Database not initialized")
 
@@ -150,18 +132,18 @@ class DatabaseManager:
         logger.info("database_tables_created")
 
     async def dispose(self) -> None:
-        """释放连接池"""
+        """dispose helper."""
         if self._engine:
             await self._engine.dispose()
             logger.info("database_disposed")
 
 
-# 全局实例
+# Database manager helpers.
 _db_manager: Optional[DatabaseManager] = None
 
 
 def get_db_manager() -> DatabaseManager:
-    """获取数据库管理器"""
+    """get db manager helper."""
     global _db_manager
     if _db_manager is None:
         settings = get_settings()
@@ -174,16 +156,16 @@ def get_db_manager() -> DatabaseManager:
     return _db_manager
 
 
-# 便捷函数
+# Database manager helpers.
 @asynccontextmanager
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """获取数据库会话"""
+    """get session helper."""
     manager = get_db_manager()
     async with manager.session() as session:
         yield session
 
 
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI 依赖注入用的会话"""
+    """db session helper."""
     async with get_session() as session:
         yield session

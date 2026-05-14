@@ -1,10 +1,4 @@
-"""
-UnifiedRequest ↔ OpenAI /v1/chat/completions 互转工具
-
-以 OpenAI format dict 作为所有 ProviderConfig 的标准输入/输出格式：
-  - unified_to_openai: UnifiedRequest → OpenAI dict（交给各 Config.transform_request）
-  - openai_to_unified: OpenAI 响应 dict → UnifiedResponse（来自各 Config.transform_response）
-"""
+"""Utils module."""
 from __future__ import annotations
 
 import json
@@ -19,19 +13,10 @@ from app.models.request_log import (
 
 
 def unified_to_openai(req: UnifiedRequest) -> dict[str, Any]:
-    """
-    UnifiedRequest → OpenAI /v1/chat/completions 请求格式 dict。
-
-    转换规则：
-    - req.system      → messages 中 role=system 的第一条消息
-    - req.messages    → messages（ContentBlock 列表转为 OpenAI parts）
-    - req.tools       → tools[].function（input_schema → parameters）
-    - req.stop_sequences → stop
-    - req.top_k       → top_k（保留，由各 Config 决定是否去除）
-    """
+    """unified to openai helper."""
     messages: list[dict] = []
 
-    # system prompt → 第一条 system 消息
+    # Internal implementation note.
     if req.system:
         messages.append({"role": "system", "content": req.system})
 
@@ -39,7 +24,7 @@ def unified_to_openai(req: UnifiedRequest) -> dict[str, Any]:
         if isinstance(msg.content, str):
             messages.append({"role": msg.role, "content": msg.content})
         else:
-            # 内容块 → OpenAI parts
+            # Internal implementation note.
             parts: list[dict] = []
             tool_calls: list[dict] = []
 
@@ -63,7 +48,7 @@ def unified_to_openai(req: UnifiedRequest) -> dict[str, Any]:
                         })
 
                 elif block.type == "tool_use":
-                    # assistant 消息中的 tool_use → OpenAI tool_calls
+                    # Internal implementation note.
                     tool_calls.append({
                         "id": block.id or f"call_{block.name}",
                         "type": "function",
@@ -74,23 +59,23 @@ def unified_to_openai(req: UnifiedRequest) -> dict[str, Any]:
                     })
 
                 elif block.type == "tool_result":
-                    # tool result 消息（来自用户侧）
+                    # Internal implementation note.
                     parts.append({
                         "type": "tool_result",
                         "tool_use_id": block.tool_use_id,
                         "content": block.content,
                     })
 
-            # 构建消息对象
+            # Internal implementation note.
             openai_msg: dict[str, Any] = {"role": msg.role}
             if tool_calls and msg.role == "assistant":
-                # assistant 有 tool_calls 时 content 可为 None
+                # Internal implementation note.
                 openai_msg["content"] = "\n".join(
                     p["text"] for p in parts if p.get("type") == "text"
                 ) or None
                 openai_msg["tool_calls"] = tool_calls
             elif parts:
-                # 单纯文本时简化为字符串
+                # Internal implementation note.
                 if len(parts) == 1 and parts[0].get("type") == "text":
                     openai_msg["content"] = parts[0]["text"]
                 else:
@@ -112,7 +97,7 @@ def unified_to_openai(req: UnifiedRequest) -> dict[str, Any]:
     if req.top_p is not None:
         params["top_p"] = req.top_p
     if req.top_k is not None:
-        params["top_k"] = req.top_k  # 供各 Config 自行决定是否保留
+        params["top_k"] = req.top_k  # Internal implementation note.
     if req.stop_sequences:
         params["stop"] = req.stop_sequences
 
@@ -141,14 +126,7 @@ def openai_to_unified(
     latency_ms: int,
     provider_id: str,
 ) -> UnifiedResponse:
-    """
-    OpenAI /v1/chat/completions 响应 dict → UnifiedResponse。
-
-    兼容两种 usage 键名：
-    - OpenAI 原生: prompt_tokens / completion_tokens
-    - Anthropic 扩展（经 AnthropicConfig.transform_response 后）: prompt_tokens +
-      cache_read_input_tokens / cache_creation_input_tokens
-    """
+    """openai to unified helper."""
     choice = data.get("choices", [{}])[0]
     msg = choice.get("message", {})
     text = msg.get("content") or ""

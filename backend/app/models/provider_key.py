@@ -1,9 +1,4 @@
-"""
-ProviderKey SQLModel 模型（表定义 + API Schema）
-
-DB 表：provider_keys
-号池：每个供应商可配置多个后端 API Key，由 KeyPoolService 轮转调度
-"""
+"""Provider Key module."""
 from __future__ import annotations
 
 import time
@@ -13,10 +8,10 @@ from typing import Optional
 from sqlmodel import Field, SQLModel
 
 
-# ── 数据库表模型 ────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 class ProviderKey(SQLModel, table=True):
-    """号池 API Key，对应 provider_keys 表"""
+    """ProviderKey implementation."""
     __tablename__ = "provider_keys"
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
@@ -39,16 +34,16 @@ class ProviderKey(SQLModel, table=True):
 # ── API Schema ────────────────────────────────────────────────────────────────
 
 class ProviderKeyCreate(SQLModel):
-    """创建号池 Key 请求体"""
-    provider_id: str = Field(..., description="供应商 ID")
-    name: Optional[str] = Field(None, description="备注名称")
-    api_key: str = Field(..., description="明文 API Key")
-    weight: int = Field(100, description="负载权重")
-    notes: Optional[str] = Field(None, description="备注")
+    """ProviderKeyCreate implementation."""
+    provider_id: str = Field(..., description="Provider ID.")
+    name: Optional[str] = Field(None, description="Display name or note.")
+    api_key: str = Field(..., description="Plaintext API key.")
+    weight: int = Field(100, description="Load balancing weight.")
+    notes: Optional[str] = Field(None, description="Notes.")
 
 
 class ProviderKeyResponse(SQLModel):
-    """API 响应 —— 不暴露 api_key 明文，只显示 key_preview"""
+    """ProviderKeyResponse implementation."""
     id: str
     provider_id: str
     name: Optional[str] = None
@@ -67,6 +62,10 @@ class ProviderKeyResponse(SQLModel):
 
     @classmethod
     def from_orm(cls, pk: "ProviderKey") -> "ProviderKeyResponse":
+        return cls.from_db(pk)
+
+    @classmethod
+    def from_db(cls, pk: "ProviderKey") -> "ProviderKeyResponse":
         key = pk.api_key or ""
         if len(key) > 12:
             preview = key[:8] + "..." + key[-4:]

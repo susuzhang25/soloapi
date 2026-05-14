@@ -1,25 +1,4 @@
-"""
-Gemini Provider Config
-
-双向转换：
-  transform_request:  OpenAI /v1/chat/completions → Gemini generateContent
-  transform_response: Gemini generateContent 响应 → OpenAI /v1/chat/completions 响应
-
-关键格式差异：
-  请求侧：
-    - system role 消息 → systemInstruction
-    - user/assistant role → contents with role user/model
-    - tool_calls → functionCall parts
-    - role=tool 消息 → functionResponse parts
-    - tools → function_declarations
-    - max_tokens → maxOutputTokens
-    - top_p/top_k → topP/topK
-  响应侧：
-    - candidates[0].content.parts[].text → choices[0].message.content
-    - candidates[0].content.parts[].functionCall → choices[0].message.tool_calls
-    - usageMetadata → usage（promptTokenCount / candidatesTokenCount）
-    - finishReason 映射：STOP→stop, MAX_TOKENS→length, SAFETY→content_filter
-"""
+"""Transformation module."""
 from __future__ import annotations
 
 import json
@@ -31,12 +10,12 @@ from app.llms.base import BaseConfig
 
 
 class GeminiConfig(BaseConfig):
-    """Google Gemini API 格式双向转换器。"""
+    """GeminiConfig implementation."""
 
     # ── transform_request ─────────────────────────────────────────────────────
 
     def transform_request(self, openai_params: dict[str, Any]) -> dict[str, Any]:
-        """OpenAI /v1/chat/completions → Gemini generateContent 请求格式。"""
+        """transform request helper."""
         contents: list[dict] = []
         system_instruction: dict | None = None
 
@@ -170,7 +149,7 @@ class GeminiConfig(BaseConfig):
     # ── transform_response ────────────────────────────────────────────────────
 
     def transform_response(self, raw_response: dict[str, Any]) -> dict[str, Any]:
-        """Gemini generateContent 响应 → OpenAI /v1/chat/completions 格式。"""
+        """transform response helper."""
         candidates = raw_response.get("candidates", [{}])
         candidate = candidates[0] if candidates else {}
         parts = candidate.get("content", {}).get("parts", [])

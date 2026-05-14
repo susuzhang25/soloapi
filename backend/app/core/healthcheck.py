@@ -1,6 +1,4 @@
-"""
-后台健康检查任务，定期 ping 每个启用的 Provider
-"""
+"""Healthcheck module."""
 from __future__ import annotations
 
 import asyncio
@@ -19,10 +17,7 @@ logger = get_logger(__name__)
 
 
 async def _check_provider(provider_id: str, base_url: str, api_key: str, timeout: int) -> bool:
-    """
-    发送轻量 OPTIONS / HEAD 请求验证端点可达性
-    大多数 LLM 端点不支持 HEAD，使用 GET 检查 /v1/models 或根路径
-    """
+    """ check provider helper."""
     probe_urls = [
         f"{base_url.rstrip('/')}/v1/models",
         f"{base_url.rstrip('/')}/models",
@@ -42,7 +37,7 @@ async def _check_provider(provider_id: str, base_url: str, api_key: str, timeout
 
 
 async def run_health_checks(pool: "ProviderPool") -> None:
-    """定期健康检查循环"""
+    """run health checks helper."""
     settings = get_settings()
     interval = settings.health_check_interval
     timeout = settings.health_check_timeout

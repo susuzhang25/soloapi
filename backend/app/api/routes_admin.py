@@ -1,41 +1,4 @@
-"""
-Admin Routes（后台管理接口）
-  GET  /admin/providers              - 列出所有供应商
-  POST /admin/providers              - 新增供应商
-  GET  /admin/providers/{id}         - 获取单个供应商
-  PUT  /admin/providers/{id}         - 更新供应商
-  DELETE /admin/providers/{id}       - 删除供应商
-  POST /admin/providers/{id}/enable  - 启用/禁用
-  GET  /admin/stats                  - 请求统计
-  GET  /admin/health                 - 供应商健康状态
-  POST /admin/reload                 - 重新加载 Provider Pool
-  ---
-  GET  /admin/api-keys               - 列出所有虚拟 Key
-  POST /admin/api-keys               - 创建虚拟 Key
-  GET  /admin/api-keys/{id}          - 查询单个 Key
-  POST /admin/api-keys/{id}/revoke   - 停用 Key
-  POST /admin/api-keys/{id}/enable   - 重新启用 Key
-  DELETE /admin/api-keys/{id}        - 删除 Key
-  ---
-  GET  /admin/usage-rollups          - 查询每小时汇总数据
-  POST /admin/usage-rollups/trigger  - 手动触发补跑汇总
-  ---
-  GET  /admin/model-health           - 查看所有供应商各模型的健康状态
-  GET  /admin/model-health/broken    - 只看有问题的模型
-  POST /admin/model-health/check     - 立即触发全量检查
-  POST /admin/model-health/check/{provider_id} - 只检查某个供应商
-  ---
-  GET  /admin/provider-keys                   - 查看号池 Key 列表（?provider_id=小）
-  POST /admin/provider-keys                   - 添加 Key 到号池
-  DELETE /admin/provider-keys/{key_id}        - 删除 Key
-  POST /admin/provider-keys/{key_id}/enable   - 启用 Key
-  POST /admin/provider-keys/{key_id}/disable  - 禁用 Key
-  ---
-  GET  /admin/model-mappings                  - 查看模型映射（?provider_id=小）
-  POST /admin/model-mappings                  - 创建模型映射
-  PUT  /admin/model-mappings/{mapping_id}     - 更新模型映射
-  DELETE /admin/model-mappings/{mapping_id}   - 删除模型映射
-"""
+"""Admin API routes."""
 from __future__ import annotations
 
 import secrets
@@ -43,16 +6,20 @@ import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.routes_auth import verify_admin_session
 from app.core.config import get_settings
 from app.core.failover import get_failover_manager
 from app.core.logger import get_logger
 from app.db.engine import db_session
-from app.models.api_key import ApiKeyCreate
-from app.models.provider import Provider, ProviderCreate, ProviderUpdate
+from app.models.api_key import ApiKeyCreate, ApiKeyResponse
+from app.models.provider import ModelPricing, Provider, ProviderCreate, ProviderUpdate
+from app.models.user import User, Transaction
+from app.services.user_service import get_user_service
 from app.models.provider_key import ProviderKeyCreate, ProviderKeyResponse
 from app.models.model_mapping import ModelMappingCreate
 from app.services.api_key_service import get_api_key_service
@@ -60,11 +27,11 @@ from app.services.key_pool_service import get_key_pool_service
 from app.services.metrics_service import get_metrics_service
 from app.services.model_health_service import get_model_health_service
 from app.services.model_mapping_service import get_model_mapping_service
-from app.services.provider_pool import get_pool, init_pool
+from app.services.provider_pool import get_pool, init_pool  # Admin API routes.
 from app.services.rollup_service import rollup_hour
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/admin", tags=["Admin"])
+router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(verify_admin_session)])
 
 
 # ── Provider CRUD ─────────────────────────────────────────────────────────────
@@ -73,30 +40,24 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
 async def list_providers(
     enabled_only: bool = Query(False),
     app_type: Optional[str] = Query(None),
-    model: Optional[str] = Query(None, description="按模型名称模糊筛选，如 'kimi'、'gpt-4o'"),
+    model: Optional[str] = Query(None, description="Fuzzy filter by model name, such as 'kimi' or 'gpt-4o'."),
     session: AsyncSession = Depends(db_session),
 ) -> list[dict]:
-    """
-    列出供应商，支持按模型名称模糊查询。
-
-    示例：
-    - GET /admin/providers?model=kimi-k2.5
-    - GET /admin/providers?model=gpt&enabled_only=true
-    """
+    """list providers helper."""
     stmt = select(Provider)
     if enabled_only:
         stmt = stmt.where(Provider.is_enabled == True)  # noqa: E712
     if app_type:
         stmt = stmt.where(Provider.app_type == app_type)
 
-    # 按优先级排序
+    # Admin API routes.
     stmt = stmt.order_by(Provider.priority, Provider.sort_index)
     result = await session.exec(stmt)
     rows = result.all()
 
     providers = [p.model_dump() for p in rows]
 
-    # 按模型名称模糊筛选（JSON 字段跨数据库兼容处理）
+    # Admin API routes.
     if model and model.strip():
         model_lower = model.lower().strip()
         filtered = []
@@ -104,13 +65,13 @@ async def list_providers(
             supported = p.get("supported_models") or []
             default = p.get("default_model") or ""
 
-            # 检查 supported_models 列表
+            # Admin API routes.
             if isinstance(supported, list):
                 for m in supported:
                     if model_lower in m.lower():
                         filtered.append(p)
                         break
-            # 检查 default_model
+            # Admin API routes.
             elif model_lower in default.lower():
                 filtered.append(p)
 
@@ -154,6 +115,8 @@ async def create_provider(
     )
     session.add(provider)
     await session.commit()
+    # Admin API routes.
+    await get_pool().add_provider_to_pool(provider)
     return {"id": provider_id, "message": "Provider created"}
 
 
@@ -174,22 +137,34 @@ async def update_provider(
     provider.updated_at = int(time.time())
     session.add(provider)
     await session.commit()
-    # 重新加载 pool
-    await init_pool()
+    # Admin API routes.
+    await get_pool().update_provider_in_pool(provider)
     return {"message": "Provider updated"}
 
 
-@router.delete("/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/providers/{provider_id}")
 async def delete_provider(
     provider_id: str,
     session: AsyncSession = Depends(db_session),
-) -> None:
+) -> dict:
     provider = await session.get(Provider, provider_id)
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
+    for table in (
+        "provider_keys",
+        "provider_endpoints",
+        "model_mappings",
+        "api_keys",
+        "request_logs",
+        "provider_health",
+        "provider_model_health",
+    ):
+        await session.execute(text(f"DELETE FROM {table} WHERE provider_id = :provider_id"), {"provider_id": provider_id})
     await session.delete(provider)
     await session.commit()
-    await init_pool()
+    pool = get_pool()
+    await pool.remove_provider(provider_id)
+    return {"deleted": True, "id": provider_id}
 
 
 @router.post("/providers/{provider_id}/enable")
@@ -205,11 +180,73 @@ async def toggle_provider(
     provider.updated_at = int(time.time())
     session.add(provider)
     await session.commit()
-    await init_pool()
+    # Admin API routes.
+    await get_pool().update_provider_in_pool(provider)
     return {"message": f"Provider {'enabled' if enabled else 'disabled'}"}
 
 
-# ── 统计与健康 ────────────────────────────────────────────────────────────────
+@router.get("/provider-keys/{key_id}/reveal", summary="Reveal plaintext API key")
+async def reveal_provider_key(key_id: str) -> dict:
+    svc = get_key_pool_service()
+    pk = await svc.get_key(key_id)
+    if not pk:
+        raise HTTPException(status_code=404, detail="Key not found")
+    return {"api_key": pk.api_key}
+
+
+@router.post("/providers/{provider_id}/test", summary="Test provider with a quick request")
+async def test_provider(
+    provider_id: str,
+    model: Optional[str] = Query(None, description="Model to test; defaults to provider's default_model"),
+    session: AsyncSession = Depends(db_session),
+) -> dict:
+    import httpx
+    provider = await session.get(Provider, provider_id)
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    test_model = model or provider.default_model
+    if not test_model and provider.supported_models:
+        test_model = provider.supported_models[0]
+    if not test_model:
+        raise HTTPException(status_code=400, detail="No model available to test")
+
+    # Pick api_key: prefer key pool, fallback to provider.api_key
+    svc = get_key_pool_service()
+    api_key = await svc.pick_key(provider_id) or provider.api_key
+    if not api_key:
+        raise HTTPException(status_code=400, detail="No API key configured")
+
+    base_url = (provider.base_url or "https://api.openai.com/v1").rstrip("/")
+    headers = {provider.api_key_header or "Authorization": f"Bearer {api_key}"}
+
+    payload = {
+        "model": test_model,
+        "messages": [{"role": "user", "content": "Hi"}],
+        "max_tokens": 16,
+        "stream": False,
+    }
+
+    start = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(f"{base_url}/chat/completions", json=payload, headers=headers)
+        latency_ms = int((time.time() - start) * 1000)
+        ok = resp.status_code < 400
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        return {
+            "success": ok,
+            "status_code": resp.status_code,
+            "latency_ms": latency_ms,
+            "model": test_model,
+            "message": body.get("choices", [{}])[0].get("message", {}).get("content") if ok else body.get("error", {}).get("message", resp.text[:200]),
+        }
+    except Exception as e:
+        latency_ms = int((time.time() - start) * 1000)
+        return {"success": False, "status_code": 0, "latency_ms": latency_ms, "model": test_model, "message": str(e)}
+
+
+# Admin API routes.
 
 @router.get("/stats")
 async def get_stats(
@@ -241,7 +278,7 @@ async def get_health() -> dict:
 
 @router.post("/reload")
 async def reload_providers() -> dict:
-    """重新从数据库加载 Provider 配置"""
+    """reload providers helper."""
     pool = await init_pool()
     providers = await pool.get_all_providers()
     return {"message": "Providers reloaded", "count": len(providers)}
@@ -249,37 +286,44 @@ async def reload_providers() -> dict:
 
 @router.post("/circuit-breakers/reset")
 async def reset_circuit_breakers(provider_id: str | None = None) -> dict:
-    """重置断路器状态（不传 provider_id 则重置全部）"""
+    """reset circuit breakers helper."""
     failover = get_failover_manager()
     reset_ids = failover.reset(provider_id)
     return {"message": "Circuit breakers reset", "reset": reset_ids}
 
 
-# ── API Key 管理 ──────────────────────────────────────────────────────────────
+# Admin API routes.
 
-@router.get("/api-keys", summary="列出所有虚拟 API Key")
-async def list_api_keys() -> list[dict]:
-    return await get_api_key_service().list_keys()
+@router.get("/api-keys", summary="List virtual API keys")
+async def list_api_keys(
+    user_id: str | None = Query(None, description="Filter by user ID."),
+    tag: str | None = Query(None, description="Filter by tag."),
+) -> list[dict]:
+    keys = await get_api_key_service().list_keys()
+    if user_id:
+        keys = [k for k in keys if k.user_id == user_id]
+    if tag:
+        import json
+        keys = [k for k in keys if tag in json.loads(k.tags or "[]")]
+    return [ApiKeyResponse.from_db(k).model_dump() for k in keys]
 
 
-@router.post("/api-keys", status_code=status.HTTP_201_CREATED, summary="创建虚拟 API Key")
+@router.post("/api-keys", status_code=status.HTTP_201_CREATED, summary="Create a virtual API key")
 async def create_api_key(data: ApiKeyCreate) -> dict:
-    """
-    创建新虚拟 Key。**raw_key 仅在此响应中出现一次，请妥善保存。**
-    """
+    """create api key helper."""
     result = await get_api_key_service().create(data)
     return result.model_dump()
 
 
-@router.get("/api-keys/{key_id}", summary="查询单个 API Key")
+@router.get("/api-keys/{key_id}", summary="Get one API key")
 async def get_api_key(key_id: str) -> dict:
     key = await get_api_key_service().get_key(key_id)
     if not key:
         raise HTTPException(status_code=404, detail="API key not found")
-    return key
+    return ApiKeyResponse.from_db(key).model_dump()
 
 
-@router.post("/api-keys/{key_id}/revoke", summary="停用 API Key")
+@router.post("/api-keys/{key_id}/revoke", summary="Revoke an API key")
 async def revoke_api_key(key_id: str) -> dict:
     ok = await get_api_key_service().revoke(key_id)
     if not ok:
@@ -287,7 +331,7 @@ async def revoke_api_key(key_id: str) -> dict:
     return {"message": "API key revoked"}
 
 
-@router.post("/api-keys/{key_id}/enable", summary="重新启用 API Key")
+@router.post("/api-keys/{key_id}/enable", summary="Enable an API key")
 async def enable_api_key(key_id: str) -> dict:
     ok = await get_api_key_service().enable(key_id)
     if not ok:
@@ -295,7 +339,7 @@ async def enable_api_key(key_id: str) -> dict:
     return {"message": "API key enabled"}
 
 
-@router.delete("/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, summary="删除 API Key")
+@router.delete("/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete an API key")
 async def delete_api_key(key_id: str) -> None:
     ok = await get_api_key_service().delete(key_id)
     if not ok:
@@ -304,9 +348,9 @@ async def delete_api_key(key_id: str) -> None:
 
 # ── Usage Rollup ──────────────────────────────────────────────────────────────
 
-@router.get("/usage-rollups", summary="查询每小时汇总数据")
+@router.get("/usage-rollups", summary="Query hourly usage rollups")
 async def get_usage_rollups(
-    date: Optional[str] = Query(None, description="日期 YYYY-MM-DD，默认今天"),
+    date: Optional[str] = Query(None, description="Date in YYYY-MM-DD format; defaults to today."),
     provider_id: Optional[str] = Query(None),
     model: Optional[str] = Query(None),
     session: AsyncSession = Depends(db_session),
@@ -331,39 +375,39 @@ async def get_usage_rollups(
     return [dict(r) for r in result.mappings().all()]
 
 
-@router.post("/usage-rollups/trigger", summary="手动触发指定小时的汇总")
+@router.post("/usage-rollups/trigger", summary="Trigger an hourly usage rollup")
 async def trigger_rollup(
-    date: str = Query(..., description="日期 YYYY-MM-DD"),
-    hour: int = Query(..., ge=0, le=23, description="小时 0-23"),
+    date: str = Query(..., description="Date in YYYY-MM-DD format."),
+    hour: int = Query(..., ge=0, le=23, description="Hour from 0 to 23."),
 ) -> dict:
     count = await rollup_hour(date, hour)
     return {"message": "Rollup completed", "date": date, "hour": hour, "rows": count}
 
 
-# ── 模型级健康检查 ─────────────────────────────────────────────────────────────
+# Admin API routes.
 
-@router.get("/model-health", summary="查看所有供应商各模型的健康状态")
+@router.get("/model-health", summary="List provider model health")
 async def get_model_health(
-    provider_id: Optional[str] = Query(None, description="按供应商过滤"),
+    provider_id: Optional[str] = Query(None, description="Filter by provider."),
 ) -> list[dict]:
     svc = get_model_health_service()
     return await svc.get_health(provider_id=provider_id)
 
 
-@router.get("/model-health/broken", summary="只返回有问题（不健康）的模型")
+@router.get("/model-health/broken", summary="List unhealthy models")
 async def get_broken_models() -> list[dict]:
     svc = get_model_health_service()
     return await svc.get_broken()
 
 
-@router.post("/model-health/check", summary="立即触发全量模型健康检查")
+@router.post("/model-health/check", summary="Run a full model health check")
 async def check_all_model_health() -> dict:
     svc = get_model_health_service()
     result = await svc.check_all(triggered_by="manual")
     return {"message": "Check completed", **result}
 
 
-@router.post("/model-health/check/{provider_id}", summary="只检查指定供应商的所有模型")
+@router.post("/model-health/check/{provider_id}", summary="Check models for one provider")
 async def check_provider_model_health(provider_id: str) -> dict:
     svc = get_model_health_service()
     try:
@@ -381,23 +425,23 @@ async def check_provider_model_health(provider_id: str) -> dict:
     }
 
 
-# ── 号池管理（Provider Keys） ────────────────────────────────────────────────
+# Admin API routes.
 
-@router.get("/provider-keys", summary="号池 Key 列表")
+@router.get("/provider-keys", summary="List provider pool keys")
 async def list_provider_keys(
-    provider_id: Optional[str] = Query(None, description="按供应商过滤"),
+    provider_id: Optional[str] = Query(None, description="Filter by provider."),
 ) -> list[ProviderKeyResponse]:
     svc = get_key_pool_service()
     rows = await svc.list_keys(provider_id=provider_id)
     return [ProviderKeyResponse.from_db(r) for r in rows]
 
 
-@router.post("/provider-keys", status_code=status.HTTP_201_CREATED, summary="添加 Key 到号池")
+@router.post("/provider-keys", status_code=status.HTTP_201_CREATED, summary="Add a provider pool key")
 async def add_provider_key(
     data: ProviderKeyCreate,
     session: AsyncSession = Depends(db_session),
 ) -> ProviderKeyResponse:
-    # 验证供应商存在
+    # Admin API routes.
     provider = await session.get(Provider, data.provider_id)
     if not provider:
         raise HTTPException(
@@ -406,18 +450,11 @@ async def add_provider_key(
         )
 
     svc = get_key_pool_service()
-    key_id = await svc.add_key(
-        provider_id=data.provider_id,
-        api_key=data.api_key,
-        name=data.name,
-        weight=data.weight,
-        notes=data.notes,
-    )
-    row = await svc.get_key(key_id)
+    row = await svc.add_key(data)
     return ProviderKeyResponse.from_db(row)
 
 
-@router.delete("/provider-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, summary="删除号池 Key")
+@router.delete("/provider-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a provider pool key")
 async def delete_provider_key(key_id: str) -> None:
     svc = get_key_pool_service()
     deleted = await svc.delete_key(key_id)
@@ -425,7 +462,7 @@ async def delete_provider_key(key_id: str) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found")
 
 
-@router.post("/provider-keys/{key_id}/enable", summary="启用号池 Key")
+@router.post("/provider-keys/{key_id}/enable", summary="Enable a provider pool key")
 async def enable_provider_key(key_id: str) -> ProviderKeyResponse:
     svc = get_key_pool_service()
     ok = await svc.toggle_key(key_id, True)
@@ -435,7 +472,7 @@ async def enable_provider_key(key_id: str) -> ProviderKeyResponse:
     return ProviderKeyResponse.from_db(row)
 
 
-@router.post("/provider-keys/{key_id}/disable", summary="禁用号池 Key")
+@router.post("/provider-keys/{key_id}/disable", summary="Disable a provider pool key")
 async def disable_provider_key(key_id: str) -> ProviderKeyResponse:
     svc = get_key_pool_service()
     ok = await svc.toggle_key(key_id, False)
@@ -445,23 +482,23 @@ async def disable_provider_key(key_id: str) -> ProviderKeyResponse:
     return ProviderKeyResponse.from_db(row)
 
 
-# ── 模型映射管理（Model Mappings） ─────────────────────────────────────────
+# Admin API routes.
 
-@router.get("/model-mappings", summary="模型映射列表")
+@router.get("/model-mappings", summary="List model mappings")
 async def list_model_mappings(
-    provider_id: Optional[str] = Query(None, description="按供应商过滤"),
+    provider_id: Optional[str] = Query(None, description="Filter by provider."),
 ) -> list[dict]:
     svc = get_model_mapping_service()
     rows = await svc.list_mappings(provider_id=provider_id)
     return [r.model_dump() for r in rows]
 
 
-@router.post("/model-mappings", status_code=status.HTTP_201_CREATED, summary="创建模型映射")
+@router.post("/model-mappings", status_code=status.HTTP_201_CREATED, summary="Create a model mapping")
 async def create_model_mapping(
     data: ModelMappingCreate,
     session: AsyncSession = Depends(db_session),
 ) -> dict:
-    # 验证供应商存在
+    # Admin API routes.
     provider = await session.get(Provider, data.provider_id)
     if not provider:
         raise HTTPException(
@@ -482,7 +519,7 @@ async def create_model_mapping(
         raise
 
 
-@router.put("/model-mappings/{mapping_id}", summary="更新模型映射")
+@router.put("/model-mappings/{mapping_id}", summary="Update a model mapping")
 async def update_model_mapping(
     mapping_id: int,
     provider_model: Optional[str] = None,
@@ -496,9 +533,417 @@ async def update_model_mapping(
     return result.model_dump()
 
 
-@router.delete("/model-mappings/{mapping_id}", status_code=status.HTTP_204_NO_CONTENT, summary="删除模型映射")
+@router.delete("/model-mappings/{mapping_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a model mapping")
 async def delete_model_mapping(mapping_id: int) -> None:
     svc = get_model_mapping_service()
     deleted = await svc.delete_mapping(mapping_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mapping not found")
+
+
+# ── Model Pricing ─────────────────────────────────────────────────────────────
+
+
+class ModelPricingUpsertBody(BaseModel):
+    """ModelPricingUpsertBody implementation."""
+    display_name: str | None = None
+    input_cost_per_million: str | None = None
+    output_cost_per_million: str | None = None
+    cache_read_cost_per_million: str | None = None
+    cache_creation_cost_per_million: str | None = None
+    context_length: int | None = None
+    max_output_tokens: int | None = None
+    supports_streaming: bool | None = None
+    supports_vision: bool | None = None
+    supports_function_calling: bool | None = None
+    supports_json_mode: bool | None = None
+    is_active: bool | None = None
+
+
+@router.get("/model-pricing", summary="List model pricing")
+async def list_model_pricing(
+    session: AsyncSession = Depends(db_session),
+) -> list[dict]:
+    stmt = select(ModelPricing)
+    result = await session.exec(stmt)
+
+    # Deduplicate by lowercase model_id (old DB may have duplicate rows)
+    seen: dict[str, dict] = {}
+    for r in result.all():
+        key = r.model_id.lower()
+        if key not in seen:
+            data = r.model_dump()
+            data["model_id"] = key
+            seen[key] = data
+
+    items = list(seen.values())
+    items.sort(key=lambda x: x["model_id"])
+
+    # Build reverse index: model_id → providers
+    providers_result = await session.exec(select(Provider))
+    all_providers = providers_result.all()
+    model_to_providers: dict[str, list[dict]] = {}
+    for p in all_providers:
+        models = p.supported_models or []
+        if isinstance(models, str):
+            import json
+            models = json.loads(models)
+        for m in models:
+            key = m.lower()
+            if key not in model_to_providers:
+                model_to_providers[key] = []
+            model_to_providers[key].append({
+                "id": p.id,
+                "name": p.name,
+            })
+
+    for item in items:
+        item["providers"] = model_to_providers.get(item["model_id"], [])
+
+    return items
+
+
+@router.put("/model-pricing/{model_id}", summary="Update model pricing")
+async def update_model_pricing(
+    model_id: str,
+    data: ModelPricingUpsertBody,
+    session: AsyncSession = Depends(db_session),
+) -> dict:
+    pricing = await session.get(ModelPricing, model_id)
+    if not pricing:
+        raise HTTPException(status_code=404, detail="Model pricing not found")
+    updates = data.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    for k, v in updates.items():
+        setattr(pricing, k, v)
+    pricing.updated_at = int(time.time())
+    session.add(pricing)
+    await session.commit()
+    await session.refresh(pricing)
+    return pricing.model_dump()
+
+
+@router.post("/model-pricing/sync", summary="Sync model pricing from provider supported_models")
+async def sync_model_pricing(
+    session: AsyncSession = Depends(db_session),
+) -> dict:
+    """
+    Collect all unique lowercase model names from all providers'
+    supported_models, and create a model_pricing entry for each
+    model name that does not already exist.
+    """
+    # Clean up duplicates: keep first row per lowercase model_id
+    await session.execute(text(
+        "DELETE FROM model_pricing WHERE rowid NOT IN ("
+        "SELECT MIN(rowid) FROM model_pricing GROUP BY LOWER(model_id))"
+    ))
+
+    result = await session.exec(select(Provider))
+    providers = result.all()
+
+    # Collect unique lowercase model names across all providers
+    unique_models: set[str] = set()
+    for provider in providers:
+        models = provider.supported_models or []
+        if isinstance(models, str):
+            import json
+            models = json.loads(models)
+        for model_name in models:
+            unique_models.add(model_name.lower())
+
+    # Fetch all existing model_ids (lowercase) to check duplicates
+    all_rows = await session.exec(select(ModelPricing))
+    existing_ids: set[str] = set()
+    for row in all_rows:
+        existing_ids.add(row.model_id.lower())
+
+    created = 0
+    for model_id in sorted(unique_models):
+        if model_id in existing_ids:
+            continue
+        pricing = ModelPricing(
+            model_id=model_id,
+            display_name=model_id,
+            updated_at=int(time.time()),
+        )
+        session.add(pricing)
+        created += 1
+
+    await session.commit()
+    return {"message": "Model pricing synced", "created": created}
+
+
+@router.delete("/model-pricing/{model_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete model pricing")
+async def delete_model_pricing(model_id: str, session: AsyncSession = Depends(db_session)) -> None:
+    pricing = await session.get(ModelPricing, model_id)
+    if not pricing:
+        raise HTTPException(status_code=404, detail="Model pricing not found")
+    await session.delete(pricing)
+    await session.commit()
+
+
+@router.get("/model-pricing/summary", summary="Get model pricing summary")
+async def get_model_pricing_summary(
+    session: AsyncSession = Depends(db_session),
+) -> dict:
+    """Return aggregate info about model pricing."""
+    result = await session.exec(select(ModelPricing))
+    rows = result.all()
+    providers = await session.exec(select(Provider))
+    all_providers = providers.all()
+    return {
+        "total": len(rows),
+        "active": sum(1 for r in rows if r.is_active),
+        "provider_count": len(all_providers),
+    }
+
+
+# Admin API routes.
+
+
+class UserCreateBody(BaseModel):
+    """UserCreateBody implementation."""
+    username: str
+    display_name: str
+    email: str | None = None
+    role: str = "user"
+    notes: str | None = None
+
+
+class BalanceAdjustBody(BaseModel):
+    """BalanceAdjustBody implementation."""
+    amount: str = Field(..., description="Amount; positive values add balance and negative values deduct balance.")
+    description: str | None = None
+
+
+@router.get("/users", summary="List users")
+async def list_users() -> list[dict]:
+    svc = get_user_service()
+    users = await svc.list_users()
+    return [
+        {
+            "id": u.id,
+            "username": u.username,
+            "email": u.email,
+            "display_name": u.display_name,
+            "role": u.role,
+            "status": u.status,
+            "balance": u.balance,
+            "notes": u.notes,
+            "created_at": u.created_at,
+            "updated_at": u.updated_at,
+            "last_login_at": u.last_login_at,
+        }
+        for u in users
+    ]
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED, summary="Create a user")
+async def create_user(data: UserCreateBody) -> dict:
+    svc = get_user_service()
+    try:
+        user = await svc.create(
+            username=data.username,
+            display_name=data.display_name,
+            email=data.email,
+            role=data.role,
+            notes=data.notes,
+        )
+    except Exception as e:
+        if "UNIQUE" in str(e):
+            raise HTTPException(status_code=409, detail=f"Username '{data.username}' already exists")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    return {
+        "id": user.id,
+        "username": user.username,
+        "display_name": user.display_name,
+        "email": user.email,
+        "role": user.role,
+        "status": user.status,
+        "balance": user.balance,
+        "notes": user.notes,
+        "created_at": user.created_at,
+    }
+
+
+@router.get("/users/{user_id}", summary="Get user details")
+async def get_user(user_id: str) -> dict:
+    svc = get_user_service()
+    user = await svc.get(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "display_name": user.display_name,
+        "role": user.role,
+        "status": user.status,
+        "balance": user.balance,
+        "notes": user.notes,
+        "created_at": user.created_at,
+        "updated_at": user.updated_at,
+        "last_login_at": user.last_login_at,
+    }
+
+
+@router.put("/users/{user_id}", summary="Update a user")
+async def update_user(
+    user_id: str,
+    display_name: str | None = None,
+    email: str | None = None,
+    role: str | None = None,
+    status: str | None = None,
+    notes: str | None = None,
+) -> dict:
+    svc = get_user_service()
+    kwargs = {k: v for k, v in {"display_name": display_name, "email": email, "role": role, "status": status, "notes": notes}.items() if v is not None}
+    user = await svc.update(user_id, **kwargs)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": "User updated"}
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a user")
+async def delete_user(user_id: str) -> None:
+    svc = get_user_service()
+    ok = await svc.delete(user_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="User not found")
+
+
+@router.post("/users/{user_id}/balance", summary="Adjust user balance")
+async def adjust_balance(user_id: str, data: BalanceAdjustBody) -> dict:
+    svc = get_user_service()
+    amount = data.amount
+    # Admin API routes.
+    if amount.startswith("-"):
+        # Admin API routes.
+        abs_amount = amount[1:]
+        user, txn = await svc.deduct_balance(
+            user_id=user_id,
+            amount=abs_amount,
+            description=data.description or "Admin deduction",
+        )
+    else:
+        user, txn = await svc.add_balance(
+            user_id=user_id,
+            amount=amount,
+            txn_type="admin_grant",
+            description=data.description or "Admin grant",
+        )
+    return {
+        "balance": user.balance,
+        "transaction": {
+            "id": txn.id,
+            "type": txn.type,
+            "amount": txn.amount,
+            "balance_before": txn.balance_before,
+            "balance_after": txn.balance_after,
+            "created_at": txn.created_at,
+        },
+    }
+
+
+@router.get("/request-logs", summary="List request logs")
+async def list_request_logs(
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=200, description="Items per page"),
+    provider_id: Optional[str] = Query(None, description="Filter by provider ID"),
+    model: Optional[str] = Query(None, description="Filter by model name"),
+    user_id: Optional[str] = Query(None, description="Filter by user ID"),
+    app_type: Optional[str] = Query(None, description="Filter by app type (claude/codex/gemini/generic)"),
+    status_code: Optional[int] = Query(None, description="Filter by HTTP status code"),
+    is_streaming: Optional[bool] = Query(None, description="Filter by streaming mode"),
+    start_time: Optional[int] = Query(None, description="Start unix timestamp"),
+    end_time: Optional[int] = Query(None, description="End unix timestamp"),
+    sort: str = Query("desc", enum=["asc", "desc"], description="Sort by created_at"),
+    session: AsyncSession = Depends(db_session),
+) -> dict:
+    conditions = []
+    params: dict[str, Any] = {"limit": page_size, "offset": (page - 1) * page_size}
+
+    if provider_id:
+        conditions.append("provider_id = :provider_id")
+        params["provider_id"] = provider_id
+    if model:
+        conditions.append("model LIKE :model")
+        params["model"] = f"%{model}%"
+    if user_id:
+        conditions.append("user_id = :user_id")
+        params["user_id"] = user_id
+    if app_type:
+        conditions.append("app_type = :app_type")
+        params["app_type"] = app_type
+    if status_code:
+        conditions.append("status_code = :status_code")
+        params["status_code"] = status_code
+    if is_streaming is not None:
+        conditions.append("is_streaming = :is_streaming")
+        params["is_streaming"] = int(is_streaming)
+    if start_time:
+        conditions.append("created_at >= :start_time")
+        params["start_time"] = start_time
+    if end_time:
+        conditions.append("created_at <= :end_time")
+        params["end_time"] = end_time
+
+    where = ""
+    if conditions:
+        where = "WHERE " + " AND ".join(conditions)
+
+    # Total count
+    count_sql = text(f"SELECT COUNT(*) FROM request_logs {where}")
+    count_result = await session.execute(count_sql, params)
+    total = count_result.scalar() or 0
+
+    # Paginated rows
+    order_dir = sort.upper()
+    data_sql = text(
+        f"SELECT rl.*, p.name AS provider_name"
+        f" FROM request_logs rl"
+        f" LEFT JOIN providers p ON rl.provider_id = p.id"
+        f" {where} ORDER BY rl.created_at {order_dir} LIMIT :limit OFFSET :offset"
+    )
+    result = await session.execute(data_sql, params)
+    rows = [dict(r) for r in result.mappings().all()]
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": rows,
+    }
+
+
+@router.get("/users/{user_id}/transactions", summary="List user transactions")
+async def get_user_transactions(
+    user_id: str,
+    limit: int = Query(50, ge=1, le=200),
+) -> list[dict]:
+    svc = get_user_service()
+    txns = await svc.get_transactions(user_id, limit=limit)
+    return [
+        {
+            "id": t.id,
+            "type": t.type,
+            "amount": t.amount,
+            "balance_before": t.balance_before,
+            "balance_after": t.balance_after,
+            "description": t.description,
+            "created_at": t.created_at,
+        }
+        for t in txns
+    ]
+
+
+@router.get("/users/{user_id}/usage", summary="List user usage records")
+async def get_user_usage(
+    user_id: str,
+    hours: int = Query(24, ge=1, le=720),
+) -> dict:
+    metrics = get_metrics_service()
+    start_ts = int(time.time()) - hours * 3600
+    return await metrics.get_stats(start_ts=start_ts, user_id=user_id)

@@ -1,11 +1,4 @@
-"""
-流式响应处理器
-
-优化的流式响应管理，支持：
-- 资源自动清理
-- 异常安全处理
-- 流状态监控
-"""
+"""Stream Handler module."""
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +14,7 @@ logger = get_logger(__name__)
 
 
 class StreamState(Enum):
-    """流状态"""
+    """StreamState implementation."""
     INIT = "init"
     ACTIVE = "active"
     COMPLETED = "completed"
@@ -31,7 +24,7 @@ class StreamState(Enum):
 
 @dataclass
 class StreamMetrics:
-    """流式响应指标"""
+    """StreamMetrics implementation."""
     request_id: str
     start_time: float = field(default_factory=asyncio.get_event_loop().time)
     end_time: Optional[float] = None
@@ -43,28 +36,21 @@ class StreamMetrics:
 
     @property
     def duration(self) -> float:
-        """流持续时间"""
+        """duration helper."""
         if self.end_time:
             return self.end_time - self.start_time
         return asyncio.get_event_loop().time() - self.start_time
 
     @property
     def ttfb(self) -> Optional[float]:
-        """首字节时间（Time To First Byte）"""
+        """ttfb helper."""
         if self.first_chunk_time:
             return self.first_chunk_time - self.start_time
         return None
 
 
 class StreamHandler:
-    """
-    流式响应处理器
-
-    功能：
-    - 资源自动清理
-    - 异常安全处理
-    - 流状态监控
-    """
+    """StreamHandler implementation."""
 
     def __init__(self):
         self._active_streams: dict[str, asyncio.Task] = {}
@@ -77,24 +63,14 @@ class StreamHandler:
         request_id: str,
         on_chunk: Optional[Callable[[str], None]] = None,
     ) -> AsyncGenerator[str, None]:
-        """
-        处理流式响应
-
-        Args:
-            stream_gen: 原始流生成器
-            request_id: 请求 ID
-            on_chunk: 每收到一个 chunk 的回调
-
-        Yields:
-            str: SSE 格式的 chunk
-        """
+        """handle helper."""
         metrics = StreamMetrics(request_id=request_id)
         self._metrics[request_id] = metrics
         metrics.state = StreamState.ACTIVE
 
         try:
             async for chunk in stream_gen:
-                # 记录首字节时间
+                # Internal implementation note.
                 if metrics.first_chunk_time is None:
                     metrics.first_chunk_time = asyncio.get_event_loop().time()
 
@@ -113,7 +89,7 @@ class StreamHandler:
 
                 yield chunk
 
-            # 正常完成
+            # Internal implementation note.
             metrics.end_time = asyncio.get_event_loop().time()
             metrics.state = StreamState.COMPLETED
 
@@ -151,7 +127,7 @@ class StreamHandler:
             await self._cleanup(request_id)
 
     async def _cleanup(self, request_id: str) -> None:
-        """清理流资源"""
+        """ cleanup helper."""
         async with self._lock:
             if request_id in self._active_streams:
                 task = self._active_streams.pop(request_id)
@@ -162,7 +138,7 @@ class StreamHandler:
                     except asyncio.CancelledError:
                         pass
 
-            # 清理过期的 metrics（保留 1 小时）
+            # Internal implementation note.
             now = asyncio.get_event_loop().time()
             expired = [
                 rid
@@ -173,20 +149,20 @@ class StreamHandler:
                 del self._metrics[rid]
 
     async def register_task(self, request_id: str, task: asyncio.Task) -> None:
-        """注册后台任务"""
+        """register task helper."""
         async with self._lock:
             self._active_streams[request_id] = task
 
     def get_metrics(self, request_id: str) -> Optional[StreamMetrics]:
-        """获取流指标"""
+        """get metrics helper."""
         return self._metrics.get(request_id)
 
     def get_active_count(self) -> int:
-        """获取活跃流数量"""
+        """get active count helper."""
         return len(self._active_streams)
 
     async def cancel_stream(self, request_id: str) -> bool:
-        """取消指定流"""
+        """cancel stream helper."""
         async with self._lock:
             if request_id not in self._active_streams:
                 return False
@@ -205,7 +181,7 @@ class StreamHandler:
             return True
 
     async def cancel_all(self) -> int:
-        """取消所有活跃流"""
+        """cancel all helper."""
         count = 0
         async with self._lock:
             for request_id, task in list(self._active_streams.items()):
@@ -220,12 +196,12 @@ class StreamHandler:
         return count
 
 
-# 全局实例
+# Internal implementation note.
 _stream_handler: Optional[StreamHandler] = None
 
 
 def get_stream_handler() -> StreamHandler:
-    """获取全局流处理器"""
+    """get stream handler helper."""
     global _stream_handler
     if _stream_handler is None:
         _stream_handler = StreamHandler()

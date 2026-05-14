@@ -1,7 +1,4 @@
-"""
-API Gateway Database Initialization Script
-基于 CC Switch 设计，适配 API 网关需求
-"""
+"""Database initialization helpers."""
 
 import sqlite3
 import json
@@ -12,15 +9,15 @@ from pathlib import Path
 
 
 def init_database(db_path: str = "api_gateway.db"):
-    """初始化数据库"""
+    """init database helper."""
 
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
 
-    # 启用外键约束
+    # Database initialization helpers.
     cursor.execute("PRAGMA foreign_keys = ON")
 
-    # 读取并执行 SQL 文件
+    # Database initialization helpers.
     with open('api_gateway_schema.sql', 'r', encoding='utf-8') as f:
         cursor.executescript(f.read())
 
@@ -30,7 +27,7 @@ def init_database(db_path: str = "api_gateway.db"):
 
 
 def add_sample_providers(conn: sqlite3.Connection):
-    """添加示例供应商"""
+    """add sample providers helper."""
 
     providers = [
         {
@@ -38,11 +35,13 @@ def add_sample_providers(conn: sqlite3.Connection):
             "name": "OpenAI Official",
             "provider_type": "openai",
             "app_type": "generic",
+            "api_key_header": "Authorization",
             "category": "official",
             "website_url": "https://platform.openai.com",
             "base_url": "https://api.openai.com/v1",
             "supported_models": json.dumps(["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"]),
             "priority": 0,
+            "is_enabled": 1,
             "is_current": 1,
             "in_failover_queue": 1,
             "cost_multiplier": "1.0",
@@ -61,11 +60,13 @@ def add_sample_providers(conn: sqlite3.Connection):
             "name": "Anthropic Claude",
             "provider_type": "anthropic",
             "app_type": "claude",
+            "api_key_header": "x-api-key",
             "category": "official",
             "website_url": "https://www.anthropic.com",
             "base_url": "https://api.anthropic.com",
             "supported_models": json.dumps(["claude-opus-4", "claude-sonnet-4", "claude-haiku-4"]),
             "priority": 1,
+            "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
             "cost_multiplier": "1.0",
@@ -80,11 +81,13 @@ def add_sample_providers(conn: sqlite3.Connection):
             "name": "Azure OpenAI",
             "provider_type": "azure",
             "app_type": "generic",
+            "api_key_header": "api-key",
             "category": "official",
             "website_url": "https://azure.microsoft.com",
             "base_url": "https://{resource_name}.openai.azure.com",
             "supported_models": json.dumps(["gpt-4o", "gpt-4", "gpt-35-turbo"]),
             "priority": 2,
+            "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
             "cost_multiplier": "1.1",
@@ -95,14 +98,16 @@ def add_sample_providers(conn: sqlite3.Connection):
         },
         {
             "id": "aliyun-qwen",
-            "name": "阿里云百炼 (Qwen)",
+            "name": "Alibaba Cloud Bailian (Qwen)",
             "provider_type": "openai_compatible",
             "app_type": "generic",
+            "api_key_header": "Authorization",
             "category": "cn_official",
             "website_url": "https://bailian.console.aliyun.com",
             "base_url": "https://dashscope.aliyuncs.com/apps/anthropic",
             "supported_models": json.dumps(["qwen3.6-plus", "qwen-max", "qwen-turbo"]),
             "priority": 10,
+            "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
             "cost_multiplier": "0.8",
@@ -115,14 +120,16 @@ def add_sample_providers(conn: sqlite3.Connection):
         },
         {
             "id": "zhipu-ai",
-            "name": "智谱 AI",
+            "name": "Zhipu AI",
             "provider_type": "anthropic_compatible",
             "app_type": "claude",
+            "api_key_header": "Authorization",
             "category": "cn_official",
             "website_url": "https://open.bigmodel.cn",
             "base_url": "https://open.bigmodel.cn/api/anthropic",
             "supported_models": json.dumps(["glm-4", "glm-4-plus", "glm-3-turbo"]),
             "priority": 11,
+            "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
             "cost_multiplier": "0.7",
@@ -138,12 +145,12 @@ def add_sample_providers(conn: sqlite3.Connection):
     for p in providers:
         cursor.execute('''
             INSERT OR REPLACE INTO providers (
-                id, name, provider_type, app_type, category, website_url, base_url,
-                supported_models, priority, is_current, in_failover_queue,
+                id, name, provider_type, app_type, api_key_header, category, website_url, base_url,
+                supported_models, priority, is_enabled, is_current, in_failover_queue,
                 cost_multiplier, config, created_at
             ) VALUES (
-                :id, :name, :provider_type, :app_type, :category, :website_url, :base_url,
-                :supported_models, :priority, :is_current, :in_failover_queue,
+                :id, :name, :provider_type, :app_type, :api_key_header, :category, :website_url, :base_url,
+                :supported_models, :priority, :is_enabled, :is_current, :in_failover_queue,
                 :cost_multiplier, :config, strftime('%s', 'now')
             )
         ''', p)
@@ -153,7 +160,7 @@ def add_sample_providers(conn: sqlite3.Connection):
 
 
 def add_sample_model_pricing(conn: sqlite3.Connection):
-    """添加示例模型定价"""
+    """add sample model pricing helper."""
 
     pricing = [
         # OpenAI
@@ -185,7 +192,7 @@ def add_sample_model_pricing(conn: sqlite3.Connection):
 
 
 def add_sample_endpoints(conn: sqlite3.Connection):
-    """添加示例端点"""
+    """add sample endpoints helper."""
 
     endpoints = [
         ("openai-official", "generic", "default", "https://api.openai.com/v1", 1),
@@ -207,12 +214,12 @@ def add_sample_endpoints(conn: sqlite3.Connection):
 
 
 def add_sample_api_keys(conn: sqlite3.Connection):
-    """添加示例 API Keys (仅示例，不包含真实 key)"""
+    """add sample api keys helper."""
 
-    # 这里只是示例，实际使用时应该从配置文件读取
+    # Database initialization helpers.
     cursor = conn.cursor()
 
-    # 添加占位记录，实际使用时应该加密存储
+    # Database initialization helpers.
     cursor.execute('''
         INSERT INTO api_keys (id, provider_id, name, key_hash, key_prefix, is_active)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -230,14 +237,14 @@ def add_sample_api_keys(conn: sqlite3.Connection):
 
 
 def verify_database(conn: sqlite3.Connection):
-    """验证数据库结构"""
+    """verify database helper."""
 
     cursor = conn.cursor()
 
     print("Database verification:")
     print("-" * 60)
 
-    # 检查表
+    # Database initialization helpers.
     cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
     tables = [row[0] for row in cursor.fetchall()]
     print(f"Tables: {len(tables)}")
@@ -247,7 +254,7 @@ def verify_database(conn: sqlite3.Connection):
             count = cursor.fetchone()[0]
             print(f"  - {table}: {count} records")
 
-    # 检查外键
+    # Database initialization helpers.
     cursor.execute('''
         SELECT name, sql FROM sqlite_master
         WHERE type='table' AND sql LIKE '%FOREIGN KEY%'
@@ -255,7 +262,7 @@ def verify_database(conn: sqlite3.Connection):
     fk_tables = cursor.fetchall()
     print(f"\nForeign key tables: {len(fk_tables)}")
 
-    # 检查索引
+    # Database initialization helpers.
     cursor.execute("SELECT name FROM sqlite_master WHERE type='index'")
     indexes = [row[0] for row in cursor.fetchall()]
     print(f"Indexes: {len(indexes)}")
@@ -264,7 +271,7 @@ def verify_database(conn: sqlite3.Connection):
 
 
 def export_schema_info(conn: sqlite3.Connection):
-    """导出数据库结构信息"""
+    """export schema info helper."""
 
     cursor = conn.cursor()
     schema_info = {
@@ -273,7 +280,7 @@ def export_schema_info(conn: sqlite3.Connection):
         "foreign_keys": []
     }
 
-    # 获取所有表
+    # Database initialization helpers.
     cursor.execute('''
         SELECT name, sql FROM sqlite_master
         WHERE type='table' AND name NOT LIKE 'sqlite_%'
@@ -284,7 +291,7 @@ def export_schema_info(conn: sqlite3.Connection):
             "sql": sql
         })
 
-    # 获取所有索引
+    # Database initialization helpers.
     cursor.execute('''
         SELECT name, tbl_name, sql FROM sqlite_master
         WHERE type='index'
@@ -296,41 +303,58 @@ def export_schema_info(conn: sqlite3.Connection):
             "sql": sql
         })
 
-    # 保存为 JSON
+    # Database initialization helpers.
     with open('api_gateway_schema.json', 'w', encoding='utf-8') as f:
         json.dump(schema_info, f, indent=2, ensure_ascii=False)
 
     print(f"[OK] Schema exported to: api_gateway_schema.json")
 
 
+def backup_database(db_path: str = "api_gateway.db", backup_dir: str = "backup"):
+    """Backup the database to the specified directory."""
+    backup_path = Path(backup_dir) / f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(db_path)
+    with open(backup_path, 'wb') as f:
+        for line in conn.iterdump():
+            f.write(f"{line}\n".encode('utf-8'))
+
+    print(f"[OK] Database backup created: {backup_path}")
+    return str(backup_path)
+
+
 def main():
-    """主函数"""
+    """main helper."""
     db_path = "api_gateway.db"
 
     print("=" * 60)
     print("API Gateway Database Initialization")
     print("=" * 60)
 
-    # 初始化数据库
+    # Database initialization helpers.
     conn = init_database(db_path)
 
-    # 添加示例数据
+    # Database initialization helpers.
     add_sample_providers(conn)
     add_sample_model_pricing(conn)
     add_sample_endpoints(conn)
     add_sample_api_keys(conn)
 
-    # 验证
+    # Database initialization helpers.
     verify_database(conn)
 
-    # 导出结构
+    # Database initialization helpers.
     export_schema_info(conn)
+
+    # Database initialization helpers.
+    backup_database(db_path)
 
     conn.close()
 
     print(f"\n[OK] Database initialization complete!")
-    print(f"  文件: {db_path}")
-    print(f"  大小: {Path(db_path).stat().st_size / 1024:.1f} KB")
+    print(f"  File: {db_path}")
+    print(f"  Size: {Path(db_path).stat().st_size / 1024:.1f} KB")
 
 
 if __name__ == "__main__":

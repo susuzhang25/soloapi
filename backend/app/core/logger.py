@@ -1,6 +1,4 @@
-"""
-结构化日志，基于 structlog
-"""
+"""Logger module."""
 from __future__ import annotations
 
 import logging
@@ -9,10 +7,10 @@ import sys
 import structlog
 from structlog.types import EventDict, Processor
 
-from app.core.config import get_settings
 
 
 def _add_app_context(logger: logging.Logger, method: str, event_dict: EventDict) -> EventDict:
+    from app.core.config import get_settings
     settings = get_settings()
     event_dict["service"] = settings.app_name
     event_dict["version"] = settings.app_version
@@ -20,6 +18,7 @@ def _add_app_context(logger: logging.Logger, method: str, event_dict: EventDict)
 
 
 def setup_logging() -> None:
+    from app.core.config import get_settings
     settings = get_settings()
     log_level = settings.log_level.upper()
 
@@ -66,7 +65,7 @@ def setup_logging() -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(log_level)
 
-    # 降低 httpx / uvicorn 噪音
+    # Internal implementation note.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)

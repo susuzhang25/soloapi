@@ -1,6 +1,4 @@
-"""
-User 和 Transaction SQLModel 表定义
-"""
+"""User module."""
 from __future__ import annotations
 
 import time

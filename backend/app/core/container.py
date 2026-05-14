@@ -1,8 +1,4 @@
-"""
-依赖注入容器 - 集中管理所有服务依赖
-
-解决循环导入问题，提供清晰的服务生命周期管理
-"""
+"""Container module."""
 from __future__ import annotations
 
 import asyncio
@@ -24,16 +20,9 @@ if TYPE_CHECKING:
 
 @dataclass
 class ServiceContainer:
-    """
-    服务容器 - 集中管理所有服务依赖
+    """ServiceContainer implementation."""
 
-    用法：
-        async with managed_services() as services:
-            pool = services.provider_pool
-            metrics = services.metrics
-    """
-
-    # 核心服务
+    # Internal implementation note.
     provider_pool: Optional["ProviderPool"] = None
     failover: Optional["FailoverManager"] = None
     metrics: Optional["MetricsService"] = None
@@ -44,12 +33,12 @@ class ServiceContainer:
     mapping: Optional["ModelMappingService"] = None
     model_health: Optional["ModelHealthService"] = None
 
-    # 状态
+    # Internal implementation note.
     _initialized: bool = field(default=False, repr=False)
     _startup_tasks: list[asyncio.Task] = field(default_factory=list, repr=False)
 
     async def initialize(self) -> None:
-        """初始化所有服务（按依赖顺序）"""
+        """initialize helper."""
         if self._initialized:
             return
 
@@ -63,30 +52,30 @@ class ServiceContainer:
         from app.services.quota_service import init_quota_service
         from app.services.session_service import init_session_service
 
-        # 1. 基础服务（无依赖）
+        # Internal implementation note.
         self.failover = get_failover_manager()
         self.metrics = init_metrics_service()
         self.cost = init_cost_service()
         self.quota = init_quota_service()
         self.session = init_session_service()
 
-        # 2. 数据库依赖服务
+        # Internal implementation note.
         self.key_pool = init_key_pool_service()
         await self.key_pool.reload()
 
         self.mapping = init_model_mapping_service()
         await self.mapping.reload()
 
-        # 3. 核心调度服务（依赖上述服务）
+        # Internal implementation note.
         self.provider_pool = await init_pool()
 
-        # 4. 健康检查服务
+        # Internal implementation note.
         self.model_health = init_model_health_service()
 
         self._initialized = True
 
     async def start_background_tasks(self) -> None:
-        """启动后台任务"""
+        """start background tasks helper."""
         from app.core.healthcheck import run_health_checks
         from app.services.rollup_service import run_rollup_loop
 
@@ -104,20 +93,20 @@ class ServiceContainer:
         ]
 
     async def shutdown(self) -> None:
-        """优雅关闭所有服务"""
-        # 1. 取消后台任务
+        """shutdown helper."""
+        # Internal implementation note.
         for task in self._startup_tasks:
             task.cancel()
         await asyncio.gather(*self._startup_tasks, return_exceptions=True)
 
-        # 2. 停止 metrics
+        # Internal implementation note.
         if self.metrics:
             try:
                 await self.metrics.stop()
             except Exception:
                 pass
 
-        # 3. 释放数据库连接
+        # Internal implementation note.
         from app.db.engine import dispose_engine
 
         await dispose_engine()
@@ -125,13 +114,13 @@ class ServiceContainer:
         self._initialized = False
 
 
-# ── 全局容器实例（生产用）────────────────────────────────────────────────────────
+# Internal implementation note.
 
 _container: Optional[ServiceContainer] = None
 
 
 def get_container() -> ServiceContainer:
-    """获取全局容器实例"""
+    """get container helper."""
     global _container
     if _container is None:
         raise RuntimeError(
@@ -142,34 +131,25 @@ def get_container() -> ServiceContainer:
 
 
 def init_container() -> ServiceContainer:
-    """初始化全局容器（仅应调用一次）"""
+    """init container helper."""
     global _container
     _container = ServiceContainer()
     return _container
 
 
 async def reset_container() -> None:
-    """重置全局容器（用于测试）"""
+    """reset container helper."""
     global _container
     if _container:
         await _container.shutdown()
     _container = None
 
 
-# ── 上下文管理器（推荐用法）─────────────────────────────────────────────────────
+# Internal implementation note.
 
 @asynccontextmanager
 async def managed_services() -> AsyncGenerator[ServiceContainer, None]:
-    """
-    服务生命周期管理上下文
-
-    用法：
-        async with managed_services() as services:
-            # 使用服务
-            pool = services.provider_pool
-            ...
-        # 自动清理
-    """
+    """managed services helper."""
     container = init_container()
     try:
         await container.initialize()
@@ -180,17 +160,10 @@ async def managed_services() -> AsyncGenerator[ServiceContainer, None]:
         await reset_container()
 
 
-# ── 依赖注入装饰器（可选）──────────────────────────────────────────────────────
+# Internal implementation note.
 
 def inject(**service_names: str):
-    """
-    依赖注入装饰器 - 自动从容器获取服务
-
-    用法：
-        @inject(pool="provider_pool", metrics="metrics")
-        async def my_function(pool, metrics, other_arg):
-            ...
-    """
+    """inject helper."""
 
     def decorator(func):
         async def wrapper(*args, **kwargs):

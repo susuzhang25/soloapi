@@ -139,6 +139,16 @@ def list_providers():
     return jsonify(db.get_providers())
 ```
 
+### 3. 备份数据库
+
+```python
+from backend.app.db.init_database import backup_database
+
+# 创建数据库备份
+backup_path = backup_database()
+print(f"备份文件路径: {backup_path}")
+```
+
 ## 性能优化
 
 ### 索引

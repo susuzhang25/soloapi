@@ -1,7 +1,4 @@
-"""
-滑动窗口限流器（基于内存，单进程适用）
-生产环境多进程场景可替换为 Redis 后端
-"""
+"""Rate Limit module."""
 from __future__ import annotations
 
 import asyncio
@@ -18,10 +15,7 @@ logger = get_logger(__name__)
 
 
 def _parse_rate(rate_str: str) -> tuple[int, int]:
-    """
-    解析 "60/minute" → (60, 60)
-    解析 "100/hour"  → (100, 3600)
-    """
+    """ parse rate helper."""
     count_str, period_str = rate_str.split("/")
     count = int(count_str.strip())
     period_map = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
@@ -30,7 +24,7 @@ def _parse_rate(rate_str: str) -> tuple[int, int]:
 
 
 class SlidingWindowLimiter:
-    """单键滑动窗口限流"""
+    """SlidingWindowLimiter implementation."""
 
     def __init__(self, limit: int, window_seconds: int) -> None:
         self._limit = limit
@@ -43,7 +37,7 @@ class SlidingWindowLimiter:
             now = time.monotonic()
             window = self._windows[key]
 
-            # 清除过期时间戳
+            # Internal implementation note.
             while window and window[0] <= now - self._window:
                 window.popleft()
 
@@ -63,7 +57,7 @@ class SlidingWindowLimiter:
 
 
 class RateLimitManager:
-    """多策略限流管理器"""
+    """RateLimitManager implementation."""
 
     def __init__(self) -> None:
         settings = get_settings()
@@ -72,7 +66,7 @@ class RateLimitManager:
 
         self._default = SlidingWindowLimiter(default_limit, default_window)
         self._stream = SlidingWindowLimiter(stream_limit, stream_window)
-        # per-provider 限流：provider_id → limiter
+        # Internal implementation note.
         self._provider_limiters: dict[str, SlidingWindowLimiter] = {}
 
     async def check(
@@ -82,13 +76,7 @@ class RateLimitManager:
         provider_id: Optional[str] = None,
         rpm_limit: Optional[int] = None,
     ) -> None:
-        """
-        检查限流，超限时抛出 429
-        :param key: 限流标识（IP 或 API Key）
-        :param is_stream: 是否流式请求
-        :param provider_id: 供应商 ID（可选，做供应商级限流）
-        :param rpm_limit: 供应商配置的 RPM 限额
-        """
+        """check helper."""
         settings = get_settings()
         if not settings.rate_limit_enabled:
             return
@@ -100,7 +88,7 @@ class RateLimitManager:
                 detail="Rate limit exceeded",
             )
 
-        # 供应商级限流
+        # Internal implementation note.
         if provider_id and rpm_limit:
             pl = self._provider_limiters.get(provider_id)
             if pl is None:
@@ -114,13 +102,13 @@ class RateLimitManager:
 
 
 def get_client_key(request: Request) -> str:
-    """从请求提取限流 key（优先使用 API Key，其次用 IP）"""
+    """get client key helper."""
     auth = request.headers.get("authorization", "")
     if auth.startswith("Bearer "):
         token = auth[7:]
-        # 截取前 16 字符避免泄露完整 key
+        # Internal implementation note.
         return f"apikey:{token[:16]}"
-    # 从 X-Forwarded-For 或直接连接 IP
+    # Internal implementation note.
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return f"ip:{forwarded.split(',')[0].strip()}"
@@ -129,7 +117,7 @@ def get_client_key(request: Request) -> str:
     return "ip:unknown"
 
 
-# 单例
+# Internal implementation note.
 _rate_limit_manager: Optional[RateLimitManager] = None
 
 

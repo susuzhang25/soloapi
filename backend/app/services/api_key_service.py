@@ -1,8 +1,4 @@
-"""
-API Key 服务
-- 生成、验证、撤销、删除虚拟网关 API Key
-- Key 以 SHA-256 哈希存储，原始密钥只在创建时返回一次
-"""
+"""Api Key Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -34,25 +30,21 @@ def _generate_raw_key() -> str:
 
 class ApiKeyService:
     def __init__(self) -> None:
-        # 验证缓存：hash → (key_dict, ts)，减少 DB 压力（TTL 60 s）
+        # Internal implementation note.
         self._cache: dict[str, tuple[dict, float]] = {}
 
-    # ── 创建 ──────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def create(self, data: ApiKeyCreate) -> ApiKeyCreated:
-        """生成新 Key 并写入数据库，返回含明文密钥的响应（仅此一次）"""
+        """create helper."""
         raw_key = _generate_raw_key()
         key_hash = _hash_key(raw_key)
         key_prefix = raw_key[:20] + "..."
 
-        provider_id = data.provider_id
-        if not provider_id:
-            provider_id = await self._default_provider_id()
-
         now = int(time.time())
         ak = ApiKey(
             id=str(uuid.uuid4()),
-            provider_id=provider_id,
+            provider_id=data.provider_id,
             name=data.name,
             key_hash=key_hash,
             key_prefix=key_prefix,
@@ -75,6 +67,8 @@ class ApiKeyService:
             provider_id=ak.provider_id,
             name=ak.name,
             key_prefix=key_prefix,
+            user_id=ak.user_id,
+            tags=ak.tags,
             is_active=True,
             expires_at=ak.expires_at,
             rate_limit_per_minute=ak.rate_limit_per_minute,
@@ -85,13 +79,10 @@ class ApiKeyService:
             raw_key=raw_key,
         )
 
-    # ── 验证 ──────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def verify(self, raw_key: str) -> Optional[dict]:
-        """
-        验证原始密钥，返回 key 记录字典（不含 key_hash）或 None。
-        使用内存缓存（60s TTL）减少 DB 查询。
-        """
+        """verify helper."""
         key_hash = _hash_key(raw_key)
         now = time.time()
 
@@ -146,7 +137,7 @@ class ApiKeyService:
         return True
 
     async def _update_usage(self, key_id: str) -> None:
-        """异步更新使用统计（best-effort）"""
+        """ update usage helper."""
         try:
             now_ts = int(time.time())
             async with get_session() as session:
@@ -159,10 +150,10 @@ class ApiKeyService:
         except Exception as e:
             logger.warning("api_key_usage_update_failed", key_id=key_id, error=str(e))
 
-    # ── 查询 ──────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def list_keys(self) -> list[ApiKey]:
-        """列出所有 Key（不含 key_hash）"""
+        """list keys helper."""
         async with get_session() as session:
             stmt = select(ApiKey).order_by(ApiKey.created_at.desc())
             result = await session.exec(stmt)
@@ -172,10 +163,10 @@ class ApiKeyService:
         async with get_session() as session:
             return await session.get(ApiKey, key_id)
 
-    # ── 操作 ──────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def revoke(self, key_id: str) -> bool:
-        """停用 Key（软删除）"""
+        """revoke helper."""
         async with get_session() as session:
             ak = await session.get(ApiKey, key_id)
             if not ak:
@@ -187,7 +178,7 @@ class ApiKeyService:
         return True
 
     async def enable(self, key_id: str) -> bool:
-        """重新启用 Key"""
+        """enable helper."""
         async with get_session() as session:
             ak = await session.get(ApiKey, key_id)
             if not ak:
@@ -198,7 +189,7 @@ class ApiKeyService:
         return True
 
     async def delete(self, key_id: str) -> bool:
-        """硬删除 Key"""
+        """delete helper."""
         async with get_session() as session:
             ak = await session.get(ApiKey, key_id)
             if not ak:
@@ -215,10 +206,10 @@ class ApiKeyService:
             if row.get("id") != key_id
         }
 
-    # ── 辅助 ──────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def _default_provider_id(self) -> str:
-        """返回第一个启用的 provider 的 ID"""
+        """ default provider id helper."""
         async with get_session() as session:
             stmt = (
                 select(Provider)
@@ -233,7 +224,7 @@ class ApiKeyService:
         return p.id
 
 
-# ── 单例 ──────────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 _api_key_service: Optional[ApiKeyService] = None
 

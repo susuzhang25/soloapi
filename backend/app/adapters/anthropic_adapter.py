@@ -1,10 +1,4 @@
-"""
-Anthropic 协议适配器
-职责：
-  1. 将 Anthropic Messages API 请求体解析为 UnifiedRequest
-  2. 将 UnifiedResponse 序列化为 Anthropic 格式响应
-  3. 将 UnifiedResponse 流转换为 Anthropic SSE 流
-"""
+"""Anthropic Adapter module."""
 from __future__ import annotations
 
 import json
@@ -23,9 +17,9 @@ from app.models.request_log import (
 
 
 class AnthropicAdapter:
-    """Anthropic Messages API ↔ Unified 格式转换"""
+    """AnthropicAdapter implementation."""
 
-    # ── 请求：Anthropic → Unified ────────────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     def to_unified(body: dict[str, Any], client_type: str = "anthropic") -> UnifiedRequest:
@@ -68,7 +62,7 @@ class AnthropicAdapter:
             original_model=body["model"],
         )
 
-    # ── 响应：Unified → Anthropic ────────────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     def from_unified(resp: UnifiedResponse) -> dict[str, Any]:
@@ -98,7 +92,7 @@ class AnthropicAdapter:
             },
         }
 
-    # ── 流式响应：Unified SSE → Anthropic SSE ────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     async def stream_from_unified(
@@ -106,9 +100,7 @@ class AnthropicAdapter:
         model: str,
         message_id: str,
     ) -> AsyncGenerator[str, None]:
-        """
-        将后端 SSE 流透传给客户端（已经是 Anthropic 格式时直接转发）
-        """
+        """stream from unified helper."""
         async for line in stream:
             yield line
 
@@ -118,11 +110,7 @@ class AnthropicAdapter:
         model: str,
         message_id: str,
     ) -> AsyncGenerator[str, None]:
-        """
-        将 OpenAI SSE 流转换为 Anthropic SSE 流
-        OpenAI: data: {"choices":[{"delta":{"content":"hi"},...}],...}
-        Anthropic: data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"},...}
-        """
+        """stream from openai helper."""
         input_tokens = 0
         output_tokens = 0
         block_index = 0
@@ -134,7 +122,7 @@ class AnthropicAdapter:
                 continue
             payload = line[5:].strip()
             if payload == "[DONE]":
-                # 发送 message_delta + message_stop
+                # Internal implementation note.
                 yield f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':'end_turn','stop_sequence':None},'usage':{'output_tokens':output_tokens}})}\n\n"
                 yield f"data: {json.dumps({'type':'message_stop'})}\n\n"
                 return
@@ -144,7 +132,7 @@ class AnthropicAdapter:
             except json.JSONDecodeError:
                 continue
 
-            # 首条消息：发送 message_start
+            # Internal implementation note.
             if not started:
                 started = True
                 yield f"data: {json.dumps({'type':'message_start','message':{'id':message_id,'type':'message','role':'assistant','model':model,'content':[],'stop_reason':None,'usage':{'input_tokens':input_tokens,'output_tokens':0}}})}\n\n"
@@ -153,7 +141,7 @@ class AnthropicAdapter:
 
             choices = data.get("choices", [])
             if not choices:
-                # 可能是 usage chunk
+                # Internal implementation note.
                 usage = data.get("usage", {})
                 if usage:
                     input_tokens = usage.get("prompt_tokens", input_tokens)
@@ -166,7 +154,7 @@ class AnthropicAdapter:
             tool_calls = delta.get("tool_calls", [])
 
             if content:
-                output_tokens += 1  # 粗略估计
+                output_tokens += 1  # Internal implementation note.
                 yield f"data: {json.dumps({'type':'content_block_delta','index':block_index,'delta':{'type':'text_delta','text':content}})}\n\n"
 
             for tc in tool_calls:

@@ -1,9 +1,4 @@
-"""
-Gemini 协议适配器
-职责：
-  1. 将 Gemini generateContent 请求解析为 UnifiedRequest
-  2. 将 UnifiedResponse 序列化为 Gemini 格式响应
-"""
+"""Gemini Adapter module."""
 from __future__ import annotations
 
 from typing import Any
@@ -19,9 +14,9 @@ from app.models.request_log import (
 
 
 class GeminiAdapter:
-    """Google Gemini API ↔ Unified 格式转换"""
+    """GeminiAdapter implementation."""
 
-    # ── 请求：Gemini → Unified ───────────────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     def to_unified(body: dict[str, Any], model: str, client_type: str = "gemini") -> UnifiedRequest:
@@ -96,7 +91,7 @@ class GeminiAdapter:
             original_model=model,
         )
 
-    # ── 响应：Unified → Gemini ───────────────────────────────────────────────
+    # Internal implementation note.
 
     @staticmethod
     def from_unified(resp: UnifiedResponse) -> dict[str, Any]:

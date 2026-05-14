@@ -1,24 +1,4 @@
-"""
-Anthropic Provider Config
-
-双向转换：
-  transform_request:  OpenAI /v1/chat/completions → Anthropic /v1/messages
-  transform_response: Anthropic /v1/messages 响应 → OpenAI /v1/chat/completions 响应
-
-关键格式差异：
-  请求侧：
-    - system role 消息 → 顶层 system 字段
-    - tools[].function.parameters → tools[].input_schema
-    - tool_calls in assistant message → tool_use content blocks
-    - role=tool 消息 → role=user + tool_result content block
-    - stop (str|list) → stop_sequences (list)
-    - max_tokens 必须存在（Anthropic 强制要求）
-  响应侧：
-    - content[].type=text → choices[0].message.content
-    - content[].type=tool_use → choices[0].message.tool_calls
-    - stop_reason 映射：end_turn→stop, max_tokens→length, tool_use→tool_calls
-    - usage.input_tokens → usage.prompt_tokens
-"""
+"""Transformation module."""
 from __future__ import annotations
 
 import json
@@ -30,7 +10,7 @@ from app.llms.base import BaseConfig
 
 
 class AnthropicConfig(BaseConfig):
-    """Anthropic Messages API 格式双向转换器。"""
+    """AnthropicConfig implementation."""
 
     # ── transform_request ─────────────────────────────────────────────────────
 
@@ -57,7 +37,7 @@ class AnthropicConfig(BaseConfig):
             if role == "assistant":
                 anthropic_content: list[dict] = []
 
-                # 普通文本
+                # Internal implementation note.
                 if isinstance(content, str) and content:
                     anthropic_content.append({"type": "text", "text": content})
                 elif isinstance(content, list):
@@ -141,7 +121,7 @@ class AnthropicConfig(BaseConfig):
                         })
                 messages_out.append({"role": "user", "content": anthropic_parts})
 
-        # ── 构建请求 body ──────────────────────────────────────────────────────
+        # Internal implementation note.
         body: dict[str, Any] = {
             "model": openai_params.get("model", ""),
             "messages": messages_out,
@@ -158,7 +138,7 @@ class AnthropicConfig(BaseConfig):
         if (top_k := openai_params.get("top_k")) is not None:
             body["top_k"] = top_k
 
-        # stop → stop_sequences（统一为列表）
+        # Internal implementation note.
         if stop := openai_params.get("stop"):
             body["stop_sequences"] = stop if isinstance(stop, list) else [stop]
 
@@ -182,7 +162,7 @@ class AnthropicConfig(BaseConfig):
     # ── transform_response ────────────────────────────────────────────────────
 
     def transform_response(self, raw_response: dict[str, Any]) -> dict[str, Any]:
-        """Anthropic /v1/messages 响应 → OpenAI /v1/chat/completions 格式。"""
+        """transform response helper."""
         content_blocks = raw_response.get("content", [])
         text_parts: list[str] = []
         tool_calls: list[dict] = []
@@ -221,7 +201,7 @@ class AnthropicConfig(BaseConfig):
             "prompt_tokens": usage_raw.get("input_tokens", 0),
             "completion_tokens": usage_raw.get("output_tokens", 0),
             "total_tokens": usage_raw.get("input_tokens", 0) + usage_raw.get("output_tokens", 0),
-            # 保留 Anthropic 缓存扩展字段（openai_to_unified 会读取）
+            # Internal implementation note.
             "cache_read_input_tokens": usage_raw.get("cache_read_input_tokens", 0),
             "cache_creation_input_tokens": usage_raw.get("cache_creation_input_tokens", 0),
         }

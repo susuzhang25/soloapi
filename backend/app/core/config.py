@@ -1,7 +1,4 @@
-"""
-全局配置，使用 pydantic-settings 从环境变量 / .env 文件读取
-支持热更新
-"""
+"""Application configuration helpers."""
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +23,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # ── 服务配置 ──────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     app_name: str = "SoloAPI"
     app_version: str = "0.1.0"
     debug: bool = False
@@ -34,55 +31,55 @@ class Settings(BaseSettings):
     port: int = 8000
     workers: int = 1
 
-    # ── 数据库 ─────────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     db_path: str = Field(
         default="./api_gateway.db",
-        description="SQLite 数据库路径（相对于 backend/ 目录）",
+        description="SQLite database path relative to the backend directory.",
     )
 
-    # ── 安全 ───────────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     gateway_api_keys: str = Field(
         default="",
-        description="允许访问网关的 API Key 列表，逗号分隔字符串",
+        description="Comma-separated API keys allowed to access the gateway.",
     )
     require_auth: bool = False
 
-    # ── 限流 ───────────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     rate_limit_enabled: bool = True
     rate_limit_default: str = "60/minute"
     rate_limit_stream: str = "20/minute"
 
-    # ── 故障转移 ───────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     failover_enabled: bool = True
     failover_max_attempts: int = 3
     circuit_breaker_failure_threshold: int = 5
     circuit_breaker_recovery_timeout: int = 60
 
-    # ── 健康检查 ───────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     health_check_interval: int = 60
     health_check_timeout: int = 10
     model_health_check_interval: int = 300
     model_health_check_timeout: int = 30
 
-    # ── 请求超时 ───────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     request_timeout: int = 120
     stream_timeout: int = 300
 
-    # ── 日志 ───────────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     log_level: str = "INFO"
     log_format: str = "json"
     log_request_body: bool = False
 
-    # ── 缓存 ───────────────────────────────────────────────────────────────────
+    # Application configuration helpers.
     cache_enabled: bool = False
     cache_ttl: int = 3600
 
-    # ── 热更新配置 ─────────────────────────────────────────────────────────────
-    config_reload_interval: int = 60  # 秒，0 表示不自动刷新
+    # Application configuration helpers.
+    config_reload_interval: int = 60  # Application configuration helpers.
 
     @property
     def db_abs_path(self) -> Path:
-        """返回绝对路径"""
+        """db abs path helper."""
         p = Path(self.db_path)
         if p.is_absolute():
             return p
@@ -96,16 +93,7 @@ class Settings(BaseSettings):
 
 
 class DynamicSettings:
-    """
-    动态配置管理器 - 支持热更新
-
-    用法：
-        settings = get_dynamic_settings()
-        current_value = settings.get().some_field
-
-        # 注册回调
-        settings.on_change("rate_limit_enabled", lambda new, old: print(f"changed: {old} -> {new}"))
-    """
+    """DynamicSettings implementation."""
 
     def __init__(self, reload_interval: int = 60):
         self._settings: Optional[Settings] = None
@@ -116,13 +104,13 @@ class DynamicSettings:
         self._monitor_task: Optional[asyncio.Task] = None
 
     def get(self) -> Settings:
-        """获取当前配置（自动检查刷新）"""
+        """get helper."""
         now = time.time()
         if self._settings is None:
             self._settings = Settings()
             self._last_loaded = now
         elif self._reload_interval > 0 and now - self._last_loaded > self._reload_interval:
-            # 触发刷新
+            # Application configuration helpers.
             try:
                 self._settings = Settings()
                 self._last_loaded = now
@@ -132,18 +120,18 @@ class DynamicSettings:
         return self._settings
 
     def get_current(self) -> Settings:
-        """获取当前配置（不触发刷新）"""
+        """get current helper."""
         if self._settings is None:
             return self.get()
         return self._settings
 
     async def reload(self) -> None:
-        """强制重新加载配置"""
+        """reload helper."""
         async with self._lock:
             old_settings = self._settings
             new_settings = Settings()
 
-            # 触发变更回调
+            # Application configuration helpers.
             if old_settings:
                 self._trigger_callbacks(old_settings, new_settings)
 
@@ -156,19 +144,13 @@ class DynamicSettings:
         field: str,
         callback: Callable[[Any, Any], None],
     ) -> None:
-        """
-        注册配置变更回调
-
-        Args:
-            field: 字段名，如 "rate_limit_enabled"
-            callback: 回调函数，接收 (new_value, old_value)
-        """
+        """on change helper."""
         if field not in self._callbacks:
             self._callbacks[field] = []
         self._callbacks[field].append(callback)
 
     def _trigger_callbacks(self, old: Settings, new: Settings) -> None:
-        """触发变更回调"""
+        """ trigger callbacks helper."""
         for field, callbacks in self._callbacks.items():
             try:
                 old_value = getattr(old, field, None)
@@ -187,7 +169,7 @@ class DynamicSettings:
                 logger.warning("config_callback_error", field=field, error=str(e))
 
     async def start_monitor(self) -> None:
-        """启动配置监控（自动刷新）"""
+        """start monitor helper."""
         if self._reload_interval <= 0 or self._monitor_task:
             return
 
@@ -209,7 +191,7 @@ class DynamicSettings:
         logger.info("config_monitor_started", interval=self._reload_interval)
 
     async def stop_monitor(self) -> None:
-        """停止配置监控"""
+        """stop monitor helper."""
         if self._monitor_task:
             self._monitor_task.cancel()
             try:
@@ -220,16 +202,16 @@ class DynamicSettings:
             logger.info("config_monitor_stopped")
 
 
-# ── 全局实例 ─────────────────────────────────────────────────────────────────
+# Application configuration helpers.
 
 _dynamic_settings: Optional[DynamicSettings] = None
 
 
 def get_dynamic_settings() -> DynamicSettings:
-    """获取动态配置管理器"""
+    """get dynamic settings helper."""
     global _dynamic_settings
     if _dynamic_settings is None:
-        # 从当前配置读取刷新间隔
+        # Application configuration helpers.
         _dynamic_settings = DynamicSettings(
             reload_interval=get_settings().config_reload_interval
         )
@@ -238,27 +220,26 @@ def get_dynamic_settings() -> DynamicSettings:
 
 @lru_cache
 def get_settings() -> Settings:
-    """获取静态配置（向后兼容）"""
+    """get settings helper."""
     return Settings()
 
 
-# ── 便捷函数 ─────────────────────────────────────────────────────────────────
+# Application configuration helpers.
 
 async def reload_config() -> None:
-    """强制重新加载配置"""
+    """reload config helper."""
     await get_dynamic_settings().reload()
 
 
 def on_config_change(field: str, callback: Callable[[Any, Any], None]) -> None:
-    """注册配置变更回调"""
+    """on config change helper."""
     get_dynamic_settings().on_change(field, callback)
 
 
-# 示例用法
+# Application configuration helpers.
 if __name__ == "__main__":
-    # 注册回调示例
+    # Application configuration helpers.
     def on_rate_limit_change(new_val, old_val):
         print(f"Rate limit enabled changed: {old_val} -> {new_val}")
 
     on_config_change("rate_limit_enabled", on_rate_limit_change)
-

@@ -1,8 +1,4 @@
-"""
-Quota Service（配额管理）
-- 追踪每个 Provider 的每日/每月 USD 成本
-- 超额时将该 Provider 从候选池中排除
-"""
+"""Quota Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -21,18 +17,15 @@ logger = get_logger(__name__)
 
 
 class QuotaService:
-    """配额检查与消费记录"""
+    """QuotaService implementation."""
 
     def __init__(self) -> None:
-        # 内存缓存：provider_id → {date: cost}
+        # Internal implementation note.
         self._daily_cache: dict[str, float] = {}
         self._lock = asyncio.Lock()
 
     async def check_quota(self, provider: Provider) -> bool:
-        """
-        检查 provider 是否还有剩余配额
-        Returns True 表示可用，False 表示超额
-        """
+        """check quota helper."""
         if provider.limit_daily_usd is None and provider.limit_monthly_usd is None:
             return True
 
@@ -57,7 +50,7 @@ class QuotaService:
         return True
 
     async def _refresh_daily_cost(self, provider_id: str, today: str) -> None:
-        """从数据库刷新当日成本到缓存"""
+        """ refresh daily cost helper."""
         try:
             sql = text("""
                 SELECT COALESCE(SUM(CAST(total_cost_usd AS REAL)), 0)
@@ -77,14 +70,14 @@ class QuotaService:
         self._daily_cache[f"{provider_id}:{today}"] = cost
 
     async def record_cost(self, provider_id: str, cost_usd: float) -> None:
-        """记录一次请求成本到缓存（异步不阻塞主流程）"""
+        """record cost helper."""
         today = date.today().isoformat()
         cache_key = f"{provider_id}:{today}"
         async with self._lock:
             self._daily_cache[cache_key] = self._daily_cache.get(cache_key, 0.0) + cost_usd
 
     def invalidate(self, provider_id: str) -> None:
-        """使某 provider 的配额缓存失效（强制下次重新读取 DB）"""
+        """invalidate helper."""
         today = date.today().isoformat()
         self._daily_cache.pop(f"{provider_id}:{today}", None)
 

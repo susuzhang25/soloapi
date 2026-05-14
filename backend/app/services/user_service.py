@@ -1,21 +1,17 @@
-"""
-UserService — 用户管理 + 余额操作
-
-职责：
-  - 用户 CRUD（创建、查询、更新、删除、列表）
-  - 余额调整（充值、管理员赠送、系统奖励）
-  - 交易流水查询
-"""
+"""User Service module."""
 from __future__ import annotations
 
 import time
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import delete
 from sqlmodel import select
 
 from app.core.logger import get_logger
 from app.db.engine import get_session
+from app.models.api_key import ApiKey
+from app.models.request_log import RequestLog
 from app.models.user import Transaction, User
 
 logger = get_logger(__name__)
@@ -23,7 +19,7 @@ logger = get_logger(__name__)
 
 class UserService:
 
-    # ── 用户 CRUD ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def create(self, username: str, display_name: str, email: Optional[str] = None,
                      role: str = "user", notes: Optional[str] = None) -> User:
@@ -73,6 +69,9 @@ class UserService:
             user = await session.get(User, user_id)
             if not user:
                 return False
+            await session.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
+            await session.execute(delete(RequestLog).where(RequestLog.user_id == user_id))
+            await session.execute(delete(Transaction).where(Transaction.user_id == user_id))
             await session.delete(user)
             await session.commit()
         logger.info("user_deleted", user_id=user_id)
@@ -84,7 +83,7 @@ class UserService:
             result = await session.exec(stmt)
             return list(result.all())
 
-    # ── 余额操作 ───────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def add_balance(
         self,
@@ -95,7 +94,7 @@ class UserService:
         operator_id: Optional[str] = None,
         reference_id: Optional[str] = None,
     ) -> tuple[User, Transaction]:
-        """增加用户余额（充值/赠送/奖励），amount 为正数字符串"""
+        """add balance helper."""
         async with get_session() as session:
             user = await session.get(User, user_id)
             if not user:
@@ -142,7 +141,7 @@ class UserService:
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
     ) -> tuple[User, Transaction]:
-        """扣除用户余额（用量扣费），amount 为正数字符串"""
+        """deduct balance helper."""
         async with get_session() as session:
             user = await session.get(User, user_id)
             if not user:
@@ -179,10 +178,10 @@ class UserService:
         )
         return user, txn
 
-    # ── 校验 ───────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def check_balance(self, user_id: str, min_amount: str = "0") -> bool:
-        """检查用户余额是否 >= min_amount"""
+        """check balance helper."""
         async with get_session() as session:
             user = await session.get(User, user_id)
             if not user:
@@ -191,7 +190,7 @@ class UserService:
                 return False
             return Decimal(user.balance) >= Decimal(min_amount)
 
-    # ── 交易流水 ───────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def get_transactions(self, user_id: str, limit: int = 50) -> list[Transaction]:
         async with get_session() as session:
@@ -205,7 +204,7 @@ class UserService:
             return list(result.all())
 
 
-# ── 单例 ──────────────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 _user_service: Optional[UserService] = None
 

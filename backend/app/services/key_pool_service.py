@@ -1,13 +1,4 @@
-"""
-KeyPoolService — 号池服务
-
-功能：
-- 每个供应商可配置多个后端 API Key（provider_keys 表）
-- 按轮询（round-robin）在 active Key 之间调度，跳过冷却中的 Key
-- 请求失败（429/5xx）→ Key 进入冷却期，暂不参与调度
-- 成功响应 → 重置冷却状态
-- 启动时从 DB 加载，支持热重载（add/delete/toggle 后自动 reload）
-"""
+"""Key Pool Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -28,30 +19,30 @@ _DEFAULT_COOLDOWN_SECONDS = 60
 
 @dataclass
 class _KeySlot:
-    """内存中的单个 Key 状态（轻量，只存运行时需要的字段）"""
+    """_KeySlot implementation."""
     key_id: str
     api_key: str
     is_active: bool
-    cooldown_until: float = 0.0  # monotonic 时间，0 = 不在冷却
+    cooldown_until: float = 0.0  # Internal implementation note.
 
     def is_available(self, now: float) -> bool:
         return self.is_active and now >= self.cooldown_until
 
 
 class KeyPoolService:
-    """号池服务单例"""
+    """KeyPoolService implementation."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         # provider_id → list[_KeySlot]
         self._slots: dict[str, list[_KeySlot]] = {}
-        # provider_id → 当前轮询游标
+        # Internal implementation note.
         self._cursors: dict[str, int] = {}
 
-    # ── 初始化 ────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def reload(self) -> None:
-        """从 DB 重新加载所有 active Key 到内存"""
+        """reload helper."""
         async with get_session() as session:
             stmt = select(ProviderKey).where(ProviderKey.is_active == True)  # noqa: E712
             result = await session.exec(stmt)
@@ -86,10 +77,10 @@ class KeyPoolService:
         total = sum(len(v) for v in new_slots.values())
         logger.info("key_pool_reloaded", providers=len(new_slots), total_keys=total)
 
-    # ── Key 选择（轮询）────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def pick_key(self, provider_id: str) -> Optional[str]:
-        """为指定供应商选择下一个可用 Key（轮询）。无可用 Key → None"""
+        """pick key helper."""
         async with self._lock:
             slots = self._slots.get(provider_id)
             if not slots:
@@ -108,10 +99,10 @@ class KeyPoolService:
 
         return None
 
-    # ── 反馈（成功/失败）─────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def mark_success(self, provider_id: str, api_key: str) -> None:
-        """记录请求成功，清除该 Key 的冷却状态"""
+        """mark success helper."""
         now_ts = int(time.time())
 
         async with self._lock:
@@ -145,7 +136,7 @@ class KeyPoolService:
         error: str,
         cooldown_seconds: int = _DEFAULT_COOLDOWN_SECONDS,
     ) -> None:
-        """记录请求失败，Key 进入冷却期"""
+        """mark error helper."""
         now_ts = int(time.time())
         now_mono = time.monotonic()
         cooldown_until_ts = now_ts + cooldown_seconds
@@ -183,7 +174,7 @@ class KeyPoolService:
         except Exception:
             pass
 
-    # ── DB CRUD（供 Admin API 调用）──────────────────────────────────────────
+    # Internal implementation note.
 
     async def list_keys(self, provider_id: Optional[str] = None) -> list[ProviderKey]:
         async with get_session() as session:
@@ -205,7 +196,7 @@ class KeyPoolService:
             return await session.get(ProviderKey, key_id)
 
     async def add_key(self, data: ProviderKeyCreate) -> ProviderKey:
-        """添加新 Key 并热重载"""
+        """add key helper."""
         pk = ProviderKey(
             provider_id=data.provider_id,
             name=data.name,
@@ -243,7 +234,7 @@ class KeyPoolService:
         return True
 
 
-# ── 单例管理 ──────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 _instance: Optional[KeyPoolService] = None
 

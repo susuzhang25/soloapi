@@ -1,14 +1,4 @@
-"""
-FastAPI 应用入口
-架构流向：
-  Claude Code / Codex CLI / Gemini CLI
-    ↓ 统一入口 API（routes_anthropic / routes_openai / routes_gemini）
-    ↓ 请求识别层（core/router.py → ClientType）
-    ↓ 协议适配层（adapters/*_adapter.py → UnifiedRequest）
-    ↓ Provider 调度层（services/provider_pool.py + core/failover.py）
-    ↓ 上游协议适配（providers/*_provider.py）
-    ↓ Claude Plan / Codex Plan / Gemini Plan / NewAPI / OpenRouter / 自建模型
-"""
+"""FastAPI application setup."""
 from __future__ import annotations
 
 import asyncio
@@ -20,7 +10,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import routes_anthropic, routes_openai, routes_gemini, routes_admin
+from app.api import routes_anthropic, routes_openai, routes_gemini, routes_admin, routes_auth
 from app.core.config import get_settings
 from app.core.healthcheck import run_health_checks
 from app.core.logger import get_logger, setup_logging
@@ -35,6 +25,7 @@ from app.services.provider_pool import get_pool, init_pool
 from app.services.quota_service import init_quota_service
 from app.services.rollup_service import run_rollup_loop
 from app.services.session_service import init_session_service, get_session_service
+from app.services.user_service import init_user_service
 
 setup_logging()
 logger = get_logger(__name__)
@@ -42,7 +33,7 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """应用生命周期：启动 & 关闭"""
+    """lifespan helper."""
     settings = get_settings()
     logger.info(
         "gateway_starting",
@@ -51,17 +42,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         db=str(settings.db_abs_path),
     )
 
-    # 初始化数据库引擎
+    # FastAPI application setup.
     db_url = f"sqlite+aiosqlite:///{settings.db_abs_path}"
     init_engine(db_url)
     await create_all_tables()
 
-    # 初始化各服务
+    # FastAPI application setup.
     await init_pool()
     await init_metrics_service()
     await init_cost_service()
     init_api_key_service()
     init_quota_service()
+    init_user_service()
     session_svc = init_session_service()
     model_health_svc = init_model_health_service()
 
@@ -73,7 +65,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     pool = get_pool()
 
-    # 启动后台任务
+    # FastAPI application setup.
     tasks = [
         asyncio.create_task(run_health_checks(pool), name="health_check"),
         asyncio.create_task(session_svc.run_cleanup_loop(), name="session_cleanup"),
@@ -84,7 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("gateway_started")
     yield
 
-    # 关闭时清理
+    # FastAPI application setup.
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -106,14 +98,14 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version=settings.app_version,
         description="""
-**SoloAPI** — 统一 AI 供应商代理网关
+**SoloAPI** - unified AI provider proxy gateway.
 
-支持协议：
-- **Anthropic** Messages API（Claude Code / Claude SDK）
-- **OpenAI** Chat Completions API（Codex CLI / OpenAI SDK）
-- **Google Gemini** API（Gemini CLI）
+Supported protocols:
+- **Anthropic** Messages API (Claude Code / Claude SDK)
+- **OpenAI** Chat Completions API (Codex CLI / OpenAI SDK)
+- **Google Gemini** API (Gemini CLI)
 
-管理接口：`/admin/*`
+Admin API: `/admin/*`
 """,
         docs_url="/docs",
         redoc_url="/redoc",
@@ -129,7 +121,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # ── 请求日志中间件 ────────────────────────────────────────────────────────
+    # FastAPI application setup.
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         start = time.monotonic()
@@ -144,7 +136,7 @@ def create_app() -> FastAPI:
         )
         return response
 
-    # ── 全局异常处理 ──────────────────────────────────────────────────────────
+    # FastAPI application setup.
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):
         logger.error("unhandled_exception", error=str(exc), path=request.url.path)
@@ -153,13 +145,14 @@ def create_app() -> FastAPI:
             content={"error": {"type": "internal_error", "message": "Internal server error"}},
         )
 
-    # ── 路由注册 ──────────────────────────────────────────────────────────────
+    # FastAPI application setup.
     app.include_router(routes_anthropic.router)  # /v1/messages
     app.include_router(routes_openai.router)      # /v1/chat/completions
     app.include_router(routes_gemini.router)      # /v1beta/models
     app.include_router(routes_admin.router)       # /admin/*
+    app.include_router(routes_auth.router)        # /auth/*
 
-    # ── 健康检查端点 ──────────────────────────────────────────────────────────
+    # FastAPI application setup.
     @app.get("/health", tags=["System"])
     async def health():
         return {"status": "ok", "version": settings.app_version}

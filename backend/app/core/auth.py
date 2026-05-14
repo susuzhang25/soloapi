@@ -1,9 +1,4 @@
-"""
-网关 API Key 认证依赖
-- require_auth=False 时直接放行（开发模式）
-- require_auth=True 时验证 Authorization: Bearer <key> 或 x-api-key 请求头
-  先检查 .env GATEWAY_API_KEYS 静态列表，再查 api_keys 数据库表
-"""
+"""Auth module."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,14 +14,14 @@ logger = get_logger(__name__)
 
 @dataclass
 class Principal:
-    """认证身份"""
+    """Principal implementation."""
     key_id: Optional[str] = None
     user_id: Optional[str] = None
     auth_method: str = "none"  # none | static | project_key
 
 
 def _extract_raw_key(request: Request) -> str:
-    """从请求头提取原始密钥字符串"""
+    """ extract raw key helper."""
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
@@ -34,14 +29,7 @@ def _extract_raw_key(request: Request) -> str:
 
 
 async def verify_gateway_key(request: Request) -> Principal:
-    """
-    FastAPI Dependency：验证网关 API Key。
-
-    Returns:
-        Principal 对象（key_id, user_id, auth_method）
-    Raises:
-        HTTP 401 — 无效或过期的 key
-    """
+    """verify gateway key helper."""
     settings = get_settings()
 
     if not settings.require_auth:
@@ -55,12 +43,12 @@ async def verify_gateway_key(request: Request) -> Principal:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # 1. 检查 .env 静态 key
+    # Internal implementation note.
     static_keys = settings.gateway_api_keys_set
     if static_keys and raw_key in static_keys:
         return Principal(auth_method="static")
 
-    # 2. 检查数据库动态 key
+    # Internal implementation note.
     from app.services.api_key_service import get_api_key_service
     try:
         key_service = get_api_key_service()
@@ -89,10 +77,7 @@ async def verify_gateway_key(request: Request) -> Principal:
 
 
 async def optional_gateway_key(request: Request) -> Principal:
-    """
-    不要求认证，但如果请求携带有效 Key 也解析 Principal。
-    require_auth=False 时使用，便于日志记录。
-    """
+    """optional gateway key helper."""
     raw_key = _extract_raw_key(request)
     if not raw_key:
         return Principal()

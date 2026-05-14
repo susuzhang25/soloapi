@@ -1,15 +1,4 @@
-"""
-OpenAI Provider
-调用标准 OpenAI Chat Completions API（Codex Plan / Azure / 自建兼容接口）
-
-架构：LiteLLM Adapter 模式
-  UnifiedRequest
-    → llms.utils.unified_to_openai()  → OpenAI 标准 dict
-    → OpenAIConfig.transform_request()  → 清理不兼容字段（top_k 等）
-    → HTTP POST /v1/chat/completions
-    → OpenAIConfig.transform_response() → OpenAI 标准 dict（直通）
-    → llms.utils.openai_to_unified()  → UnifiedResponse
-"""
+"""Openai Provider module."""
 from __future__ import annotations
 
 import time
@@ -31,7 +20,7 @@ OPENAI_API_BASE = "https://api.openai.com"
 
 
 class OpenAIProvider(BaseProvider):
-    """OpenAI Chat Completions 兼容供应商（OpenAIConfig 负责格式转换）"""
+    """OpenAIProvider implementation."""
 
     _config = OpenAIConfig()
 
@@ -45,7 +34,7 @@ class OpenAIProvider(BaseProvider):
         settings = get_settings()
         start = time.monotonic()
 
-        # UnifiedRequest → OpenAI dict → 清理字段
+        # Internal implementation note.
         openai_dict = unified_to_openai(request)
         body = self._config.transform_request(openai_dict)
 
@@ -59,7 +48,7 @@ class OpenAIProvider(BaseProvider):
             data = resp.json()
 
         latency_ms = int((time.monotonic() - start) * 1000)
-        # OpenAI 响应直通（transform_response 是 identity），直接转 UnifiedResponse
+        # Internal implementation note.
         openai_resp = self._config.transform_response(data)
         return openai_to_unified(openai_resp, request, latency_ms, self.provider_id)
 

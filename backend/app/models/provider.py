@@ -1,8 +1,4 @@
-"""
-Provider SQLModel 模型（表定义 + API Schema）
-
-DB 表：providers, provider_endpoints, model_pricing
-"""
+"""Provider module."""
 from __future__ import annotations
 
 import time
@@ -47,10 +43,10 @@ class ProviderStatus(str, Enum):
     unknown = "unknown"
 
 
-# ── 数据库表模型 ────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 class Provider(SQLModel, table=True):
-    """供应商配置，对应 providers 表"""
+    """Provider implementation."""
     __tablename__ = "providers"
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
@@ -58,36 +54,36 @@ class Provider(SQLModel, table=True):
     provider_type: Optional[str] = None
     app_type: str = "generic"
 
-    # 认证
+    # Internal implementation note.
     api_key: Optional[str] = None
     api_key_header: str = "Authorization"
     base_url: Optional[str] = None
 
-    # 模型 — JSON 类型（SQLite 存 TEXT，PostgreSQL 存 JSONB）
+    # Internal implementation note.
     default_model: Optional[str] = None
     supported_models: Optional[list] = Field(default=None, sa_column=Column(JSON))
 
-    # 业务
+    # Internal implementation note.
     category: Optional[str] = None
     website_url: Optional[str] = None
     icon: Optional[str] = None
     icon_color: Optional[str] = None
 
-    # 成本限制（存为 TEXT 保留精度）
+    # Internal implementation note.
     cost_multiplier: str = "1.0"
     limit_daily_usd: Optional[str] = None
     limit_monthly_usd: Optional[str] = None
     limit_requests_per_minute: Optional[int] = None
     limit_tokens_per_minute: Optional[int] = None
 
-    # 状态
+    # Internal implementation note.
     is_enabled: bool = True
     is_current: bool = False
     in_failover_queue: bool = False
     priority: int = 0
     sort_index: Optional[int] = None
 
-    # 扩展 JSON 配置
+    # Internal implementation note.
     config: Optional[dict] = Field(default=None, sa_column=Column(JSON))
     headers: Optional[dict] = Field(default=None, sa_column=Column(JSON))
     params: Optional[dict] = Field(default=None, sa_column=Column(JSON))
@@ -109,7 +105,7 @@ class Provider(SQLModel, table=True):
 
 
 class ProviderEndpoint(SQLModel, table=True):
-    """供应商端点，对应 provider_endpoints 表"""
+    """ProviderEndpoint implementation."""
     __tablename__ = "provider_endpoints"
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -126,12 +122,10 @@ class ProviderEndpoint(SQLModel, table=True):
 
 
 class ModelPricing(SQLModel, table=True):
-    """模型定价，对应 model_pricing 表"""
+    """ModelPricing — prices per canonical model name (lowercase)."""
     __tablename__ = "model_pricing"
 
-    id: str = Field(primary_key=True)  # provider_id:model_id
-    provider_id: str = Field(foreign_key="providers.id")
-    model_id: str
+    model_id: str = Field(primary_key=True, description="Canonical lowercase model name, e.g. 'gpt-4o'")
     display_name: str
 
     input_cost_per_million: str = "0"
@@ -158,7 +152,7 @@ class ModelPricing(SQLModel, table=True):
         return float(self.output_cost_per_million)
 
 
-# ── API 请求 / 响应 Schema ──────────────────────────────────────────────────────
+# Internal implementation note.
 
 class ProviderCreate(SQLModel):
     name: str

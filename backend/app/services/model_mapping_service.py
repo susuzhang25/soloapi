@@ -1,12 +1,4 @@
-"""
-ModelMappingService — 模型映射服务
-
-功能：
-- 维护"平台统一模型名 → 供应商实际模型名"映射表（model_mappings DB 表）
-- 内存缓存，启动时从 DB 加载，CRUD 操作后自动重载
-- map_model(platform_model, provider_id) → 供应商模型名
-  无映射时透传原始模型名（零侵入，无需配置即可使用）
-"""
+"""Model Mapping Service module."""
 from __future__ import annotations
 
 import asyncio
@@ -22,17 +14,17 @@ logger = get_logger(__name__)
 
 
 class ModelMappingService:
-    """模型映射服务单例"""
+    """ModelMappingService implementation."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         # (platform_model, provider_id) → provider_model
         self._cache: dict[tuple[str, str], str] = {}
 
-    # ── 初始化 ────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def reload(self) -> None:
-        """从 DB 重新加载映射缓存"""
+        """reload helper."""
         async with get_session() as session:
             stmt = select(ModelMapping).where(ModelMapping.is_active == True)  # noqa: E712
             result = await session.exec(stmt)
@@ -47,16 +39,16 @@ class ModelMappingService:
 
         logger.info("model_mappings_loaded", count=len(new_cache))
 
-    # ── 映射查询（同步，热路径）───────────────────────────────────────────────
+    # Internal implementation note.
 
     def map_model(self, platform_model: str, provider_id: str) -> str:
-        """返回该供应商对应的实际模型名。无映射 → 透传 platform_model。"""
+        """map model helper."""
         return self._cache.get((platform_model, provider_id), platform_model)
 
     def has_mapping(self, platform_model: str, provider_id: str) -> bool:
         return (platform_model, provider_id) in self._cache
 
-    # ── DB CRUD（供 Admin API 调用）──────────────────────────────────────────
+    # Internal implementation note.
 
     async def list_mappings(self, provider_id: Optional[str] = None) -> list[ModelMapping]:
         async with get_session() as session:
@@ -131,7 +123,7 @@ class ModelMappingService:
         return True
 
 
-# ── 单例管理 ──────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 _instance: Optional[ModelMappingService] = None
 
@@ -149,10 +141,10 @@ def get_model_mapping_service() -> ModelMappingService:
         )
     return _instance
 
-    # ── 初始化 ────────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     async def ensure_table(self) -> None:
-        """幂等建表，兼容旧数据库"""
+        """ensure table helper."""
         async with aiosqlite.connect(self._db_path) as db:
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS model_mappings (
@@ -179,7 +171,7 @@ def get_model_mapping_service() -> ModelMappingService:
         logger.info("model_mapping_table_ready")
 
     async def reload(self) -> None:
-        """从 DB 重新加载映射缓存"""
+        """reload helper."""
         async with aiosqlite.connect(self._db_path) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
@@ -197,20 +189,16 @@ def get_model_mapping_service() -> ModelMappingService:
 
         logger.info("model_mappings_loaded", count=len(new_cache))
 
-    # ── 映射查询（同步，热路径）───────────────────────────────────────────────
+    # Internal implementation note.
 
     def map_model(self, platform_model: str, provider_id: str) -> str:
-        """
-        返回该供应商对应的实际模型名。
-        无映射 → 透传 platform_model（零配置兼容）。
-        使用内存缓存，同步调用，无 I/O。
-        """
+        """map model helper."""
         return self._cache.get((platform_model, provider_id), platform_model)
 
     def has_mapping(self, platform_model: str, provider_id: str) -> bool:
         return (platform_model, provider_id) in self._cache
 
-    # ── DB CRUD（供 Admin API 调用）──────────────────────────────────────────
+    # Internal implementation note.
 
     async def list_mappings(self, provider_id: Optional[str] = None) -> list[dict]:
         async with aiosqlite.connect(self._db_path) as db:

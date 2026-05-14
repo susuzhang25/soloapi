@@ -1,7 +1,4 @@
-"""
-API Gateway Database Manager
-基于 CC Switch 设计的数据库操作类
-"""
+"""SQLite database manager helpers."""
 
 import sqlite3
 import json
@@ -13,20 +10,20 @@ from contextlib import contextmanager
 
 
 class DatabaseManager:
-    """数据库管理器"""
+    """DatabaseManager implementation."""
 
     def __init__(self, db_path: str = "api_gateway.db"):
         self.db_path = db_path
         self._init_connection()
 
     def _init_connection(self):
-        """初始化数据库连接"""
+        """ init connection helper."""
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
 
     def close(self):
-        """关闭连接"""
+        """close helper."""
         if self.conn:
             self.conn.close()
 
@@ -43,7 +40,7 @@ class DatabaseManager:
         enabled_only: bool = True,
         app_type: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """获取供应商列表"""
+        """get providers helper."""
         query = "SELECT * FROM providers WHERE 1=1"
         params = []
 
@@ -59,7 +56,7 @@ class DatabaseManager:
         return [dict(row) for row in cursor.fetchall()]
 
     def get_provider(self, provider_id: str) -> Optional[Dict[str, Any]]:
-        """获取单个供应商"""
+        """get provider helper."""
         cursor = self.conn.execute(
             "SELECT * FROM providers WHERE id = ?",
             (provider_id,)
@@ -68,7 +65,7 @@ class DatabaseManager:
         return dict(row) if row else None
 
     def add_provider(self, provider_data: Dict[str, Any]) -> str:
-        """添加供应商"""
+        """add provider helper."""
         provider_id = provider_data.get('id', secrets.token_hex(16))
 
         fields = []
@@ -90,7 +87,7 @@ class DatabaseManager:
         return provider_id
 
     def update_provider(self, provider_id: str, updates: Dict[str, Any]) -> bool:
-        """更新供应商"""
+        """update provider helper."""
         if not updates:
             return False
 
@@ -112,13 +109,13 @@ class DatabaseManager:
         return cursor.rowcount > 0
 
     def set_current_provider(self, provider_id: str, app_type: str) -> bool:
-        """设置当前供应商"""
-        # 先清除当前类型下所有供应商的 is_current
+        """set current provider helper."""
+        # SQLite database manager helpers.
         self.conn.execute(
             "UPDATE providers SET is_current = 0 WHERE app_type = ?",
             (app_type,)
         )
-        # 设置新的当前供应商
+        # SQLite database manager helpers.
         cursor = self.conn.execute(
             "UPDATE providers SET is_current = 1 WHERE id = ?",
             (provider_id,)
@@ -129,10 +126,10 @@ class DatabaseManager:
     # ==================== Request Logging ====================
 
     def log_request(self, log_data: Dict[str, Any]) -> int:
-        """记录请求"""
+        """log request helper."""
         request_id = log_data.get('request_id', secrets.token_hex(16))
 
-        # 计算总成本
+        # SQLite database manager helpers.
         try:
             input_cost = float(log_data.get('input_cost_usd', '0'))
             output_cost = float(log_data.get('output_cost_usd', '0'))
@@ -179,7 +176,7 @@ class DatabaseManager:
         end_time: Optional[int] = None,
         provider_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """获取请求统计"""
+        """get request stats helper."""
         query = '''
             SELECT
                 COUNT(*) as total_requests,
@@ -226,10 +223,10 @@ class DatabaseManager:
         response_time_ms: Optional[int] = None,
         error_message: Optional[str] = None
     ):
-        """更新供应商健康状态"""
+        """update provider health helper."""
         now = int(datetime.now().timestamp())
 
-        # 获取当前状态
+        # SQLite database manager helpers.
         cursor = self.conn.execute(
             "SELECT * FROM provider_health WHERE provider_id = ?",
             (provider_id,)
@@ -306,7 +303,7 @@ class DatabaseManager:
         self.conn.commit()
 
     def get_unhealthy_providers(self) -> List[Dict[str, Any]]:
-        """获取不健康的供应商"""
+        """get unhealthy providers helper."""
         cursor = self.conn.execute('''
             SELECT ph.*, p.name, p.base_url
             FROM provider_health ph
@@ -319,8 +316,8 @@ class DatabaseManager:
     # ==================== Usage Statistics ====================
 
     def rollup_usage(self, date: str, hour: Optional[int] = None):
-        """汇总使用统计"""
-        # 这里应该实现从 request_logs 汇总到 usage_daily_rollups 的逻辑
+        """rollup usage helper."""
+        # SQLite database manager helpers.
         pass
 
     def get_usage_by_day(
@@ -328,7 +325,7 @@ class DatabaseManager:
         days: int = 7,
         provider_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """按天获取使用统计"""
+        """get usage by day helper."""
         query = '''
             SELECT
                 date,
@@ -354,7 +351,7 @@ class DatabaseManager:
     # ==================== Settings ====================
 
     def get_setting(self, key: str, default: Any = None) -> Any:
-        """获取设置"""
+        """get setting helper."""
         cursor = self.conn.execute(
             "SELECT value FROM settings WHERE key = ?",
             (key,)
@@ -363,7 +360,7 @@ class DatabaseManager:
         return row[0] if row else default
 
     def set_setting(self, key: str, value: str, description: str = ""):
-        """设置配置"""
+        """set setting helper."""
         self.conn.execute('''
             INSERT OR REPLACE INTO settings (key, value, description, updated_at)
             VALUES (?, ?, ?, strftime('%s', 'now'))
@@ -373,7 +370,7 @@ class DatabaseManager:
     # ==================== Backup ====================
 
     def backup_config(self, config_type: str, reason: str = ""):
-        """备份配置"""
+        """backup config helper."""
         if config_type == 'providers':
             cursor = self.conn.execute("SELECT * FROM providers")
             data = [dict(row) for row in cursor.fetchall()]
@@ -393,15 +390,15 @@ class DatabaseManager:
 # ==================== Example Usage ====================
 
 if __name__ == "__main__":
-    # 示例用法
+    # SQLite database manager helpers.
     with DatabaseManager() as db:
-        # 获取所有供应商
+        # SQLite database manager helpers.
         providers = db.get_providers()
         print(f"Total providers: {len(providers)}")
         for p in providers:
             print(f"  - {p['name']} ({p['provider_type']})")
 
-        # 记录请求
+        # SQLite database manager helpers.
         log_id = db.log_request({
             'provider_id': 'openai-official',
             'model': 'gpt-4o',
@@ -412,7 +409,7 @@ if __name__ == "__main__":
         })
         print(f"\nLogged request: {log_id}")
 
-        # 获取统计
+        # SQLite database manager helpers.
         stats = db.get_request_stats()
         print(f"\nRequest stats:")
         print(f"  Total: {stats['total_requests']}")

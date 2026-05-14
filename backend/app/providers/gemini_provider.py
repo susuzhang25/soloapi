@@ -1,15 +1,4 @@
-"""
-Gemini Provider
-调用 Google Gemini API（generateContent / streamGenerateContent）
-
-架构：LiteLLM Adapter 模式
-  UnifiedRequest
-    → llms.utils.unified_to_openai()  → OpenAI 标准 dict
-    → GeminiConfig.transform_request()  → Gemini generateContent 格式
-    → HTTP POST /v1beta/models/{model}:generateContent
-    → GeminiConfig.transform_response() → OpenAI 标准 dict
-    → llms.utils.openai_to_unified()  → UnifiedResponse
-"""
+"""Gemini Provider module."""
 from __future__ import annotations
 
 import time
@@ -31,7 +20,7 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com"
 
 
 class GeminiProvider(BaseProvider):
-    """Google Gemini API 供应商（GeminiConfig 负责格式转换）"""
+    """GeminiProvider implementation."""
 
     _config = GeminiConfig()
 
@@ -39,7 +28,7 @@ class GeminiProvider(BaseProvider):
         super().__init__(provider)
         self._base = self.base_url or GEMINI_API_BASE
 
-    # ── 内部工具 ──────────────────────────────────────────────────────────────
+    # Internal implementation note.
 
     def _endpoint(self, model: str, stream: bool) -> str:
         action = "streamGenerateContent" if stream else "generateContent"
@@ -66,7 +55,7 @@ class GeminiProvider(BaseProvider):
 
         latency_ms = int((time.monotonic() - start) * 1000)
 
-        # Gemini 响应 → OpenAI dict → UnifiedResponse
+        # Internal implementation note.
         openai_resp = self._config.transform_response(data)
         return openai_to_unified(openai_resp, request, latency_ms, self.provider_id)
 

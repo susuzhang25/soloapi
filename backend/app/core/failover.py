@@ -1,11 +1,4 @@
-"""
-故障转移与熔断器 (Failover + Circuit Breaker)
-
-Circuit Breaker 状态机：
-  CLOSED  → 正常调用
-  OPEN    → 熔断，拒绝请求，等待恢复超时
-  HALF_OPEN → 恢复探测，允许一次试探性请求
-"""
+"""Failover module."""
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +23,7 @@ class CircuitState(str, Enum):
 class CircuitBreaker:
     provider_id: str
     failure_threshold: int = 5
-    recovery_timeout: int = 60  # 秒
+    recovery_timeout: int = 60  # Internal implementation note.
 
     state: CircuitState = CircuitState.CLOSED
     consecutive_failures: int = 0
@@ -70,7 +63,7 @@ class CircuitBreaker:
                 )
 
     def is_available(self) -> bool:
-        """检查是否可以发送请求"""
+        """is available helper."""
         if self.state == CircuitState.CLOSED:
             return True
         if self.state == CircuitState.OPEN:
@@ -83,14 +76,12 @@ class CircuitBreaker:
                 )
                 return True
             return False
-        # HALF_OPEN: 允许一次探测
+        # Internal implementation note.
         return True
 
 
 class FailoverManager:
-    """
-    管理所有 Provider 的熔断器，提供故障转移逻辑
-    """
+    """FailoverManager implementation."""
 
     def __init__(self) -> None:
         settings = get_settings()
@@ -124,11 +115,11 @@ class FailoverManager:
         return {pid: cb.state.value for pid, cb in self._breakers.items()}
 
     def filter_available(self, provider_ids: list[str]) -> list[str]:
-        """过滤掉熔断的 provider"""
+        """filter available helper."""
         return [pid for pid in provider_ids if self.is_available(pid)]
 
     def reset(self, provider_id: str | None = None) -> list[str]:
-        """重置断路器；不传 provider_id 则重置全部"""
+        """reset helper."""
         if provider_id:
             targets = [provider_id]
         else:
@@ -142,7 +133,7 @@ class FailoverManager:
         return targets
 
 
-# 单例
+# Internal implementation note.
 _failover_manager: Optional[FailoverManager] = None
 
 

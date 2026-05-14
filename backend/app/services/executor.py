@@ -1,8 +1,4 @@
-"""
-请求执行器 - 处理请求执行和重试逻辑
-
-职责：执行请求、处理故障、重试策略
-"""
+"""Executor module."""
 from __future__ import annotations
 
 import time
@@ -18,14 +14,7 @@ if TYPE_CHECKING:
 
 
 class RequestExecutor:
-    """
-    请求执行器
-
-    职责：
-    - 执行请求（非流式/流式）
-    - 处理故障转移
-    - 管理重试策略
-    """
+    """RequestExecutor implementation."""
 
     def __init__(
         self,
@@ -45,20 +34,7 @@ class RequestExecutor:
         client: "BaseProvider",
         provider_id: str,
     ) -> "UnifiedResponse":
-        """
-        执行非流式请求
-
-        Args:
-            request: 统一请求
-            client: Provider 客户端
-            provider_id: Provider ID
-
-        Returns:
-            UnifiedResponse: 统一响应
-
-        Raises:
-            Exception: 请求失败
-        """
+        """execute helper."""
         from app.core.faults import classify_fault, get_fault_action
 
         start_time = time.monotonic()
@@ -67,24 +43,24 @@ class RequestExecutor:
 
         for attempt in range(self._max_attempts):
             try:
-                # 选择 Key
+                # Internal implementation note.
                 pool_key: Optional[str] = None
                 if self._key_pool:
                     pool_key = await self._key_pool.pick_key(provider_id)
                 effective_client = client.with_api_key(pool_key) if pool_key else client
 
-                # 应用模型映射
+                # Internal implementation note.
                 exec_req = self._apply_model_mapping(request, provider_id)
 
-                # 执行请求
+                # Internal implementation note.
                 resp = await effective_client.chat(exec_req)
 
-                # 成功处理
+                # Internal implementation note.
                 await self._failover.record_success(provider_id)
                 if pool_key and self._key_pool:
                     await self._key_pool.mark_success(provider_id, pool_key)
 
-                # 恢复原始模型名
+                # Internal implementation note.
                 resp = self._restore_model(resp, request)
                 resp.provider_id = provider_id
 
@@ -95,7 +71,7 @@ class RequestExecutor:
                 fault_type = classify_fault(e)
                 action = get_fault_action(fault_type)
 
-                # Key 错误处理
+                # Internal implementation note.
                 if pool_key and self._key_pool:
                     await self._key_pool.mark_error(
                         provider_id,
@@ -104,15 +80,15 @@ class RequestExecutor:
                         action.key_cooldown_seconds,
                     )
 
-                # 供应商故障处理
+                # Internal implementation note.
                 if action.count_as_failure:
                     await self._failover.record_failure(provider_id)
 
-                # 如果不应该重试，直接抛出
+                # Internal implementation note.
                 if not action.failover_immediately or attempt == self._max_attempts - 1:
                     raise
 
-                # 退避
+                # Internal implementation note.
                 if action.backoff_seconds > 0:
                     await asyncio.sleep(action.backoff_seconds)
 
@@ -124,29 +100,24 @@ class RequestExecutor:
         client: "BaseProvider",
         provider_id: str,
     ) -> tuple[str, AsyncGenerator[str, None]]:
-        """
-        执行流式请求
-
-        Returns:
-            tuple: (provider_id, stream_generator)
-        """
+        """execute stream helper."""
         from app.core.faults import classify_fault, get_fault_action
 
         for attempt in range(self._max_attempts):
             try:
-                # 选择 Key
+                # Internal implementation note.
                 pool_key: Optional[str] = None
                 if self._key_pool:
                     pool_key = await self._key_pool.pick_key(provider_id)
                 effective_client = client.with_api_key(pool_key) if pool_key else client
 
-                # 应用模型映射
+                # Internal implementation note.
                 exec_req = self._apply_model_mapping(request, provider_id)
 
-                # 执行流式请求
+                # Internal implementation note.
                 gen = effective_client.chat_stream(exec_req)
 
-                # 记录成功
+                # Internal implementation note.
                 await self._failover.record_success(provider_id)
                 if pool_key and self._key_pool:
                     await self._key_pool.mark_success(provider_id, pool_key)
@@ -157,7 +128,7 @@ class RequestExecutor:
                 fault_type = classify_fault(e)
                 action = get_fault_action(fault_type)
 
-                # Key 错误处理
+                # Internal implementation note.
                 if pool_key and self._key_pool:
                     await self._key_pool.mark_error(
                         provider_id,
@@ -166,15 +137,15 @@ class RequestExecutor:
                         action.key_cooldown_seconds,
                     )
 
-                # 供应商故障处理
+                # Internal implementation note.
                 if action.count_as_failure:
                     await self._failover.record_failure(provider_id)
 
-                # 如果不应该重试，直接抛出
+                # Internal implementation note.
                 if not action.failover_immediately or attempt == self._max_attempts - 1:
                     raise
 
-                # 退避
+                # Internal implementation note.
                 if action.backoff_seconds > 0:
                     await asyncio.sleep(action.backoff_seconds)
 
@@ -185,7 +156,7 @@ class RequestExecutor:
         request: "UnifiedRequest",
         provider_id: str,
     ) -> "UnifiedRequest":
-        """应用模型映射"""
+        """ apply model mapping helper."""
         if not self._mapping_svc:
             return request
 
@@ -202,11 +173,11 @@ class RequestExecutor:
         resp: "UnifiedResponse",
         original_request: "UnifiedRequest",
     ) -> "UnifiedResponse":
-        """恢复原始模型名"""
+        """ restore model helper."""
         if original_request.original_model and resp.model != original_request.original_model:
             return resp.model_copy(update={"model": original_request.original_model})
         return resp
 
 
-# 导入 asyncio
+# Internal implementation note.
 import asyncio

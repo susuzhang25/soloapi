@@ -1,11 +1,4 @@
-"""
-统一故障分类（Fault Taxonomy）
-
-用于将上游/网关异常标准化为可观测的 fault_type，便于：
-- 日志聚合与报警
-- 故障转移策略细化
-- 跨项目（CC Switch / LiteLLM / Sub2API 风格）对齐
-"""
+"""Faults module."""
 from __future__ import annotations
 
 import asyncio
@@ -21,21 +14,14 @@ logger = get_logger(__name__)
 
 
 class FaultType(str, Enum):
-    """
-    故障类型分类
+    """FaultType implementation."""
 
-    参考：
-    - LiteLLM: https://docs.litellm.ai/docs/exception_mapping
-    - OpenAI: https://platform.openai.com/docs/guides/error-codes
-    - Anthropic: https://docs.anthropic.com/claude/reference/errors
-    """
+    # Internal implementation note.
+    NETWORK_ERROR = "network_error"  # Internal implementation note.
+    TIMEOUT = "timeout"  # Internal implementation note.
+    TLS_ERROR = "tls_error"  # Internal implementation note.
 
-    # ── 网络层故障 ────────────────────────────────────────────────────────────────
-    NETWORK_ERROR = "network_error"  # DNS 解析失败、TCP 连接失败
-    TIMEOUT = "timeout"  # 请求/连接超时
-    TLS_ERROR = "tls_error"  # SSL/TLS 握手失败
-
-    # ── HTTP 层故障 ─────────────────────────────────────────────────────────────
+    # Internal implementation note.
     RATE_LIMITED = "rate_limited"  # 429 Too Many Requests
     AUTH_FAILED = "auth_failed"  # 401 Unauthorized / 403 Forbidden
     UPSTREAM_UNAVAILABLE = "upstream_unavailable"  # 503 Service Unavailable
@@ -43,42 +29,42 @@ class FaultType(str, Enum):
     BAD_GATEWAY = "bad_gateway"  # 502 Bad Gateway
     GATEWAY_TIMEOUT = "gateway_timeout"  # 504 Gateway Timeout
 
-    # ── 内容层故障 ──────────────────────────────────────────────────────────────
-    POLICY_BLOCKED = "policy_blocked"  # 内容审核不通过
-    PROTOCOL_ERROR = "protocol_error"  # 400 Bad Request / 适配错误
-    CONTEXT_LENGTH_EXCEEDED = "context_length_exceeded"  # 上下文长度超限
+    # Internal implementation note.
+    POLICY_BLOCKED = "policy_blocked"  # Internal implementation note.
+    PROTOCOL_ERROR = "protocol_error"  # Internal implementation note.
+    CONTEXT_LENGTH_EXCEEDED = "context_length_exceeded"  # Internal implementation note.
 
-    # ── 资源层故障 ───────────────────────────────────────────────────────────────
-    QUOTA_EXCEEDED = "quota_exceeded"  # 额度/配额用完
-    MODEL_UNAVAILABLE = "model_unavailable"  # 模型不存在或不可用
-    MODEL_OVERLOADED = "model_overloaded"  # 模型过载
+    # Internal implementation note.
+    QUOTA_EXCEEDED = "quota_exceeded"  # Internal implementation note.
+    MODEL_UNAVAILABLE = "model_unavailable"  # Internal implementation note.
+    MODEL_OVERLOADED = "model_overloaded"  # Internal implementation note.
 
-    # ── 未知故障 ─────────────────────────────────────────────────────────────────
+    # Internal implementation note.
     UNKNOWN = "unknown"
 
 
 @dataclass
 class FaultAction:
-    """故障处理动作配置"""
+    """FaultAction implementation."""
 
-    # 是否计入供应商故障（触发断路器）
+    # Internal implementation note.
     count_as_failure: bool = True
-    # 是否立即切换到下一个供应商
+    # Internal implementation note.
     failover_immediately: bool = False
-    # Key 冷却时间（秒），0 表示不冷却
+    # Internal implementation note.
     key_cooldown_seconds: int = 0
-    # 是否标记 Key 为无效（需要人工检查）
+    # Internal implementation note.
     mark_key_invalid: bool = False
-    # 是否向用户返回错误（不切换供应商）
+    # Internal implementation note.
     return_to_user: bool = False
-    # 退避时间（秒）
+    # Internal implementation note.
     backoff_seconds: float = 0.0
 
 
-# ── 故障处理策略矩阵 ────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 FAULT_STRATEGIES: dict[FaultType, FaultAction] = {
-    # 网络层：熔断供应商，重试下一个
+    # Internal implementation note.
     FaultType.NETWORK_ERROR: FaultAction(
         count_as_failure=True,
         failover_immediately=True,
@@ -94,21 +80,21 @@ FAULT_STRATEGIES: dict[FaultType, FaultAction] = {
         failover_immediately=True,
         key_cooldown_seconds=30,
     ),
-    # HTTP 429：只换 Key，不熔断供应商
+    # Internal implementation note.
     FaultType.RATE_LIMITED: FaultAction(
-        count_as_failure=False,  # 重要：不计入供应商故障
+        count_as_failure=False,  # Internal implementation note.
         failover_immediately=False,
         key_cooldown_seconds=120,
         backoff_seconds=1.0,
     ),
-    # 认证错误：标记 Key 失效
+    # Internal implementation note.
     FaultType.AUTH_FAILED: FaultAction(
-        count_as_failure=False,  # 不是供应商问题，是 Key 问题
+        count_as_failure=False,  # Internal implementation note.
         failover_immediately=True,
-        key_cooldown_seconds=3600,  # 1小时
+        key_cooldown_seconds=3600,  # Internal implementation note.
         mark_key_invalid=True,
     ),
-    # 服务端错误：熔断供应商
+    # Internal implementation note.
     FaultType.UPSTREAM_UNAVAILABLE: FaultAction(
         count_as_failure=True,
         failover_immediately=True,
@@ -129,7 +115,7 @@ FAULT_STRATEGIES: dict[FaultType, FaultAction] = {
         failover_immediately=True,
         key_cooldown_seconds=60,
     ),
-    # 内容层：返回给用户
+    # Internal implementation note.
     FaultType.POLICY_BLOCKED: FaultAction(
         count_as_failure=False,
         return_to_user=True,
@@ -142,15 +128,15 @@ FAULT_STRATEGIES: dict[FaultType, FaultAction] = {
         count_as_failure=False,
         return_to_user=True,
     ),
-    # 资源层：熔断供应商，尝试下一个
+    # Internal implementation note.
     FaultType.QUOTA_EXCEEDED: FaultAction(
         count_as_failure=True,
         failover_immediately=True,
-        key_cooldown_seconds=300,  # 5分钟
+        key_cooldown_seconds=300,  # Internal implementation note.
     ),
     FaultType.MODEL_UNAVAILABLE: FaultAction(
         count_as_failure=False,
-        failover_immediately=True,  # 尝试其他供应商可能支持
+        failover_immediately=True,  # Internal implementation note.
     ),
     FaultType.MODEL_OVERLOADED: FaultAction(
         count_as_failure=True,
@@ -158,7 +144,7 @@ FAULT_STRATEGIES: dict[FaultType, FaultAction] = {
         key_cooldown_seconds=60,
         backoff_seconds=2.0,
     ),
-    # 未知错误：保守策略
+    # Internal implementation note.
     FaultType.UNKNOWN: FaultAction(
         count_as_failure=True,
         failover_immediately=True,
@@ -168,14 +154,10 @@ FAULT_STRATEGIES: dict[FaultType, FaultAction] = {
 
 
 def classify_fault(exc: Exception) -> FaultType:
-    """
-    将异常归类为统一 fault_type。
-
-    增强版：支持更多故障类型和更细粒度的分类
-    """
+    """classify fault helper."""
     error_msg = str(exc).lower()
 
-    # 1. 先看 HTTP 状态码（最可靠）
+    # Internal implementation note.
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         if code == 429:
@@ -183,7 +165,7 @@ def classify_fault(exc: Exception) -> FaultType:
         if code in (401, 403):
             return FaultType.AUTH_FAILED
         if code == 400:
-            # 进一步区分 400 类型
+            # Internal implementation note.
             if any(kw in error_msg for kw in ["content filter", "moderation", "safety", "policy"]):
                 return FaultType.POLICY_BLOCKED
             if any(kw in error_msg for kw in ["context length", "token limit", "too long", "max tokens"]):
@@ -201,25 +183,26 @@ def classify_fault(exc: Exception) -> FaultType:
             return FaultType.UPSTREAM_UNAVAILABLE
         if code == 504:
             return FaultType.GATEWAY_TIMEOUT
-        if code == 529:  # Anthropic 过载
+        if code == 529:  # Internal implementation note.
             return FaultType.MODEL_OVERLOADED
         if 500 <= code < 600:
             return FaultType.INTERNAL_ERROR
 
-    # 2. 再看异常类型
+    # Internal implementation note.
     if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
         return FaultType.TIMEOUT
-    if isinstance(exc, httpx.TLSError):
+    tls_error = getattr(httpx, "TLSError", ())
+    if tls_error and isinstance(exc, tls_error):
         return FaultType.TLS_ERROR
     if isinstance(exc, (httpx.ConnectError, httpx.NetworkError)):
         return FaultType.NETWORK_ERROR
     if isinstance(exc, (httpx.ProxyError)):
         return FaultType.NETWORK_ERROR
     if isinstance(exc, (ValueError, TypeError)):
-        # 适配/解析异常常见为协议层问题
+        # Internal implementation note.
         return FaultType.PROTOCOL_ERROR
 
-    # 3. 最后看消息关键字兜底
+    # Internal implementation note.
     if any(kw in error_msg for kw in ["ssl", "tls", "certificate", "handshake"]):
         return FaultType.TLS_ERROR
     if any(kw in error_msg for kw in ["dns", "connection refused", "econnrefused", "unreachable"]):
@@ -249,40 +232,38 @@ def classify_fault(exc: Exception) -> FaultType:
 
 
 def get_fault_action(fault_type: FaultType) -> FaultAction:
-    """获取故障处理策略"""
+    """get fault action helper."""
     return FAULT_STRATEGIES.get(fault_type, FAULT_STRATEGIES[FaultType.UNKNOWN])
 
 
-# ── 便捷函数 ───────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 async def should_failover(fault_type: FaultType) -> bool:
-    """是否应该故障转移"""
+    """should failover helper."""
     action = get_fault_action(fault_type)
     return action.failover_immediately
 
 
 def get_key_cooldown(fault_type: FaultType) -> int:
-    """获取 Key 冷却时间"""
+    """get key cooldown helper."""
     action = get_fault_action(fault_type)
     return action.key_cooldown_seconds
 
 
 def should_count_as_failure(fault_type: FaultType) -> bool:
-    """是否应该计入供应商故障（触发断路器）"""
+    """should count as failure helper."""
     action = get_fault_action(fault_type)
     return action.count_as_failure
 
 
 def should_return_to_user(fault_type: FaultType) -> bool:
-    """是否应该直接向用户返回错误"""
+    """should return to user helper."""
     action = get_fault_action(fault_type)
     return action.return_to_user
 
 
 class FaultHandler:
-    """
-    故障处理器 - 根据故障类型执行相应策略
-    """
+    """FaultHandler implementation."""
 
     def __init__(self):
         self._handlers: dict[FaultType, Callable[..., Coroutine]] = {
@@ -297,10 +278,10 @@ class FaultHandler:
         api_key: Optional[str],
         error: Exception,
     ) -> FaultAction:
-        """处理故障"""
+        """handle helper."""
         action = get_fault_action(fault_type)
 
-        # 执行特定类型的处理器
+        # Internal implementation note.
         handler = self._handlers.get(fault_type)
         if handler:
             try:
@@ -312,7 +293,7 @@ class FaultHandler:
                     error=str(e),
                 )
 
-        # 退避
+        # Internal implementation note.
         if action.backoff_seconds > 0:
             await asyncio.sleep(action.backoff_seconds)
 
@@ -324,7 +305,7 @@ class FaultHandler:
         api_key: Optional[str],
         error: Exception,
     ) -> None:
-        """处理限流"""
+        """ handle rate limit helper."""
         logger.info(
             "rate_limit_hit",
             provider_id=provider_id,
@@ -337,7 +318,7 @@ class FaultHandler:
         api_key: Optional[str],
         error: Exception,
     ) -> None:
-        """处理认证错误"""
+        """ handle auth error helper."""
         logger.warning(
             "auth_error_detected",
             provider_id=provider_id,

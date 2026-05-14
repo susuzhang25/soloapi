@@ -1,6 +1,4 @@
-"""
-用量记录相关模型（对应 usage_daily_rollups 表）
-"""
+"""Usage Record module."""
 from __future__ import annotations
 
 import time
@@ -11,10 +9,10 @@ from sqlalchemy import UniqueConstraint
 from sqlmodel import SQLModel as _SQLModel, Field as _Field
 
 
-# ── 数据库表模型 ────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 class UsageDailyRollup(_SQLModel, table=True):
-    """每小时/天用量汇总，对应 usage_daily_rollups 表"""
+    """UsageDailyRollup implementation."""
     __tablename__ = "usage_daily_rollups"
     __table_args__ = (
         UniqueConstraint("date", "hour", "provider_id", "model", name="uq_rollup"),
@@ -22,7 +20,7 @@ class UsageDailyRollup(_SQLModel, table=True):
 
     id: Optional[int] = _Field(default=None, primary_key=True)
     date: str                       # YYYY-MM-DD
-    hour: Optional[int] = None      # 0-23，NULL 表示全天汇总
+    hour: Optional[int] = None      # Internal implementation note.
     provider_id: Optional[str] = None
     api_key_id: Optional[str] = None
     model: Optional[str] = None
@@ -46,10 +44,10 @@ class UsageDailyRollup(_SQLModel, table=True):
     created_at: int = _Field(default_factory=lambda: int(time.time()))
 
 
-# ── Pydantic Schema（API 响应） ────────────────────────────────────────────────
+# Internal implementation note.
 
 class UsageRecord(BaseModel):
-    """单次用量记录（从 request_logs 聚合）"""
+    """UsageRecord implementation."""
     provider_id: str
     model: str
     app_type: str
@@ -71,7 +69,7 @@ class UsageRecord(BaseModel):
 
 
 class DailyRollup(BaseModel):
-    """每日汇总"""
+    """DailyRollup implementation."""
     date: str
     provider_id: str
     model: str
@@ -93,7 +91,7 @@ class DailyRollup(BaseModel):
 
 
 class UsageSummary(BaseModel):
-    """用量摘要（管理 API 返回）"""
+    """UsageSummary implementation."""
     period: str  # "today" | "7d" | "30d"
     total_requests: int = 0
     success_rate: float = 0.0

@@ -1,0 +1,803 @@
+<script setup lang="ts">
+import { useStorage } from '@vueuse/core'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FlaskConical,
+  KeyRound,
+  LoaderCircle,
+  PencilLine,
+  Plus,
+  Search,
+  ServerCog,
+  Trash2,
+  X,
+} from 'lucide-vue-next'
+import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
+import {
+  addProviderKey,
+  createDefaultProviderForm,
+  createProvider,
+  deleteProvider,
+  deleteProviderKey,
+  listProviderKeys,
+  listProviders,
+  reloadProviders,
+  revealProviderKey,
+  testProvider,
+  toProviderFormValues,
+  toggleProvider,
+  toggleProviderKey,
+  updateProvider,
+  type AppType,
+  type ProviderCategory,
+  type ProviderFormValues,
+  type ProviderKeyRecord,
+  type ProviderRecord,
+  type ProviderType,
+  type TestProviderResult,
+} from '@/lib/provider-api'
+
+const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminToken = useStorage('soloapi.admin.token', '')
+const { t } = useI18n()
+
+const query = ref('')
+const appTypeFilter = ref<'all' | AppType>('all')
+const enabledFilter = ref<'all' | 'enabled' | 'disabled'>('all')
+const dialogOpen = ref(false)
+const dialogTab = ref<'info' | 'keys'>('info')
+const isSubmitting = ref(false)
+const isLoading = ref(false)
+const actionProviderId = ref<string | null>(null)
+const editingProvider = ref<ProviderRecord | null>(null)
+const providers = ref<ProviderRecord[]>([])
+const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+
+// API Key visibility in form
+const showFormApiKey = ref(false)
+
+// Provider Keys tab state
+const providerKeys = ref<ProviderKeyRecord[]>([])
+const keysLoading = ref(false)
+const newKeyName = ref('')
+const newKeyValue = ref('')
+const newKeyAdding = ref(false)
+const revealedKeys = ref<Record<string, string>>({})
+
+// Test state
+const testResults = ref<Record<string, { loading: boolean; result: TestProviderResult | null }>>({})
+
+const form = reactive<ProviderFormValues>(createDefaultProviderForm())
+
+const providerTypeOptions: Array<{ label: string; value: ProviderType }> = [
+  { label: 'OpenAI', value: 'openai' },
+  { label: 'OpenAI Compatible', value: 'openai_compatible' },
+  { label: 'Anthropic', value: 'anthropic' },
+  { label: 'Gemini', value: 'gemini' },
+  { label: 'Azure', value: 'azure' },
+  { label: 'Custom', value: 'custom' },
+]
+
+const appTypeOptions = computed<Array<{ label: string; value: AppType }>>(() => [
+  { label: t('providers.options.generic'), value: 'generic' },
+  { label: 'Claude', value: 'claude' },
+  { label: 'Codex', value: 'codex' },
+  { label: 'Gemini', value: 'gemini' },
+])
+
+const categoryOptions = computed<Array<{ label: string; value: ProviderCategory }>>(() => [
+  { label: t('providers.options.official'), value: 'official' },
+  { label: t('providers.options.thirdParty'), value: 'third_party' },
+  { label: t('providers.options.chinaOfficial'), value: 'cn_official' },
+  { label: t('providers.options.custom'), value: 'custom' },
+])
+
+const connection = computed(() => ({
+  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  token: adminToken.value.trim(),
+}))
+
+const filteredProviders = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+
+  return providers.value.filter((provider) => {
+    if (enabledFilter.value === 'enabled' && !provider.is_enabled) return false
+    if (enabledFilter.value === 'disabled' && provider.is_enabled) return false
+    if (appTypeFilter.value !== 'all' && provider.app_type !== appTypeFilter.value) return false
+    if (!keyword) return true
+
+    const haystack = [
+      provider.name,
+      provider.provider_type,
+      provider.app_type,
+      provider.base_url,
+      provider.default_model,
+      ...(provider.supported_models ?? []),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+
+    return haystack.includes(keyword)
+  })
+})
+
+const providerStats = computed(() => {
+  const total = providers.value.length
+  const enabled = providers.value.filter((provider) => provider.is_enabled).length
+  const failover = providers.value.filter((provider) => provider.in_failover_queue).length
+  const official = providers.value.filter((provider) => provider.category === 'official').length
+  return { total, enabled, failover, official }
+})
+
+function applyFormValues(values: ProviderFormValues) {
+  Object.assign(form, values)
+}
+
+function resetForm() {
+  applyFormValues(createDefaultProviderForm())
+  editingProvider.value = null
+}
+
+function openCreateDialog() {
+  resetForm()
+  dialogTab.value = 'info'
+  showFormApiKey.value = false
+  dialogOpen.value = true
+}
+
+function openEditDialog(provider: ProviderRecord) {
+  editingProvider.value = provider
+  applyFormValues(toProviderFormValues(provider))
+  dialogTab.value = 'info'
+  showFormApiKey.value = false
+  providerKeys.value = []
+  revealedKeys.value = {}
+  newKeyName.value = ''
+  newKeyValue.value = ''
+  dialogOpen.value = true
+  // load keys in background
+  loadProviderKeys(provider.id)
+}
+
+function closeDialog() {
+  dialogOpen.value = false
+}
+
+async function loadProviderKeys(providerId: string) {
+  keysLoading.value = true
+  try {
+    providerKeys.value = await listProviderKeys(connection.value, providerId)
+  } catch {
+    // silent
+  } finally {
+    keysLoading.value = false
+  }
+}
+
+async function handleRevealKey(keyId: string) {
+  if (revealedKeys.value[keyId]) {
+    delete revealedKeys.value[keyId]
+    return
+  }
+  try {
+    revealedKeys.value[keyId] = await revealProviderKey(connection.value, keyId)
+  } catch (e) {
+    setFeedback('error', e instanceof Error ? e.message : t('providers.keys.revealFailed'))
+  }
+}
+
+async function handleAddKey() {
+  if (!newKeyValue.value.trim() || !editingProvider.value) return
+  newKeyAdding.value = true
+  try {
+    const k = await addProviderKey(connection.value, {
+      provider_id: editingProvider.value.id,
+      name: newKeyName.value.trim() || undefined,
+      api_key: newKeyValue.value.trim(),
+    })
+    providerKeys.value.push(k)
+    newKeyName.value = ''
+    newKeyValue.value = ''
+  } catch (e) {
+    setFeedback('error', e instanceof Error ? e.message : t('providers.keys.addFailed'))
+  } finally {
+    newKeyAdding.value = false
+  }
+}
+
+async function handleDeleteKey(keyId: string) {
+  if (!window.confirm(t('providers.keys.deleteConfirm'))) return
+  try {
+    await deleteProviderKey(connection.value, keyId)
+    providerKeys.value = providerKeys.value.filter((k) => k.id !== keyId)
+    delete revealedKeys.value[keyId]
+  } catch (e) {
+    setFeedback('error', e instanceof Error ? e.message : t('providers.keys.deleteFailed'))
+  }
+}
+
+async function handleToggleKey(key: ProviderKeyRecord) {
+  try {
+    const updated = await toggleProviderKey(connection.value, key.id, !key.is_active)
+    const idx = providerKeys.value.findIndex((k) => k.id === key.id)
+    if (idx !== -1) providerKeys.value[idx] = updated
+  } catch (e) {
+    setFeedback('error', e instanceof Error ? e.message : t('providers.keys.toggleFailed'))
+  }
+}
+
+async function handleTest(provider: ProviderRecord) {
+  testResults.value[provider.id] = { loading: true, result: null }
+  try {
+    const result = await testProvider(connection.value, provider.id)
+    testResults.value[provider.id] = { loading: false, result }
+  } catch (e) {
+    testResults.value[provider.id] = {
+      loading: false,
+      result: { success: false, status_code: 0, latency_ms: 0, model: '', message: e instanceof Error ? e.message : 'Error' },
+    }
+  }
+}
+
+function setFeedback(type: 'success' | 'error', message: string) {
+  feedback.value = { type, message }
+}
+
+async function fetchProviders() {
+  isLoading.value = true
+  feedback.value = null
+
+  try {
+    providers.value = await listProviders(connection.value)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('providers.loadFailed'))
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function submitForm() {
+  isSubmitting.value = true
+  feedback.value = null
+
+  try {
+    if (editingProvider.value) {
+      await updateProvider(connection.value, editingProvider.value.id, form)
+      setFeedback('success', t('providers.updated', { name: form.name }))
+    } else {
+      await createProvider(connection.value, form)
+      setFeedback('success', t('providers.created', { name: form.name }))
+    }
+
+    dialogOpen.value = false
+    resetForm()
+    await fetchProviders()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('providers.saveFailed'))
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+async function handleReload() {
+  actionProviderId.value = 'reload'
+  feedback.value = null
+
+  try {
+    const response = await reloadProviders(connection.value)
+    await fetchProviders()
+    setFeedback('success', t('providers.reloadSuccess', { count: response.count ?? providers.value.length }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('providers.reloadFailed'))
+  } finally {
+    actionProviderId.value = null
+  }
+}
+
+async function handleToggle(provider: ProviderRecord, nextValue: boolean) {
+  actionProviderId.value = provider.id
+  feedback.value = null
+
+  try {
+    await toggleProvider(connection.value, provider.id, nextValue)
+    provider.is_enabled = nextValue
+    setFeedback('success', t('providers.statusUpdated', { name: provider.name, status: nextValue ? t('common.enabled') : t('common.disabled') }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('providers.statusFailed'))
+  } finally {
+    actionProviderId.value = null
+  }
+}
+
+async function handleDelete(provider: ProviderRecord) {
+  const confirmed = window.confirm(t('providers.deleteConfirm', { name: provider.name }))
+  if (!confirmed) return
+
+  actionProviderId.value = provider.id
+  feedback.value = null
+
+  try {
+    await deleteProvider(connection.value, provider.id)
+    providers.value = providers.value.filter((item) => item.id !== provider.id)
+    setFeedback('success', t('providers.deleted', { name: provider.name }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('providers.deleteFailed'))
+  } finally {
+    actionProviderId.value = null
+  }
+}
+
+fetchProviders()
+</script>
+
+<template>
+  <div class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-semibold tracking-tight">{{ t('providers.title') }}</h1>
+        <p class="mt-0.5 text-sm text-muted-foreground">
+          {{ t('providers.description') }}
+        </p>
+      </div>
+
+      <div class="grid grid-cols-4 gap-5 text-center text-sm">
+        <div>
+          <div class="text-lg font-semibold">{{ providerStats.total }}</div>
+          <div class="text-xs text-muted-foreground">{{ t('common.total') }}</div>
+        </div>
+        <div>
+          <div class="text-lg font-semibold text-emerald-600">{{ providerStats.enabled }}</div>
+          <div class="text-xs text-muted-foreground">{{ t('common.enabled') }}</div>
+        </div>
+        <div>
+          <div class="text-lg font-semibold">{{ providerStats.failover }}</div>
+          <div class="text-xs text-muted-foreground">{{ t('common.failover') }}</div>
+        </div>
+        <div>
+          <div class="text-lg font-semibold">{{ providerStats.official }}</div>
+          <div class="text-xs text-muted-foreground">{{ t('providers.options.official') }}</div>
+        </div>
+      </div>
+    </div>
+
+    <section>
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <CardTitle class="text-base font-medium">{{ t('providers.cardTitle') }}</CardTitle>
+            <div class="flex items-center gap-2">
+              <Button variant="outline" size="sm" :disabled="isLoading || actionProviderId === 'reload'" @click="handleReload">
+                <LoaderCircle v-if="actionProviderId === 'reload'" class="mr-2 size-4 animate-spin" />
+                <ServerCog v-else class="mr-2 size-4" />
+                {{ t('providers.reload') }}
+              </Button>
+              <Button @click="openCreateDialog">
+                <Plus class="mr-2 size-4" />
+                {{ t('providers.newProvider') }}
+              </Button>
+            </div>
+          </div>
+
+          <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_180px_180px]">
+            <div class="relative">
+              <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input v-model="query" class="pl-9" :placeholder="t('providers.searchPlaceholder')" />
+            </div>
+
+            <Select v-model="appTypeFilter">
+              <SelectTrigger>
+                <SelectValue :placeholder="t('common.appType')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{{ t('providers.allAppTypes') }}</SelectItem>
+                <SelectItem v-for="option in appTypeOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select v-model="enabledFilter">
+              <SelectTrigger>
+                <SelectValue :placeholder="t('common.status')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{{ t('providers.allStatuses') }}</SelectItem>
+                <SelectItem value="enabled">{{ t('providers.enabledOnly') }}</SelectItem>
+                <SelectItem value="disabled">{{ t('providers.disabledOnly') }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div
+            v-if="feedback"
+            :class="[
+              'flex items-start gap-3 rounded-md border px-4 py-3 text-sm',
+              feedback.type === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-rose-200 bg-rose-50 text-rose-900',
+            ]"
+          >
+            <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
+            <AlertTriangle v-else class="mt-0.5 size-4 shrink-0" />
+            <span>{{ feedback.message }}</span>
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          <div class="w-full overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{{ t('common.provider') }}</TableHead>
+                  <TableHead>{{ t('common.type') }}</TableHead>
+                  <TableHead>{{ t('providers.defaultModel') }}</TableHead>
+                  <TableHead>{{ t('providers.supportedModels') }}</TableHead>
+                  <TableHead>{{ t('providers.priority') }}</TableHead>
+                  <TableHead>{{ t('common.failover') }}</TableHead>
+                  <TableHead>{{ t('common.enabled') }}</TableHead>
+                  <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="provider in filteredProviders" :key="provider.id">
+                  <TableCell class="min-w-[200px] align-top">
+                    <div class="space-y-1">
+                      <div class="font-medium">{{ provider.name }}</div>
+                      <div class="text-xs text-muted-foreground">{{ provider.app_type }}</div>
+                    </div>
+                  </TableCell>
+                  <TableCell class="min-w-[180px] align-top">
+                    <div class="space-y-2">
+                      <Badge variant="secondary">{{ provider.provider_type || t('common.unknown') }}</Badge>
+                      <div class="text-xs text-muted-foreground">
+                        {{ provider.category || t('providers.uncategorized') }} / {{ provider.app_type }}
+                      </div>
+                    </div>
+                  </TableCell>
+                  <TableCell class="min-w-[180px] align-top text-sm">
+                    {{ provider.default_model || t('common.notSet') }}
+                  </TableCell>
+                  <TableCell class="min-w-[220px] align-top">
+                    <div class="flex flex-wrap gap-2">
+                      <Badge
+                        v-for="model in (provider.supported_models ?? []).slice(0, 3)"
+                        :key="model"
+                        variant="outline"
+                      >
+                        {{ model }}
+                      </Badge>
+                      <Badge v-if="(provider.supported_models ?? []).length > 3" variant="outline">
+                        +{{ (provider.supported_models ?? []).length - 3 }}
+                      </Badge>
+                      <span v-if="!(provider.supported_models ?? []).length" class="text-xs text-muted-foreground">
+                        {{ t('common.none') }}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell class="align-top font-medium">
+                    {{ provider.priority }}
+                  </TableCell>
+                  <TableCell class="align-top">
+                    <Badge :variant="provider.in_failover_queue ? 'default' : 'secondary'">
+                      {{ provider.in_failover_queue ? t('providers.inPool') : t('providers.excluded') }}
+                    </Badge>
+                  </TableCell>
+                  <TableCell class="align-top">
+                    <Switch
+                      :model-value="provider.is_enabled"
+                      :disabled="actionProviderId === provider.id"
+                      @update:model-value="(value) => handleToggle(provider, Boolean(value))"
+                    />
+                  </TableCell>
+                  <TableCell class="min-w-[240px] text-right align-top">
+                    <div class="flex flex-col items-end gap-2">
+                      <div class="flex gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          :disabled="testResults[provider.id]?.loading"
+                          @click="handleTest(provider)"
+                        >
+                          <LoaderCircle v-if="testResults[provider.id]?.loading" class="mr-1 size-3 animate-spin" />
+                          <FlaskConical v-else class="mr-1 size-3" />
+                          {{ t('providers.test') }}
+                        </Button>
+                        <Button variant="secondary" size="sm" @click="openEditDialog(provider)">
+                          <PencilLine class="mr-1 size-3" />
+                          {{ t('common.edit') }}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          class="text-destructive hover:text-destructive"
+                          :disabled="actionProviderId === provider.id"
+                          @click="handleDelete(provider)"
+                        >
+                          <Trash2 class="size-3" />
+                        </Button>
+                      </div>
+                      <div
+                        v-if="testResults[provider.id]?.result"
+                        :class="[
+                          'text-xs rounded px-2 py-1',
+                          testResults[provider.id].result!.success ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                        ]"
+                      >
+                        {{ testResults[provider.id].result!.success ? '✓' : '✗' }}
+                        {{ testResults[provider.id].result!.model }}
+                        {{ testResults[provider.id].result!.latency_ms }}ms
+                        <span v-if="!testResults[provider.id].result!.success" class="block truncate max-w-[200px]">
+                          {{ testResults[provider.id].result!.message }}
+                        </span>
+                      </div>
+                    </div>
+                  </TableCell>
+                </TableRow>
+
+                <TableRow v-if="!filteredProviders.length">
+                  <TableCell colspan="8" class="py-14 text-center text-sm text-muted-foreground">
+                    {{ isLoading ? t('providers.loading') : t('providers.noMatches') }}
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+
+    <Dialog v-model:open="dialogOpen">
+      <DialogContent class="sm:max-w-3xl max-h-[90vh] overflow-y-auto" :show-close-button="false">
+        <button
+          type="button"
+          class="absolute right-4 top-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          @click="closeDialog"
+        >
+          <X class="size-4" />
+          <span class="sr-only">Close</span>
+        </button>
+        <DialogHeader>
+          <DialogTitle>{{ editingProvider ? t('providers.editTitle') : t('providers.createTitle') }}</DialogTitle>
+          <DialogDescription>
+            {{ editingProvider ? t('providers.editDescription') : t('providers.createDescription') }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <!-- Tabs -->
+        <div class="flex gap-1 border-b mb-4">
+          <button
+            :class="['px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors', dialogTab === 'info' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground']"
+            @click="dialogTab = 'info'"
+          >{{ t('providers.tabInfo') }}</button>
+          <button
+            v-if="editingProvider"
+            :class="['px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors flex items-center gap-1', dialogTab === 'keys' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground']"
+            @click="dialogTab = 'keys'"
+          >
+            <KeyRound class="size-3" />
+            {{ t('providers.tabKeys') }}
+            <Badge v-if="providerKeys.length" variant="secondary" class="text-xs px-1.5 py-0">{{ providerKeys.length }}</Badge>
+          </button>
+        </div>
+
+        <!-- Tab: Info -->
+        <div v-if="dialogTab === 'info'" class="grid gap-4 py-2 sm:grid-cols-2">
+          <div class="space-y-2 sm:col-span-2">
+            <Label for="provider-name">{{ t('providers.displayName') }}</Label>
+            <Input id="provider-name" v-model="form.name" placeholder="OpenAI Official" />
+          </div>
+
+          <div class="space-y-2">
+            <Label>{{ t('providers.providerType') }}</Label>
+            <Select v-model="form.provider_type">
+              <SelectTrigger><SelectValue :placeholder="t('providers.selectProviderType')" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="option in providerTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="space-y-2">
+            <Label>{{ t('common.appType') }}</Label>
+            <Select v-model="form.app_type">
+              <SelectTrigger><SelectValue :placeholder="t('providers.selectAppType')" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="option in appTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="space-y-2">
+            <Label>{{ t('common.category') }}</Label>
+            <Select v-model="form.category">
+              <SelectTrigger><SelectValue :placeholder="t('providers.optionalCategory')" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">{{ t('common.none') }}</SelectItem>
+                <SelectItem v-for="option in categoryOptions" :key="option.value" :value="option.value">{{ option.label }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="priority">{{ t('providers.priority') }}</Label>
+            <Input id="priority" v-model="form.priority" type="number" min="0" step="1" />
+          </div>
+
+          <div class="space-y-2 sm:col-span-2">
+            <Label for="base-url-field">{{ t('providers.baseUrl') }}</Label>
+            <Input id="base-url-field" v-model="form.base_url" placeholder="https://api.openai.com/v1" />
+          </div>
+
+          <div class="space-y-2 sm:col-span-2">
+            <Label for="api-key-field">{{ t('providers.apiKey') }}</Label>
+            <div class="relative">
+              <Input
+                id="api-key-field"
+                v-model="form.api_key"
+                :type="showFormApiKey ? 'text' : 'password'"
+                placeholder="sk-..."
+                class="pr-10"
+              />
+              <button
+                type="button"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                @click="showFormApiKey = !showFormApiKey"
+              >
+                <Eye v-if="!showFormApiKey" class="size-4" />
+                <EyeOff v-else class="size-4" />
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="default-model">{{ t('providers.defaultModel') }}</Label>
+            <Input id="default-model" v-model="form.default_model" placeholder="gpt-4o / kimi-k2.5" />
+          </div>
+
+          <div class="space-y-2">
+            <Label for="cost-multiplier">{{ t('providers.costMultiplier') }}</Label>
+            <Input id="cost-multiplier" v-model="form.cost_multiplier" type="number" min="0" step="0.1" />
+          </div>
+
+          <div class="space-y-2">
+            <Label for="daily-limit">{{ t('providers.dailyLimit') }}</Label>
+            <Input id="daily-limit" v-model="form.limit_daily_usd" type="number" min="0" step="0.1" />
+          </div>
+
+          <div class="space-y-2">
+            <Label for="monthly-limit">{{ t('providers.monthlyLimit') }}</Label>
+            <Input id="monthly-limit" v-model="form.limit_monthly_usd" type="number" min="0" step="0.1" />
+          </div>
+
+          <div class="space-y-2 sm:col-span-2">
+            <Label for="supported-models">{{ t('providers.supportedModels') }}</Label>
+            <Textarea id="supported-models" v-model="form.supported_models_text" rows="4" :placeholder="t('providers.supportedModelsPlaceholder')" />
+          </div>
+
+          <div class="space-y-3 sm:col-span-2">
+            <div class="flex items-center justify-between rounded-md border border-border/70 bg-muted/40 px-4 py-3">
+              <div>
+                <div class="font-medium">{{ t('providers.useFailoverPool') }}</div>
+                <div class="text-xs text-muted-foreground">{{ t('providers.failoverHelp') }}</div>
+              </div>
+              <Switch v-model:model-value="form.in_failover_queue" />
+            </div>
+          </div>
+
+          <div class="space-y-2 sm:col-span-2">
+            <Label for="config-json">{{ t('common.configJson') }}</Label>
+            <Textarea id="config-json" v-model="form.config_text" rows="5" placeholder='{"timeout": 30}' />
+          </div>
+        </div>
+
+        <!-- Tab: Keys -->
+        <div v-if="dialogTab === 'keys'" class="space-y-4 py-2">
+          <!-- Add new key -->
+          <div class="rounded-md border p-4 space-y-3">
+            <div class="text-sm font-medium">{{ t('providers.keys.addNew') }}</div>
+            <div class="flex gap-2">
+              <Input v-model="newKeyName" :placeholder="t('providers.keys.namePlaceholder')" class="w-32 shrink-0" />
+              <Input v-model="newKeyValue" :placeholder="t('providers.keys.keyPlaceholder')" class="flex-1 font-mono text-xs" />
+              <Button size="sm" :disabled="!newKeyValue.trim() || newKeyAdding" @click="handleAddKey">
+                <LoaderCircle v-if="newKeyAdding" class="size-3 animate-spin" />
+                <Plus v-else class="size-3" />
+              </Button>
+            </div>
+          </div>
+
+          <!-- Keys list -->
+          <div v-if="keysLoading" class="py-8 text-center text-sm text-muted-foreground">
+            <LoaderCircle class="inline size-4 animate-spin mr-2" />{{ t('common.loading') }}
+          </div>
+          <div v-else-if="!providerKeys.length" class="py-8 text-center text-sm text-muted-foreground">
+            {{ t('providers.keys.noKeys') }}
+          </div>
+          <div v-else class="space-y-2">
+            <div
+              v-for="key in providerKeys"
+              :key="key.id"
+              class="flex items-center gap-3 rounded-md border px-3 py-2"
+            >
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-medium">{{ key.name || t('providers.keys.unnamed') }}</span>
+                  <Badge :variant="key.is_active ? 'default' : 'secondary'" class="text-xs">
+                    {{ key.is_active ? t('common.active') : t('common.disabled') }}
+                  </Badge>
+                  <Badge v-if="key.in_cooldown" variant="outline" class="text-xs text-amber-600">cooldown</Badge>
+                </div>
+                <div class="mt-1 font-mono text-xs text-muted-foreground">
+                  {{ revealedKeys[key.id] || key.key_preview }}
+                </div>
+                <div class="text-xs text-muted-foreground mt-0.5">
+                  {{ t('providers.keys.requests', { n: key.total_requests }) }} · {{ t('providers.keys.errors', { n: key.total_errors }) }}
+                </div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  class="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                  :title="revealedKeys[key.id] ? t('providers.keys.hide') : t('providers.keys.reveal')"
+                  @click="handleRevealKey(key.id)"
+                >
+                  <Eye v-if="!revealedKeys[key.id]" class="size-3.5" />
+                  <EyeOff v-else class="size-3.5" />
+                </button>
+                <Switch :model-value="key.is_active" @update:model-value="handleToggleKey(key)" />
+                <button
+                  class="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-destructive"
+                  @click="handleDeleteKey(key.id)"
+                >
+                  <Trash2 class="size-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button type="button" variant="secondary" @click="closeDialog">{{ t('common.cancel') }}</Button>
+          <Button v-if="dialogTab === 'info'" :disabled="isSubmitting" @click="submitForm">
+            <LoaderCircle v-if="isSubmitting" class="mr-2 size-4 animate-spin" />
+            {{ editingProvider ? t('common.saveChanges') : t('providers.createButton') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
+</template>

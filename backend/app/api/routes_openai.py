@@ -1,9 +1,4 @@
-"""
-OpenAI Routes（Codex CLI / OpenAI SDK 入口）
-兼容 OpenAI Chat Completions API：
-  POST /v1/chat/completions
-  GET  /v1/models
-"""
+"""OpenAI-compatible routes."""
 from __future__ import annotations
 
 import time
@@ -14,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.adapters.openai_adapter import OpenAIAdapter
-from app.core.auth import verify_gateway_key
+from app.core.auth import Principal, verify_gateway_key
 from app.core.logger import get_logger
 from app.core.rate_limit import get_client_key, get_rate_limit_manager
 from app.core.router import ClientType
@@ -35,7 +30,7 @@ OPENAI_MODELS = [
     # Anthropic via proxy
     {"id": "claude-opus-4-5", "object": "model", "created": 1714608000, "owned_by": "anthropic"},
     {"id": "claude-sonnet-4-5", "object": "model", "created": 1714608000, "owned_by": "anthropic"},
-    # 推荐模型（支持图片理解）
+    # OpenAI-compatible routes.
     {"id": "qwen3.6-plus", "object": "model", "created": 1714608000, "owned_by": "alibaba"},
     {"id": "kimi-k2.5", "object": "model", "created": 1714608000, "owned_by": "moonshot"},
     {"id": "glm-5", "object": "model", "created": 1714608000, "owned_by": "zhipu"},
@@ -44,10 +39,8 @@ OPENAI_MODELS = [
 
 
 @router.get("/v1/models")
-async def list_models() -> dict[str, Any]:
-    """
-    动态聚合所有启用 provider 的 supported_models，去重后返回。
-    """
+async def list_openai_models() -> dict[str, Any]:
+    """list models helper."""
     pool = get_pool()
     providers = await pool.get_all_providers()
     model_set = {}
@@ -57,7 +50,7 @@ async def list_models() -> dict[str, Any]:
             continue
         for m in (p.supported_models or []):
             mid = m.lower()
-            # 只保留第一个出现的 owned_by
+            # OpenAI-compatible routes.
             if mid not in model_set:
                 model_set[mid] = {
                     "id": m,
@@ -65,7 +58,7 @@ async def list_models() -> dict[str, Any]:
                     "created": now,
                     "owned_by": p.name if hasattr(p, "name") else "unknown"
                 }
-    # 按照 id 排序
+    # OpenAI-compatible routes.
     models = sorted(model_set.values(), key=lambda x: x["id"])
     return {"object": "list", "data": models}
 
@@ -73,7 +66,7 @@ async def list_models() -> dict[str, Any]:
 @router.post("/v1/chat/completions")
 async def create_chat_completion(
     request: Request,
-    api_key_id: str | None = Depends(verify_gateway_key),
+    principal: Principal = Depends(verify_gateway_key),
 ) -> Any:
     rl = get_rate_limit_manager()
     client_key = get_client_key(request)
@@ -96,11 +89,22 @@ async def create_chat_completion(
         )
 
         async def sse_generator():
+            stream_ok = True
             try:
                 async for chunk in stream_gen:
                     yield chunk
             except Exception as e:
+                stream_ok = False
                 logger.error("stream_error", error=str(e), request_id=unified_req.request_id)
+                error_payload = {
+                    "error": {
+                        "type": "api_error",
+                        "message": str(e),
+                    }
+                }
+                import json
+                yield f"data: {json.dumps(error_payload)}\n\n"
+                yield "data: [DONE]\n\n"
             finally:
                 latency_ms = int((time.monotonic() - start) * 1000)
                 metrics.record(RequestLogCreate(
@@ -111,7 +115,7 @@ async def create_chat_completion(
                     request_model=unified_req.original_model,
                     is_streaming=True,
                     latency_ms=latency_ms,
-                    status_code=200,
+                    status_code=200 if stream_ok else 502,
                     client_ip=client_key,
                 ))
 
@@ -124,7 +128,7 @@ async def create_chat_completion(
             },
         )
 
-    # 非流式
+    # OpenAI-compatible routes.
     try:
         resp = await pool.execute(unified_req, app_type=None)
     except HTTPException:
@@ -138,7 +142,8 @@ async def create_chat_completion(
     metrics.record(RequestLogCreate(
         request_id=unified_req.request_id,
         provider_id=resp.provider_id,
-        api_key_id=api_key_id,
+        api_key_id=principal.key_id,
+        user_id=principal.user_id,
         app_type="generic",
         model=resp.model,
         request_model=unified_req.original_model,
@@ -153,5 +158,19 @@ async def create_chat_completion(
         status_code=200,
         client_ip=client_key,
     ))
+
+    # OpenAI-compatible routes.
+    if principal.user_id and costs["total_cost_usd"] != "0":
+        try:
+            from app.services.user_service import get_user_service
+            await get_user_service().deduct_balance(
+                user_id=principal.user_id,
+                amount=costs["total_cost_usd"],
+                description=f"OpenAI {resp.model}",
+                reference_type="request_log",
+                reference_id=unified_req.request_id,
+            )
+        except Exception as e:
+            logger.warning("balance_deduct_failed", user_id=principal.user_id, error=str(e))
 
     return OpenAIAdapter.from_unified(resp)

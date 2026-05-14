@@ -1,10 +1,4 @@
-"""
-Gemini Routes（Gemini CLI / Google SDK 入口）
-兼容 Google Generative Language API：
-  POST /v1beta/models/{model}:generateContent
-  POST /v1beta/models/{model}:streamGenerateContent
-  GET  /v1beta/models
-"""
+"""Gemini-compatible routes."""
 from __future__ import annotations
 
 import time
@@ -14,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.adapters.gemini_adapter import GeminiAdapter
-from app.core.auth import verify_gateway_key
+from app.core.auth import Principal, verify_gateway_key
 from app.core.logger import get_logger
 from app.core.rate_limit import get_client_key, get_rate_limit_manager
 from app.core.router import ClientType, extract_model_from_path
@@ -35,7 +29,7 @@ GEMINI_MODELS = [
 
 
 @router.get("/v1beta/models")
-async def list_models() -> dict[str, Any]:
+async def list_gemini_models() -> dict[str, Any]:
     return {"models": GEMINI_MODELS}
 
 
@@ -51,7 +45,7 @@ async def get_model(model_id: str) -> dict[str, Any]:
 async def generate_content(
     model_id: str,
     request: Request,
-    api_key_id: str | None = Depends(verify_gateway_key),
+    principal: Principal = Depends(verify_gateway_key),
 ) -> Any:
     rl = get_rate_limit_manager()
     client_key = get_client_key(request)
@@ -77,7 +71,8 @@ async def generate_content(
     metrics.record(RequestLogCreate(
         request_id=unified_req.request_id,
         provider_id=resp.provider_id,
-        api_key_id=api_key_id,
+        api_key_id=principal.key_id,
+        user_id=principal.user_id,
         app_type="gemini",
         model=resp.model,
         request_model=unified_req.original_model,
@@ -93,6 +88,20 @@ async def generate_content(
         client_ip=client_key,
     ))
 
+    # Gemini-compatible routes.
+    if principal.user_id and costs["total_cost_usd"] != "0":
+        try:
+            from app.services.user_service import get_user_service
+            await get_user_service().deduct_balance(
+                user_id=principal.user_id,
+                amount=costs["total_cost_usd"],
+                description=f"Gemini {resp.model}",
+                reference_type="request_log",
+                reference_id=unified_req.request_id,
+            )
+        except Exception as e:
+            logger.warning("balance_deduct_failed", user_id=principal.user_id, error=str(e))
+
     return GeminiAdapter.from_unified(resp)
 
 
@@ -100,7 +109,7 @@ async def generate_content(
 async def stream_generate_content(
     model_id: str,
     request: Request,
-    api_key_id: str | None = Depends(verify_gateway_key),
+    principal: Principal = Depends(verify_gateway_key),
 ) -> Any:
     rl = get_rate_limit_manager()
     client_key = get_client_key(request)

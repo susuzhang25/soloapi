@@ -1,8 +1,4 @@
-"""
-成本自动计算服务
-- 从 model_pricing 表加载定价数据，缓存 5 分钟
-- 提供同步 calculate() 方法，供路由层在记录日志前调用
-"""
+"""Cost Service module."""
 from __future__ import annotations
 
 import time
@@ -18,7 +14,7 @@ from app.models.request_log import TokenUsage
 
 logger = get_logger(__name__)
 
-# 定价记录结构（来自 model_pricing 表）
+# Internal implementation note.
 _ZERO = "0.0000000001"
 
 
@@ -27,15 +23,9 @@ def _fmt(v: float) -> str:
 
 
 class CostService:
-    """
-    从数据库读取模型定价，自动计算请求成本。
+    """CostService implementation."""
 
-    定价表字段：
-        model_name, input_price_per_million, output_price_per_million,
-        cache_read_price_per_million, cache_creation_price_per_million
-    """
-
-    _CACHE_TTL = 300  # 5 分钟
+    _CACHE_TTL = 300  # Internal implementation note.
 
     def __init__(self) -> None:
         # model_id → ModelPricing instance
@@ -43,7 +33,7 @@ class CostService:
         self._loaded_at: float = 0.0
 
     async def refresh(self) -> None:
-        """从 DB 重新加载定价"""
+        """refresh helper."""
         try:
             async with get_session() as session:
                 stmt = select(ModelPricing).where(ModelPricing.is_active == True)  # noqa: E712
@@ -65,10 +55,7 @@ class CostService:
         usage: TokenUsage,
         multiplier: float = 1.0,
     ) -> dict[str, str]:
-        """
-        同步计算成本（需提前调用 refresh 保证数据已加载）。
-        未找到定价时全部返回 "0"。
-        """
+        """calculate sync helper."""
         pricing = self._pricing.get(model)
         if not pricing:
             for key in self._pricing:
@@ -110,12 +97,12 @@ class CostService:
         usage: TokenUsage,
         multiplier: float = 1.0,
     ) -> dict[str, str]:
-        """异步计算成本（自动刷新缓存）"""
+        """calculate helper."""
         await self._ensure_fresh()
         return self.calculate_sync(model, usage, multiplier)
 
 
-# ── 单例 ──────────────────────────────────────────────────────────────────────
+# Internal implementation note.
 
 _cost_service: Optional[CostService] = None
 
