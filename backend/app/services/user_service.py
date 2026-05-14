@@ -1,0 +1,223 @@
+"""
+UserService — 用户管理 + 余额操作
+
+职责：
+  - 用户 CRUD（创建、查询、更新、删除、列表）
+  - 余额调整（充值、管理员赠送、系统奖励）
+  - 交易流水查询
+"""
+from __future__ import annotations
+
+import time
+from decimal import Decimal
+from typing import Optional
+
+from sqlmodel import select
+
+from app.core.logger import get_logger
+from app.db.engine import get_session
+from app.models.user import Transaction, User
+
+logger = get_logger(__name__)
+
+
+class UserService:
+
+    # ── 用户 CRUD ──────────────────────────────────────────────────────────────
+
+    async def create(self, username: str, display_name: str, email: Optional[str] = None,
+                     role: str = "user", notes: Optional[str] = None) -> User:
+        now = int(time.time())
+        user = User(
+            username=username,
+            display_name=display_name,
+            email=email,
+            role=role,
+            notes=notes,
+            created_at=now,
+            updated_at=now,
+        )
+        async with get_session() as session:
+            session.add(user)
+            await session.commit()
+            await session.refresh(user)
+        logger.info("user_created", user_id=user.id, username=username, role=role)
+        return user
+
+    async def get(self, user_id: str) -> Optional[User]:
+        async with get_session() as session:
+            return await session.get(User, user_id)
+
+    async def get_by_username(self, username: str) -> Optional[User]:
+        async with get_session() as session:
+            stmt = select(User).where(User.username == username)
+            result = await session.exec(stmt)
+            return result.first()
+
+    async def update(self, user_id: str, **kwargs) -> Optional[User]:
+        async with get_session() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                return None
+            for k, v in kwargs.items():
+                if v is not None and hasattr(user, k):
+                    setattr(user, k, v)
+            user.updated_at = int(time.time())
+            session.add(user)
+            await session.commit()
+            await session.refresh(user)
+        return user
+
+    async def delete(self, user_id: str) -> bool:
+        async with get_session() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                return False
+            await session.delete(user)
+            await session.commit()
+        logger.info("user_deleted", user_id=user_id)
+        return True
+
+    async def list_users(self) -> list[User]:
+        async with get_session() as session:
+            stmt = select(User).order_by(User.created_at.desc())
+            result = await session.exec(stmt)
+            return list(result.all())
+
+    # ── 余额操作 ───────────────────────────────────────────────────────────────
+
+    async def add_balance(
+        self,
+        user_id: str,
+        amount: str,
+        txn_type: str,
+        description: Optional[str] = None,
+        operator_id: Optional[str] = None,
+        reference_id: Optional[str] = None,
+    ) -> tuple[User, Transaction]:
+        """增加用户余额（充值/赠送/奖励），amount 为正数字符串"""
+        async with get_session() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                raise ValueError(f"User {user_id} not found")
+
+            balance_before = Decimal(user.balance)
+            delta = Decimal(amount)
+            balance_after = balance_before + delta
+
+            user.balance = str(balance_after)
+            user.updated_at = int(time.time())
+            session.add(user)
+
+            txn = Transaction(
+                user_id=user_id,
+                type=txn_type,
+                amount=amount,
+                balance_before=str(balance_before),
+                balance_after=str(balance_after),
+                description=description,
+                operator_id=operator_id,
+                reference_type="balance_adjust",
+                reference_id=reference_id,
+            )
+            session.add(txn)
+            await session.commit()
+            await session.refresh(user)
+            await session.refresh(txn)
+
+        logger.info(
+            "balance_added",
+            user_id=user_id,
+            amount=amount,
+            txn_type=txn_type,
+            balance_after=str(balance_after),
+        )
+        return user, txn
+
+    async def deduct_balance(
+        self,
+        user_id: str,
+        amount: str,
+        description: Optional[str] = None,
+        reference_type: Optional[str] = None,
+        reference_id: Optional[str] = None,
+    ) -> tuple[User, Transaction]:
+        """扣除用户余额（用量扣费），amount 为正数字符串"""
+        async with get_session() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                raise ValueError(f"User {user_id} not found")
+
+            balance_before = Decimal(user.balance)
+            delta = Decimal(amount)
+            balance_after = balance_before - delta
+
+            user.balance = str(balance_after)
+            user.updated_at = int(time.time())
+            session.add(user)
+
+            txn = Transaction(
+                user_id=user_id,
+                type="usage_deduction",
+                amount=f"-{amount}",
+                balance_before=str(balance_before),
+                balance_after=str(balance_after),
+                description=description,
+                reference_type=reference_type,
+                reference_id=reference_id,
+            )
+            session.add(txn)
+            await session.commit()
+            await session.refresh(user)
+            await session.refresh(txn)
+
+        logger.info(
+            "balance_deducted",
+            user_id=user_id,
+            amount=amount,
+            balance_after=str(balance_after),
+        )
+        return user, txn
+
+    # ── 校验 ───────────────────────────────────────────────────────────────────
+
+    async def check_balance(self, user_id: str, min_amount: str = "0") -> bool:
+        """检查用户余额是否 >= min_amount"""
+        async with get_session() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                return False
+            if user.status != "active":
+                return False
+            return Decimal(user.balance) >= Decimal(min_amount)
+
+    # ── 交易流水 ───────────────────────────────────────────────────────────────
+
+    async def get_transactions(self, user_id: str, limit: int = 50) -> list[Transaction]:
+        async with get_session() as session:
+            stmt = (
+                select(Transaction)
+                .where(Transaction.user_id == user_id)
+                .order_by(Transaction.created_at.desc())
+                .limit(limit)
+            )
+            result = await session.exec(stmt)
+            return list(result.all())
+
+
+# ── 单例 ──────────────────────────────────────────────────────────────────────────
+
+_user_service: Optional[UserService] = None
+
+
+def get_user_service() -> UserService:
+    if _user_service is None:
+        raise RuntimeError("UserService not initialized. Call init_user_service() first.")
+    return _user_service
+
+
+def init_user_service() -> UserService:
+    global _user_service
+    _user_service = UserService()
+    logger.info("user_service_initialized")
+    return _user_service

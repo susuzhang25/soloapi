@@ -1,0 +1,76 @@
+# =====================
+# JiugeAPI Gateway
+# =====================
+
+# ── 数据库 / 敏感数据 ──────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+cc_switch_providers_backup.db
+
+# ── 环境变量 / 密钥 ────────────────────────────────────────
+.env
+.env.local
+.env.production
+.encryption_key
+
+# ── Python ─────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.so
+*.egg
+*.egg-info/
+*.egg
+dist/
+build/
+
+# ── 虚拟环境 ───────────────────────────────────────────────
+.venv/
+venv/
+ENV/
+
+# ── IDE / 编辑器 ──────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.history/
+
+# ── 日志 ───────────────────────────────────────────────────
+*.log
+logs/
+
+# ── 临时 / 分析脚本 ───────────────────────────────────────
+analyze_cc_providers.py
+check_mapping.py
+compare_providers.py
+dump_cc.py
+dump_main.py
+dump_cc_out.txt
+dump_cc_utf8.txt
+dump_main_out.txt
+
+# ── Claude Code / AI 工具 ─────────────────────────────────
+.claude/
+.claude/commands/
+.claude/settings.local.json
+
+# ── OS ────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 备份 ──────────────────────────────────────────────────
+backups/
+*.bak
+*.backup
+
+# ── 测试 / 覆盖率 ─────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
