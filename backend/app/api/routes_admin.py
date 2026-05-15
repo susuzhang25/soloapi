@@ -7,6 +7,7 @@ import uuid
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlmodel import select
@@ -1268,6 +1269,52 @@ async def set_backup_frequency(
 async def list_backups() -> list[dict]:
     from app.services.backup_service import get_backup_service
     return await get_backup_service().list_backups()
+
+
+@router.get("/backup/database/download", summary="Download current database")
+async def download_current_database() -> FileResponse:
+    from app.services.backup_service import get_backup_service
+
+    try:
+        db_path = get_backup_service().current_database_path()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Database not found") from None
+    return FileResponse(
+        path=str(db_path),
+        media_type="application/octet-stream",
+        filename=db_path.name,
+    )
+
+
+@router.post("/backup/upload", summary="Upload database as backup")
+async def upload_database_backup(
+    request: Request,
+    filename: str = Query("uploaded.db", description="Original database filename"),
+) -> dict:
+    from app.services.backup_service import get_backup_service
+
+    content = await request.body()
+    try:
+        return await get_backup_service().save_uploaded_database(filename, content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/backup/{filename}/download", summary="Download a backup")
+async def download_backup(filename: str) -> FileResponse:
+    from app.services.backup_service import get_backup_service
+
+    try:
+        backup_path = get_backup_service().backup_file_path(filename)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Backup not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return FileResponse(
+        path=str(backup_path),
+        media_type="application/octet-stream",
+        filename=backup_path.name,
+    )
 
 
 @router.delete("/backup/{filename}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a backup")

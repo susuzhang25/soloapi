@@ -92,3 +92,31 @@ export async function restoreBackup(config: AdminConnectionConfig, filename: str
     return r.data
   } catch (e) { throw normalizeError(e) }
 }
+
+export async function uploadDatabaseBackup(config: AdminConnectionConfig, file: File): Promise<BackupCreated> {
+  try {
+    const r = await client(config).post<BackupCreated>(
+      '/admin/backup/upload',
+      await file.arrayBuffer(),
+      {
+        params: { filename: file.name },
+        headers: { 'Content-Type': 'application/octet-stream' },
+      },
+    )
+    return r.data
+  } catch (e) { throw normalizeError(e) }
+}
+
+export async function downloadCurrentDatabase(config: AdminConnectionConfig): Promise<Blob> {
+  try {
+    const r = await client(config).get<Blob>('/admin/backup/database/download', { responseType: 'blob' })
+    return r.data
+  } catch (e) { throw normalizeError(e) }
+}
+
+export async function downloadBackup(config: AdminConnectionConfig, filename: string): Promise<Blob> {
+  try {
+    const r = await client(config).get<Blob>(`/admin/backup/${encodeURIComponent(filename)}/download`, { responseType: 'blob' })
+    return r.data
+  } catch (e) { throw normalizeError(e) }
+}

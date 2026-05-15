@@ -384,6 +384,9 @@ export const messages = {
       restore: '还原',
       restoreConfirm: '确定要还原备份“{file}”吗？当前数据库会先自动备份，然后被该备份覆盖。',
       restoreSuccess: '已还原备份：{file}。还原前备份：{backup}',
+      uploadDatabase: '上传数据库',
+      downloadDatabase: '下载当前数据库',
+      uploadSuccess: '数据库已上传为备份：{file}',
     },
   },
   'en-US': {
@@ -763,6 +766,9 @@ export const messages = {
       restore: 'Restore',
       restoreConfirm: 'Restore backup "{file}"? The current database will be backed up first, then replaced by this backup.',
       restoreSuccess: 'Backup restored: {file}. Pre-restore backup: {backup}',
+      uploadDatabase: 'Upload Database',
+      downloadDatabase: 'Download Current Database',
+      uploadSuccess: 'Database uploaded as backup: {file}',
     },
   },
 } as const

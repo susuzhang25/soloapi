@@ -108,6 +108,15 @@ class BackupService:
             raise FileNotFoundError(f"Backup not found: {filename}")
         return target
 
+    def current_database_path(self) -> Path:
+        db_path = get_settings().db_abs_path
+        if not db_path.exists() or not db_path.is_file():
+            raise FileNotFoundError(f"Database not found: {db_path}")
+        return db_path
+
+    def backup_file_path(self, filename: str) -> Path:
+        return self._resolve_backup_file(filename)
+
     @staticmethod
     def _validate_sqlite_database(path: Path) -> None:
         uri = f"file:{path.as_posix()}?mode=ro"
@@ -123,6 +132,41 @@ class BackupService:
                 raise ValueError("Backup is not a SoloAPI database")
         finally:
             conn.close()
+
+    async def save_uploaded_database(self, filename: str, content: bytes) -> dict:
+        if not content:
+            raise ValueError("Uploaded database is empty")
+
+        async with self._lock:
+            settings = get_settings()
+            db_path = settings.db_abs_path
+            backup_dir = db_path.parent / "backup"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+
+            original_name = Path(filename or "uploaded.db").name
+            original_stem = Path(original_name).stem or "uploaded"
+            safe_stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in original_stem)
+            ts = int(time.time())
+            dest = backup_dir / f"{safe_stem}_{ts}_uploaded.db"
+
+            await asyncio.to_thread(dest.write_bytes, content)
+            try:
+                await asyncio.to_thread(self._validate_sqlite_database, dest)
+            except Exception:
+                try:
+                    dest.unlink()
+                except FileNotFoundError:
+                    pass
+                raise
+
+            stat = dest.stat()
+            logger.info("backup_uploaded", filename=dest.name, size=stat.st_size)
+            return {
+                "filename": dest.name,
+                "size_bytes": stat.st_size,
+                "created_at": int(stat.st_mtime),
+                "reason": "uploaded",
+            }
 
     async def restore_backup(self, filename: str) -> dict:
         async with self._lock:

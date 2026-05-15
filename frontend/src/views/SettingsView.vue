@@ -4,10 +4,12 @@ import {
   AlertTriangle,
   CheckCircle2,
   Database,
+  Download,
   LoaderCircle,
   RefreshCw,
   RotateCcw,
   Trash2,
+  Upload,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -37,6 +39,9 @@ import {
   listBackups,
   deleteBackup,
   restoreBackup,
+  uploadDatabaseBackup,
+  downloadCurrentDatabase,
+  downloadBackup,
   type BackupStatus,
   type BackupRecord,
 } from '@/lib/settings-api'
@@ -49,7 +54,11 @@ const status = ref<BackupStatus | null>(null)
 const backups = ref<BackupRecord[]>([])
 const isLoading = ref(false)
 const isBackingUp = ref(false)
+const isUploading = ref(false)
+const isDownloadingCurrent = ref(false)
 const restoringFilename = ref<string | null>(null)
+const downloadingFilename = ref<string | null>(null)
+const uploadInput = ref<HTMLInputElement | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const connection = computed(() => ({
@@ -95,6 +104,62 @@ async function handleBackupNow() {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isBackingUp.value = false
+  }
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+async function handleDownloadCurrent() {
+  isDownloadingCurrent.value = true
+  feedback.value = null
+  try {
+    const blob = await downloadCurrentDatabase(connection.value)
+    saveBlob(blob, 'api_gateway.db')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isDownloadingCurrent.value = false
+  }
+}
+
+async function handleDownloadBackup(filename: string) {
+  downloadingFilename.value = filename
+  feedback.value = null
+  try {
+    const blob = await downloadBackup(connection.value, filename)
+    saveBlob(blob, filename)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    downloadingFilename.value = null
+  }
+}
+
+async function handleUploadChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  isUploading.value = true
+  feedback.value = null
+  try {
+    const result = await uploadDatabaseBackup(connection.value, file)
+    setFeedback('success', t('settings.uploadSuccess', { file: result.filename }))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isUploading.value = false
   }
 }
 
@@ -233,11 +298,30 @@ onMounted(fetchAll)
         </div>
 
         <!-- Backup now button -->
-        <Button :disabled="isBackingUp" @click="handleBackupNow">
-          <Database class="mr-2 size-4" />
-          <LoaderCircle v-if="isBackingUp" class="mr-2 size-4 animate-spin" />
-          {{ t('settings.backupNow') }}
-        </Button>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button :disabled="isBackingUp" @click="handleBackupNow">
+            <Database class="mr-2 size-4" />
+            <LoaderCircle v-if="isBackingUp" class="mr-2 size-4 animate-spin" />
+            {{ t('settings.backupNow') }}
+          </Button>
+          <Button variant="outline" :disabled="isDownloadingCurrent" @click="handleDownloadCurrent">
+            <LoaderCircle v-if="isDownloadingCurrent" class="mr-2 size-4 animate-spin" />
+            <Download v-else class="mr-2 size-4" />
+            {{ t('settings.downloadDatabase') }}
+          </Button>
+          <Button variant="outline" :disabled="isUploading" @click="uploadInput?.click()">
+            <LoaderCircle v-if="isUploading" class="mr-2 size-4 animate-spin" />
+            <Upload v-else class="mr-2 size-4" />
+            {{ t('settings.uploadDatabase') }}
+          </Button>
+          <input
+            ref="uploadInput"
+            class="hidden"
+            type="file"
+            accept=".db,.sqlite,.sqlite3,application/octet-stream"
+            @change="handleUploadChange"
+          />
+        </div>
       </CardContent>
     </Card>
 
@@ -263,6 +347,15 @@ onMounted(fetchAll)
               <TableCell class="text-sm text-muted-foreground">{{ formatTime(b.created_at) }}</TableCell>
               <TableCell>
                 <div class="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    :disabled="downloadingFilename === b.filename || restoringFilename === b.filename"
+                    @click="handleDownloadBackup(b.filename)"
+                  >
+                    <LoaderCircle v-if="downloadingFilename === b.filename" class="size-4 animate-spin" />
+                    <Download v-else class="size-4" />
+                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
