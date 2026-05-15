@@ -247,11 +247,20 @@ Admin API: `/api/admin/*`
     async def health():
         return {"status": "ok", "version": settings.app_version}
 
+    def _resolve_frontend_dist() -> Path | None:
+        app_dir = Path(__file__).resolve().parent
+        for base in (app_dir.parent.parent, app_dir.parent):
+            candidate = base / "frontend" / "dist"
+            if candidate.exists():
+                return candidate
+        return None
+
+    frontend_dist = _resolve_frontend_dist()
+
     @app.get("/", tags=["System"])
     async def root():
-        frontend_index = Path(__file__).resolve().parents[2] / "frontend" / "dist" / "index.html"
-        if frontend_index.exists():
-            return FileResponse(str(frontend_index))
+        if frontend_dist and (frontend_dist / "index.html").exists():
+            return FileResponse(str(frontend_dist / "index.html"))
         return {
             "name": settings.app_name,
             "version": settings.app_version,
@@ -264,8 +273,7 @@ Admin API: `/api/admin/*`
             },
         }
 
-    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-    if frontend_dist.exists():
+    if frontend_dist:
         assets_dir = frontend_dist / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
