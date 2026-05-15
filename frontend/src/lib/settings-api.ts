@@ -46,6 +46,12 @@ export interface BackupCreated {
   reason: string
 }
 
+export interface BackupRestoreResult {
+  filename: string
+  restored_at: number
+  safety_backup: BackupCreated | null
+}
+
 export async function getBackupStatus(config: AdminConnectionConfig): Promise<BackupStatus> {
   try {
     const r = await client(config).get<BackupStatus>('/admin/backup/status')
@@ -77,5 +83,12 @@ export async function listBackups(config: AdminConnectionConfig): Promise<Backup
 export async function deleteBackup(config: AdminConnectionConfig, filename: string): Promise<void> {
   try {
     await client(config).delete(`/admin/backup/${encodeURIComponent(filename)}`)
+  } catch (e) { throw normalizeError(e) }
+}
+
+export async function restoreBackup(config: AdminConnectionConfig, filename: string): Promise<BackupRestoreResult> {
+  try {
+    const r = await client(config).post<BackupRestoreResult>(`/admin/backup/${encodeURIComponent(filename)}/restore`)
+    return r.data
   } catch (e) { throw normalizeError(e) }
 }

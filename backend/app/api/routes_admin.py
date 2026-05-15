@@ -1276,3 +1276,18 @@ async def delete_backup(filename: str) -> None:
     ok = await get_backup_service().delete_backup(filename)
     if not ok:
         raise HTTPException(status_code=404, detail="Backup not found")
+
+
+@router.post("/backup/{filename}/restore", summary="Restore a backup")
+async def restore_backup(filename: str) -> dict:
+    from app.services.backup_service import get_backup_service
+
+    try:
+        return await get_backup_service().restore_backup(filename)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Backup not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception as exc:
+        logger.error("backup_restore_failed", filename=filename, error=str(exc))
+        raise HTTPException(status_code=500, detail=f"Restore failed: {exc}") from None

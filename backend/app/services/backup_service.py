@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 from typing import Optional
@@ -21,6 +22,7 @@ class BackupService:
         self._frequency: str = "weekly"
         self._last_backup_at: float = 0
         self._running = False
+        self._lock = asyncio.Lock()
 
     @property
     def frequency(self) -> str:
@@ -63,6 +65,10 @@ class BackupService:
                 await asyncio.sleep(60)
 
     async def backup_now(self, reason: str = "manual") -> dict:
+        async with self._lock:
+            return await self._backup_now_unlocked(reason)
+
+    async def _backup_now_unlocked(self, reason: str = "manual") -> dict:
         settings = get_settings()
         db_path = settings.db_abs_path
         if not db_path.exists():
@@ -91,6 +97,79 @@ class BackupService:
             "reason": reason,
         }
 
+    def _resolve_backup_file(self, filename: str) -> Path:
+        settings = get_settings()
+        db_path = settings.db_abs_path
+        backup_dir = (db_path.parent / "backup").resolve()
+        target = (backup_dir / filename).resolve()
+        if target.parent != backup_dir:
+            raise ValueError("Invalid backup filename")
+        if not target.exists() or not target.is_file() or target.suffix != ".db":
+            raise FileNotFoundError(f"Backup not found: {filename}")
+        return target
+
+    @staticmethod
+    def _validate_sqlite_database(path: Path) -> None:
+        uri = f"file:{path.as_posix()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            result = conn.execute("PRAGMA integrity_check").fetchone()
+            if not result or result[0] != "ok":
+                raise ValueError(f"Backup integrity check failed: {result[0] if result else 'unknown'}")
+            tables = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='providers'"
+            ).fetchone()
+            if not tables:
+                raise ValueError("Backup is not a SoloAPI database")
+        finally:
+            conn.close()
+
+    async def restore_backup(self, filename: str) -> dict:
+        async with self._lock:
+            target = self._resolve_backup_file(filename)
+            await asyncio.to_thread(self._validate_sqlite_database, target)
+
+            from app.db.engine import create_all_tables, dispose_engine, init_engine
+            from app.services.key_pool_service import get_key_pool_service
+            from app.services.model_mapping_service import get_model_mapping_service
+            from app.services.model_pool import init_model_pool
+            from app.services.provider_pool import init_pool
+
+            settings = get_settings()
+            db_path = settings.db_abs_path
+            await dispose_engine()
+
+            safety_backup: Optional[dict] = None
+            try:
+                if db_path.exists():
+                    safety_backup = await self._backup_now_unlocked("before_restore")
+
+                await asyncio.to_thread(shutil.copy2, str(target), str(db_path))
+
+                db_url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+                init_engine(db_url)
+                await create_all_tables()
+
+                await init_pool()
+                await get_key_pool_service().reload()
+                await get_model_mapping_service().reload()
+                await init_model_pool()
+            except Exception:
+                db_url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+                init_engine(db_url)
+                raise
+
+            logger.info(
+                "backup_restored",
+                filename=filename,
+                safety_backup=safety_backup["filename"] if safety_backup else None,
+            )
+            return {
+                "filename": filename,
+                "restored_at": int(time.time()),
+                "safety_backup": safety_backup,
+            }
+
     async def set_frequency(self, frequency: str) -> None:
         if frequency not in INTERVAL_SECONDS:
             raise ValueError(f"Invalid frequency: {frequency}")
@@ -118,13 +197,9 @@ class BackupService:
         return result
 
     async def delete_backup(self, filename: str) -> bool:
-        settings = get_settings()
-        db_path = settings.db_abs_path
-        backup_dir = db_path.parent / "backup"
-        target = backup_dir / filename
-        if not target.exists() or not target.is_file():
-            return False
-        if backup_dir not in target.resolve().parents and target.resolve().parent != backup_dir.resolve():
+        try:
+            target = self._resolve_backup_file(filename)
+        except (FileNotFoundError, ValueError):
             return False
         target.unlink()
         logger.info("backup_deleted", filename=filename)

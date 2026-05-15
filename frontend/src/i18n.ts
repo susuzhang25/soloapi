@@ -381,6 +381,9 @@ export const messages = {
       size: '大小',
       noBackups: '暂无备份文件。',
       deleted: '备份已删除',
+      restore: '还原',
+      restoreConfirm: '确定要还原备份“{file}”吗？当前数据库会先自动备份，然后被该备份覆盖。',
+      restoreSuccess: '已还原备份：{file}。还原前备份：{backup}',
     },
   },
   'en-US': {
@@ -757,6 +760,9 @@ export const messages = {
       size: 'Size',
       noBackups: 'No backup files yet.',
       deleted: 'Backup deleted',
+      restore: 'Restore',
+      restoreConfirm: 'Restore backup "{file}"? The current database will be backed up first, then replaced by this backup.',
+      restoreSuccess: 'Backup restored: {file}. Pre-restore backup: {backup}',
     },
   },
 } as const

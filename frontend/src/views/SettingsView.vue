@@ -6,6 +6,7 @@ import {
   Database,
   LoaderCircle,
   RefreshCw,
+  RotateCcw,
   Trash2,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
@@ -35,6 +36,7 @@ import {
   setBackupFrequency,
   listBackups,
   deleteBackup,
+  restoreBackup,
   type BackupStatus,
   type BackupRecord,
 } from '@/lib/settings-api'
@@ -47,6 +49,7 @@ const status = ref<BackupStatus | null>(null)
 const backups = ref<BackupRecord[]>([])
 const isLoading = ref(false)
 const isBackingUp = ref(false)
+const restoringFilename = ref<string | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const connection = computed(() => ({
@@ -116,6 +119,26 @@ async function handleDelete(filename: string) {
     await fetchAll()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function handleRestore(filename: string) {
+  const confirmed = window.confirm(t('settings.restoreConfirm', { file: filename }))
+  if (!confirmed) return
+
+  restoringFilename.value = filename
+  feedback.value = null
+  try {
+    const result = await restoreBackup(connection.value, filename)
+    setFeedback('success', t('settings.restoreSuccess', {
+      file: result.filename,
+      backup: result.safety_backup?.filename || '-',
+    }))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    restoringFilename.value = null
   }
 }
 
@@ -239,9 +262,27 @@ onMounted(fetchAll)
               <TableCell class="text-sm">{{ formatSize(b.size_bytes) }}</TableCell>
               <TableCell class="text-sm text-muted-foreground">{{ formatTime(b.created_at) }}</TableCell>
               <TableCell>
-                <Button variant="ghost" size="sm" class="text-rose-600" @click="handleDelete(b.filename)">
-                  <Trash2 class="size-4" />
-                </Button>
+                <div class="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    :disabled="restoringFilename === b.filename"
+                    @click="handleRestore(b.filename)"
+                  >
+                    <LoaderCircle v-if="restoringFilename === b.filename" class="size-4 animate-spin" />
+                    <RotateCcw v-else class="size-4" />
+                    <span class="ml-1">{{ t('settings.restore') }}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="text-rose-600"
+                    :disabled="restoringFilename === b.filename"
+                    @click="handleDelete(b.filename)"
+                  >
+                    <Trash2 class="size-4" />
+                  </Button>
+                </div>
               </TableCell>
             </TableRow>
             <TableRow v-if="!isLoading && !backups.length">
