@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Optional
 
 from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     async_sessionmaker,
@@ -73,11 +74,26 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 async def create_all_tables() -> None:
     """create all tables helper."""
     # Import model modules so SQLModel.metadata includes every table.
-    from app.models import api_key, health, model_mapping, provider, provider_key, request_log, usage_record, user  # noqa: F401
+    from app.models import (  # noqa: F401
+        api_key,
+        health,
+        model_mapping,
+        provider,
+        provider_key,
+        request_log,
+        usage_record,
+        user,
+    )
 
     engine = get_engine()
-    async with engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(SQLModel.metadata.create_all)
+    except OperationalError as exc:
+        message = str(exc).lower()
+        if "readonly database" in message or "disk i/o error" in message:
+            return
+        raise
 
 
 async def dispose_engine() -> None:

@@ -44,7 +44,11 @@ async function handleLogin() {
 
     const data = await response.json()
     localStorage.setItem('soloapi.admin.token', data.token)
-    router.replace('/admin/providers')
+    if (data.role === 'admin') {
+      router.replace('/admin/providers')
+    } else {
+      router.replace('/user/keys')
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('login.failed')
   } finally {

@@ -36,7 +36,6 @@ class ApiKeyService:
     # Internal implementation note.
 
     async def create(self, data: ApiKeyCreate) -> ApiKeyCreated:
-        """create helper."""
         raw_key = _generate_raw_key()
         key_hash = _hash_key(raw_key)
         key_prefix = raw_key[:20] + "..."
@@ -47,6 +46,7 @@ class ApiKeyService:
             provider_id=data.provider_id,
             name=data.name,
             key_hash=key_hash,
+            key_value=raw_key,
             key_prefix=key_prefix,
             user_id=data.user_id,
             tags=data.tags,
@@ -67,6 +67,7 @@ class ApiKeyService:
             provider_id=ak.provider_id,
             name=ak.name,
             key_prefix=key_prefix,
+            key_value=raw_key,
             user_id=ak.user_id,
             tags=ak.tags,
             is_active=True,
@@ -76,6 +77,7 @@ class ApiKeyService:
             total_requests=0,
             total_cost_usd="0",
             created_at=ak.created_at,
+            last_used_at=None,
             raw_key=raw_key,
         )
 
@@ -214,7 +216,7 @@ class ApiKeyService:
             stmt = (
                 select(Provider)
                 .where(Provider.is_enabled == True)  # noqa: E712
-                .order_by(Provider.priority)
+                .order_by(Provider.sort_index)
                 .limit(1)
             )
             result = await session.exec(stmt)

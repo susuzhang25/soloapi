@@ -1,20 +1,23 @@
-# =====================
 # JiugeAPI Gateway
-# =====================
 
-# ── 数据库 / 敏感数据 ──────────────────────────────────────
+# Databases and sensitive runtime data
 *.db
 *.sqlite
 *.sqlite3
+api_gateway*.db
+backend/api_gateway*.db
+frontend/api_gateway*.db
 cc_switch_providers_backup.db
 
-# ── 环境变量 / 密钥 ────────────────────────────────────────
+# Environment variables and secrets
 .env
 .env.local
 .env.production
+.env.*.local
 .encryption_key
 
-# ── Python ─────────────────────────────────────────────────
+tests/
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -22,16 +25,20 @@ __pycache__/
 *.so
 *.egg
 *.egg-info/
-*.egg
 dist/
 build/
 
-# ── 虚拟环境 ───────────────────────────────────────────────
+# Virtual environments
 .venv/
 venv/
 ENV/
 
-# ── IDE / 编辑器 ──────────────────────────────────────────
+# Node / frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# IDE / editor
 .vscode/
 .idea/
 *.swp
@@ -39,11 +46,13 @@ ENV/
 *~
 .history/
 
-# ── 日志 ───────────────────────────────────────────────────
+# Logs
 *.log
 logs/
+request_capture.ndjson
+backend/request_capture.ndjson
 
-# ── 临时 / 分析脚本 ───────────────────────────────────────
+# Temporary and local analysis scripts
 analyze_cc_providers.py
 check_mapping.py
 compare_providers.py
@@ -53,22 +62,24 @@ dump_cc_out.txt
 dump_cc_utf8.txt
 dump_main_out.txt
 
-# ── Claude Code / AI 工具 ─────────────────────────────────
+# AI tool local state
 .claude/
 .claude/commands/
 .claude/settings.local.json
 
-# ── OS ────────────────────────────────────────────────────
+# OS files
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# ── 备份 ──────────────────────────────────────────────────
+# Backups
 backups/
+backup/
+backend/backup/
 *.bak
 *.backup
 
-# ── 测试 / 覆盖率 ─────────────────────────────────────────
+# Tests and coverage
 .pytest_cache/
 .coverage
 htmlcov/

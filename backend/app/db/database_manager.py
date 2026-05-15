@@ -50,7 +50,7 @@ class DatabaseManager:
             query += " AND app_type = ?"
             params.append(app_type)
 
-        query += " ORDER BY priority, sort_index"
+        query += " ORDER BY sort_index"
 
         cursor = self.conn.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]

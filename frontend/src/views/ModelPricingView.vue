@@ -3,8 +3,10 @@ import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
   CheckCircle2,
+  Eye,
   LoaderCircle,
   PencilLine,
+  Play,
   RefreshCw,
   Search,
   Trash2,
@@ -15,6 +17,7 @@ import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import UseModelDialog from '@/components/UseModelDialog.vue'
 import {
   Dialog,
   DialogContent,
@@ -41,6 +44,7 @@ import {
   type ModelPricingRecord,
   type ModelPricingUpdateValues,
 } from '@/lib/model-pricing-api'
+import { listMyKeys, type UserApiKey } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -56,6 +60,21 @@ const searchQuery = ref('')
 const editingItem = ref<ModelPricingRecord | null>(null)
 const dialogOpen = ref(false)
 const isSubmitting = ref(false)
+
+const useModelId = ref('')
+const useDialogOpen = ref(false)
+const useKeys = ref<{ id: string; name: string | null; key_value: string | null }[]>([])
+
+async function openUseDialog(item: ModelPricingRecord) {
+  useModelId.value = item.model_id
+  try {
+    const keys = await listMyKeys(connection.value)
+    useKeys.value = keys.map((k: UserApiKey) => ({ id: k.id, name: k.name, key_value: k.key_value }))
+  } catch {
+    useKeys.value = []
+  }
+  useDialogOpen.value = true
+}
 
 const editForm = ref<{
   display_name: string
@@ -281,7 +300,10 @@ onMounted(fetchPricing)
               <TableBody>
                 <TableRow v-for="item in filteredPricing" :key="item.model_id">
                   <TableCell class="align-top font-mono text-sm font-medium">
-                    {{ item.model_id }}
+                    <div class="flex items-center gap-2">
+                      {{ item.model_id }}
+                      <Eye v-if="item.supports_vision" class="size-4 text-blue-500" />
+                    </div>
                   </TableCell>
                   <TableCell class="align-top">
                     <div class="flex flex-wrap gap-1">
@@ -330,8 +352,11 @@ onMounted(fetchPricing)
                       {{ item.is_active ? t('common.enabled') : t('common.disabled') }}
                     </span>
                   </TableCell>
-                  <TableCell class="min-w-[120px] text-right align-top">
+                  <TableCell class="min-w-[180px] text-right align-top">
                     <div class="flex justify-end gap-2">
+                      <Button variant="default" size="sm" @click="openUseDialog(item)">
+                        <Play class="mr-2 size-3" /> {{ t('useModel.btn') }}
+                      </Button>
                       <Button variant="secondary" size="sm" @click="openEditDialog(item)">
                         <PencilLine class="mr-2 size-3" /> {{ t('common.edit') }}
                       </Button>
@@ -455,5 +480,13 @@ onMounted(fetchPricing)
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <!-- Use Model Dialog -->
+    <UseModelDialog
+      :open="useDialogOpen"
+      :model-id="useModelId"
+      :keys="useKeys"
+      @update:open="useDialogOpen = $event"
+    />
   </div>
 </template>

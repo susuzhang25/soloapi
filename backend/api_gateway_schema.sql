@@ -41,16 +41,8 @@ CREATE TABLE providers (
     is_enabled BOOLEAN NOT NULL DEFAULT 1,                 -- Schema definition note.
     is_current BOOLEAN NOT NULL DEFAULT 0,                 -- Schema definition note.
     in_failover_queue BOOLEAN NOT NULL DEFAULT 0,          -- Schema definition note.
-    priority INTEGER DEFAULT 0,                            -- Schema definition note.
-
-    -- Schema definition note.
-    config TEXT DEFAULT '{}',                              -- Schema definition note.
-    headers TEXT DEFAULT '{}',                             -- Schema definition note.
-    params TEXT DEFAULT '{}',                              -- Schema definition note.
-
-    -- Schema definition note.
-    notes TEXT,                                             -- Schema definition note.
     sort_index INTEGER,                                     -- Schema definition note.
+    weight INTEGER DEFAULT 100,                            -- 权重 (替代priority)
     created_at INTEGER DEFAULT (strftime('%s', 'now')),   -- Schema definition note.
     updated_at INTEGER DEFAULT (strftime('%s', 'now'))    -- Schema definition note.
 );
@@ -59,7 +51,6 @@ CREATE TABLE providers (
 CREATE INDEX idx_providers_type ON providers(provider_type);
 CREATE INDEX idx_providers_app_type ON providers(app_type);
 CREATE INDEX idx_providers_enabled ON providers(is_enabled);
-CREATE INDEX idx_providers_priority ON providers(priority, sort_index);
 CREATE INDEX idx_providers_category ON providers(category);
 
 -- ============================================

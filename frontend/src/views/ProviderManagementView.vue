@@ -468,7 +468,7 @@ fetchProviders()
                   <TableHead>{{ t('common.type') }}</TableHead>
                   <TableHead>{{ t('providers.defaultModel') }}</TableHead>
                   <TableHead>{{ t('providers.supportedModels') }}</TableHead>
-                  <TableHead>{{ t('providers.priority') }}</TableHead>
+                  <TableHead>{{ t('common.weight') }}</TableHead>
                   <TableHead>{{ t('common.failover') }}</TableHead>
                   <TableHead>{{ t('common.enabled') }}</TableHead>
                   <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
@@ -511,7 +511,7 @@ fetchProviders()
                     </div>
                   </TableCell>
                   <TableCell class="align-top font-medium">
-                    {{ provider.priority }}
+                    {{ provider.weight }}
                   </TableCell>
                   <TableCell class="align-top">
                     <Badge :variant="provider.in_failover_queue ? 'default' : 'secondary'">
@@ -655,8 +655,9 @@ fetchProviders()
           </div>
 
           <div class="space-y-2">
-            <Label for="priority">{{ t('providers.priority') }}</Label>
-            <Input id="priority" v-model="form.priority" type="number" min="0" step="1" />
+            <Label for="weight">{{ t('common.weight') }}</Label>
+            <Input id="weight" v-model="form.weight" type="number" min="0" max="100" step="1" />
+            <p class="text-xs text-muted-foreground">0=停用, 1-100 权重, 越高分配越多请求</p>
           </div>
 
           <div class="space-y-2 sm:col-span-2">

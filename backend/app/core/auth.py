@@ -17,7 +17,7 @@ class Principal:
     """Principal implementation."""
     key_id: Optional[str] = None
     user_id: Optional[str] = None
-    auth_method: str = "none"  # none | static | project_key
+    auth_method: str = "none"  # none | project_key
 
 
 def _extract_raw_key(request: Request) -> str:
@@ -43,12 +43,6 @@ async def verify_gateway_key(request: Request) -> Principal:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Internal implementation note.
-    static_keys = settings.gateway_api_keys_set
-    if static_keys and raw_key in static_keys:
-        return Principal(auth_method="static")
-
-    # Internal implementation note.
     from app.services.api_key_service import get_api_key_service
     try:
         key_service = get_api_key_service()
@@ -83,10 +77,6 @@ async def optional_gateway_key(request: Request) -> Principal:
         return Principal()
 
     settings = get_settings()
-    static_keys = settings.gateway_api_keys_set
-    if static_keys and raw_key in static_keys:
-        return Principal(auth_method="static")
-
     from app.services.api_key_service import get_api_key_service
     try:
         key_service = get_api_key_service()

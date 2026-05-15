@@ -80,7 +80,7 @@ class Provider(SQLModel, table=True):
     is_enabled: bool = True
     is_current: bool = False
     in_failover_queue: bool = False
-    priority: int = 0
+    weight: int = 100
     sort_index: Optional[int] = None
 
     # Internal implementation note.
@@ -163,7 +163,7 @@ class ProviderCreate(SQLModel):
     default_model: Optional[str] = None
     supported_models: list[str] = Field(default_factory=list)
     category: Optional[ProviderCategory] = None
-    priority: int = 0
+    weight: int = 100
     config: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -174,7 +174,7 @@ class ProviderUpdate(SQLModel):
     default_model: Optional[str] = None
     supported_models: Optional[list[str]] = None
     is_enabled: Optional[bool] = None
-    priority: Optional[int] = None
+    weight: Optional[int] = None
     cost_multiplier: Optional[float] = None
     limit_daily_usd: Optional[float] = None
     limit_monthly_usd: Optional[float] = None

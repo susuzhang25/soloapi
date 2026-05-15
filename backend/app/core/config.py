@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # Application configuration helpers.
     gateway_api_keys: str = Field(
         default="",
-        description="Comma-separated API keys allowed to access the gateway.",
+        description="Deprecated. Runtime requests are authenticated by database-backed API keys.",
     )
     require_auth: bool = False
 

@@ -1,0 +1,261 @@
+<script setup lang="ts">
+import { useStorage } from '@vueuse/core'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  LoaderCircle,
+  RefreshCw,
+  Trash2,
+} from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  getBackupStatus,
+  createBackupNow,
+  setBackupFrequency,
+  listBackups,
+  deleteBackup,
+  type BackupStatus,
+  type BackupRecord,
+} from '@/lib/settings-api'
+
+const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminToken = useStorage('soloapi.admin.token', '')
+const { t, locale } = useI18n()
+
+const status = ref<BackupStatus | null>(null)
+const backups = ref<BackupRecord[]>([])
+const isLoading = ref(false)
+const isBackingUp = ref(false)
+const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+
+const connection = computed(() => ({
+  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  token: adminToken.value.trim(),
+}))
+
+const frequencyOptions = [
+  { value: 'daily', label: t('settings.daily') },
+  { value: 'weekly', label: t('settings.weekly') },
+  { value: 'monthly', label: t('settings.monthly') },
+]
+
+function setFeedback(type: 'success' | 'error', message: string) {
+  feedback.value = { type, message }
+}
+
+async function fetchAll() {
+  isLoading.value = true
+  feedback.value = null
+  try {
+    const [s, b] = await Promise.all([
+      getBackupStatus(connection.value),
+      listBackups(connection.value),
+    ])
+    status.value = s
+    backups.value = b
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function handleBackupNow() {
+  isBackingUp.value = true
+  feedback.value = null
+  try {
+    const result = await createBackupNow(connection.value)
+    setFeedback('success', t('settings.backupSuccess', { file: result.filename }))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isBackingUp.value = false
+  }
+}
+
+async function handleFrequencyChange(val: string) {
+  feedback.value = null
+  try {
+    await setBackupFrequency(connection.value, val)
+    setFeedback('success', t('settings.frequencyUpdated', { freq: t(`settings.${val}`) }))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function handleDelete(filename: string) {
+  feedback.value = null
+  try {
+    await deleteBackup(connection.value, filename)
+    setFeedback('success', t('settings.deleted'))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  }
+}
+
+function formatTime(ts: number | null): string {
+  if (!ts) return '—'
+  return new Date(ts * 1000).toLocaleString(locale.value)
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+onMounted(fetchAll)
+</script>
+
+<template>
+  <div class="space-y-5">
+    <div>
+      <h1 class="text-xl font-semibold tracking-tight">{{ t('settings.title') }}</h1>
+      <p class="mt-0.5 text-sm text-muted-foreground">{{ t('settings.description') }}</p>
+    </div>
+
+    <!-- Feedback -->
+    <div
+      v-if="feedback"
+      :class="[
+        'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
+        feedback.type === 'success'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          : 'border-rose-200 bg-rose-50 text-rose-900',
+      ]"
+    >
+      <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
+      <AlertTriangle v-else class="mt-0.5 size-4 shrink-0" />
+      <span>{{ feedback.message }}</span>
+    </div>
+
+    <!-- Backup settings -->
+    <Card class="border-border/60 shadow-sm">
+      <CardHeader>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle class="text-base font-medium">{{ t('settings.backupTitle') }}</CardTitle>
+            <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.backupDescription') }}</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <Button variant="outline" size="sm" @click="fetchAll">
+              <RefreshCw class="mr-2 size-4" />
+              {{ t('common.refresh') }}
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent class="space-y-4">
+        <!-- Status row -->
+        <div class="flex flex-wrap items-center gap-6">
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-muted-foreground">{{ t('settings.frequency') }}</span>
+            <Select
+              :model-value="status?.frequency || 'weekly'"
+              @update:model-value="handleFrequencyChange"
+            >
+              <SelectTrigger class="w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in frequencyOptions" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="flex items-center gap-2 text-sm">
+            <span class="text-muted-foreground">{{ t('settings.status') }}</span>
+            <Badge :variant="status?.running ? 'default' : 'secondary'">
+              {{ status?.running ? t('settings.running') : t('settings.stopped') }}
+            </Badge>
+          </div>
+
+          <div class="text-sm">
+            <span class="text-muted-foreground">{{ t('settings.lastBackup') }}: </span>
+            <span class="font-medium">{{ formatTime(status?.last_backup_at) }}</span>
+          </div>
+
+          <div class="text-sm">
+            <span class="text-muted-foreground">{{ t('settings.nextBackup') }}: </span>
+            <span class="font-medium">{{ formatTime(status?.next_backup_at) }}</span>
+          </div>
+        </div>
+
+        <!-- Backup now button -->
+        <Button :disabled="isBackingUp" @click="handleBackupNow">
+          <Database class="mr-2 size-4" />
+          <LoaderCircle v-if="isBackingUp" class="mr-2 size-4 animate-spin" />
+          {{ t('settings.backupNow') }}
+        </Button>
+      </CardContent>
+    </Card>
+
+    <!-- Backup list -->
+    <Card class="border-border/60 shadow-sm">
+      <CardHeader>
+        <CardTitle class="text-base font-medium">{{ t('settings.backupList') }}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{{ t('settings.filename') }}</TableHead>
+              <TableHead>{{ t('settings.size') }}</TableHead>
+              <TableHead>{{ t('common.createdAt') }}</TableHead>
+              <TableHead>{{ t('common.actions') }}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow v-for="b in backups" :key="b.filename">
+              <TableCell class="font-mono text-sm">{{ b.filename }}</TableCell>
+              <TableCell class="text-sm">{{ formatSize(b.size_bytes) }}</TableCell>
+              <TableCell class="text-sm text-muted-foreground">{{ formatTime(b.created_at) }}</TableCell>
+              <TableCell>
+                <Button variant="ghost" size="sm" class="text-rose-600" @click="handleDelete(b.filename)">
+                  <Trash2 class="size-4" />
+                </Button>
+              </TableCell>
+            </TableRow>
+            <TableRow v-if="!isLoading && !backups.length">
+              <TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground">
+                {{ t('settings.noBackups') }}
+              </TableCell>
+            </TableRow>
+            <TableRow v-if="isLoading">
+              <TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground">
+                <LoaderCircle class="mr-2 inline size-4 animate-spin" />
+                {{ t('common.loading') }}
+              </TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  </div>
+</template>

@@ -51,7 +51,7 @@ class UnifiedRequest(BaseModel):
     """UnifiedRequest implementation."""
     model: str
     messages: list[Message]
-    system: Optional[str] = None
+    system: Optional[Union[str, list[ContentBlock]]] = None
     max_tokens: int = 4096
     temperature: Optional[float] = None
     top_p: Optional[float] = None

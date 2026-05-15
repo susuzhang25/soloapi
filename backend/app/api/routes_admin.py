@@ -51,7 +51,7 @@ async def list_providers(
         stmt = stmt.where(Provider.app_type == app_type)
 
     # Admin API routes.
-    stmt = stmt.order_by(Provider.priority, Provider.sort_index)
+    stmt = stmt.order_by(Provider.sort_index)
     result = await session.exec(stmt)
     rows = result.all()
 
@@ -108,7 +108,6 @@ async def create_provider(
         default_model=data.default_model,
         supported_models=data.supported_models,
         category=data.category,
-        priority=data.priority,
         config=data.config,
         created_at=now,
         updated_at=now,
@@ -852,11 +851,13 @@ async def list_request_logs(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=200, description="Items per page"),
     provider_id: Optional[str] = Query(None, description="Filter by provider ID"),
+    provider_name: Optional[str] = Query(None, description="Filter by provider name (LIKE)"),
     model: Optional[str] = Query(None, description="Filter by model name"),
     user_id: Optional[str] = Query(None, description="Filter by user ID"),
-    app_type: Optional[str] = Query(None, description="Filter by app type (claude/codex/gemini/generic)"),
+    app_type: Optional[str] = Query(None, description="Filter by app type"),
     status_code: Optional[int] = Query(None, description="Filter by HTTP status code"),
     is_streaming: Optional[bool] = Query(None, description="Filter by streaming mode"),
+    key_name: Optional[str] = Query(None, description="Filter by API key name (LIKE)"),
     start_time: Optional[int] = Query(None, description="Start unix timestamp"),
     end_time: Optional[int] = Query(None, description="End unix timestamp"),
     sort: str = Query("desc", enum=["asc", "desc"], description="Sort by created_at"),
@@ -866,28 +867,34 @@ async def list_request_logs(
     params: dict[str, Any] = {"limit": page_size, "offset": (page - 1) * page_size}
 
     if provider_id:
-        conditions.append("provider_id = :provider_id")
+        conditions.append("rl.provider_id = :provider_id")
         params["provider_id"] = provider_id
+    if provider_name:
+        conditions.append("p.name LIKE :provider_name")
+        params["provider_name"] = f"%{provider_name}%"
     if model:
-        conditions.append("model LIKE :model")
+        conditions.append("rl.model LIKE :model")
         params["model"] = f"%{model}%"
     if user_id:
-        conditions.append("user_id = :user_id")
+        conditions.append("rl.user_id = :user_id")
         params["user_id"] = user_id
     if app_type:
-        conditions.append("app_type = :app_type")
+        conditions.append("rl.app_type = :app_type")
         params["app_type"] = app_type
     if status_code:
-        conditions.append("status_code = :status_code")
+        conditions.append("rl.status_code = :status_code")
         params["status_code"] = status_code
     if is_streaming is not None:
-        conditions.append("is_streaming = :is_streaming")
+        conditions.append("rl.is_streaming = :is_streaming")
         params["is_streaming"] = int(is_streaming)
+    if key_name:
+        conditions.append("ak.name LIKE :key_name")
+        params["key_name"] = f"%{key_name}%"
     if start_time:
-        conditions.append("created_at >= :start_time")
+        conditions.append("rl.created_at >= :start_time")
         params["start_time"] = start_time
     if end_time:
-        conditions.append("created_at <= :end_time")
+        conditions.append("rl.created_at <= :end_time")
         params["end_time"] = end_time
 
     where = ""
@@ -895,16 +902,17 @@ async def list_request_logs(
         where = "WHERE " + " AND ".join(conditions)
 
     # Total count
-    count_sql = text(f"SELECT COUNT(*) FROM request_logs {where}")
+    count_sql = text(f"SELECT COUNT(*) FROM request_logs rl LEFT JOIN providers p ON rl.provider_id = p.id LEFT JOIN api_keys ak ON rl.api_key_id = ak.id {where}")
     count_result = await session.execute(count_sql, params)
     total = count_result.scalar() or 0
 
     # Paginated rows
     order_dir = sort.upper()
     data_sql = text(
-        f"SELECT rl.*, p.name AS provider_name"
+        f"SELECT rl.*, p.name AS provider_name, ak.name AS api_key_name"
         f" FROM request_logs rl"
         f" LEFT JOIN providers p ON rl.provider_id = p.id"
+        f" LEFT JOIN api_keys ak ON rl.api_key_id = ak.id"
         f" {where} ORDER BY rl.created_at {order_dir} LIMIT :limit OFFSET :offset"
     )
     result = await session.execute(data_sql, params)
@@ -947,3 +955,119 @@ async def get_user_usage(
     metrics = get_metrics_service()
     start_ts = int(time.time()) - hours * 3600
     return await metrics.get_stats(start_ts=start_ts, user_id=user_id)
+
+
+# ── Dashboard ──────────────────────────────────────────────────────────────────
+
+@router.get("/dashboard", summary="Admin dashboard statistics")
+async def admin_dashboard(
+    db: AsyncSession = Depends(db_session),
+) -> dict:
+    now = int(time.time())
+    today_start = now - (now % 86400)
+
+    user_count_sql = text("SELECT COUNT(*) FROM users WHERE status = 'active'")
+    total_users = (await db.execute(user_count_sql)).scalar() or 0
+
+    admin_count_sql = text("SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'")
+    admin_users = (await db.execute(admin_count_sql)).scalar() or 0
+
+    total_balance_sql = text("SELECT COALESCE(SUM(CAST(balance AS REAL)), 0) FROM users")
+    total_balance = (await db.execute(total_balance_sql)).scalar() or 0
+
+    key_count_sql = text("SELECT COUNT(*) FROM api_keys WHERE is_active = 1")
+    active_keys = (await db.execute(key_count_sql)).scalar() or 0
+
+    provider_count_sql = text("SELECT COUNT(*) FROM providers WHERE is_enabled = 1")
+    active_providers = (await db.execute(provider_count_sql)).scalar() or 0
+
+    today_sql = text(
+        "SELECT COUNT(*) as cnt,"
+        " SUM(CASE WHEN status_code = 200 THEN 1 ELSE 0 END) as ok,"
+        " COALESCE(SUM(input_tokens), 0) as inp,"
+        " COALESCE(SUM(output_tokens), 0) as outp,"
+        " COALESCE(SUM(CAST(total_cost_usd AS REAL)), 0) as cost "
+        "FROM request_logs WHERE created_at >= :ts"
+    )
+    tr = (await db.execute(today_sql, {"ts": today_start})).fetchone()
+
+    total_sql = text(
+        "SELECT COUNT(*) as cnt,"
+        " SUM(CASE WHEN status_code = 200 THEN 1 ELSE 0 END) as ok,"
+        " COALESCE(SUM(input_tokens), 0) as inp,"
+        " COALESCE(SUM(output_tokens), 0) as outp,"
+        " COALESCE(SUM(CAST(total_cost_usd AS REAL)), 0) as cost,"
+        " COALESCE(AVG(latency_ms), 0) as lat "
+        "FROM request_logs"
+    )
+    ttr = (await db.execute(total_sql)).fetchone()
+
+    today_cnt = tr[0] or 0
+    today_ok = tr[1] or 0
+    total_cnt = ttr[0] or 0
+    total_ok = ttr[1] or 0
+
+    return {
+        "total_users": total_users,
+        "admin_users": admin_users,
+        "total_balance": round(total_balance, 2),
+        "active_api_keys": active_keys,
+        "active_providers": active_providers,
+        "today": {
+            "requests": today_cnt,
+            "success": today_ok,
+            "errors": today_cnt - today_ok,
+            "input_tokens": tr[2] or 0,
+            "output_tokens": tr[3] or 0,
+            "cost_usd": round(tr[4] or 0, 6),
+        },
+        "total": {
+            "requests": total_cnt,
+            "success": total_ok,
+            "errors": total_cnt - total_ok,
+            "input_tokens": ttr[2] or 0,
+            "output_tokens": ttr[3] or 0,
+            "cost_usd": round(ttr[4] or 0, 6),
+            "avg_latency_ms": round(ttr[5] or 0, 1),
+        },
+    }
+
+
+# ── Backup ─────────────────────────────────────────────────────────────────────
+
+@router.get("/backup/status", summary="Get backup status")
+async def get_backup_status() -> dict:
+    from app.services.backup_service import get_backup_service
+    svc = get_backup_service()
+    return svc.get_status()
+
+
+@router.post("/backup/now", summary="Create backup now")
+async def create_backup_now() -> dict:
+    from app.services.backup_service import get_backup_service
+    svc = get_backup_service()
+    return await svc.backup_now("manual")
+
+
+@router.put("/backup/frequency", summary="Set backup frequency")
+async def set_backup_frequency(
+    frequency: str = Query(..., description="daily / weekly / monthly"),
+) -> dict:
+    from app.services.backup_service import get_backup_service
+    svc = get_backup_service()
+    await svc.set_frequency(frequency)
+    return {"frequency": frequency}
+
+
+@router.get("/backup/list", summary="List backups")
+async def list_backups() -> list[dict]:
+    from app.services.backup_service import get_backup_service
+    return await get_backup_service().list_backups()
+
+
+@router.delete("/backup/{filename}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a backup")
+async def delete_backup(filename: str) -> None:
+    from app.services.backup_service import get_backup_service
+    ok = await get_backup_service().delete_backup(filename)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Backup not found")

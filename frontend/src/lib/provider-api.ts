@@ -29,7 +29,7 @@ export interface ProviderRecord {
   limit_monthly_usd?: string | null
   is_enabled: boolean
   in_failover_queue?: boolean
-  priority: number
+  weight: number
   config?: Record<string, unknown> | null
   created_at?: number
   updated_at?: number
@@ -44,7 +44,7 @@ export interface ProviderFormValues {
   default_model: string
   supported_models_text: string
   category: ProviderCategory | '__none__'
-  priority: string
+  weight: string
   cost_multiplier: string
   limit_daily_usd: string
   limit_monthly_usd: string
@@ -112,7 +112,7 @@ export function createDefaultProviderForm(): ProviderFormValues {
     default_model: '',
     supported_models_text: '',
     category: '__none__',
-    priority: '0',
+    weight: '100',
     cost_multiplier: '1',
     limit_daily_usd: '',
     limit_monthly_usd: '',
@@ -131,7 +131,7 @@ export function toProviderFormValues(provider: ProviderRecord): ProviderFormValu
     default_model: provider.default_model ?? '',
     supported_models_text: (provider.supported_models ?? []).join('\n'),
     category: provider.category || '__none__',
-    priority: String(provider.priority ?? 0),
+    weight: String(provider.weight ?? 100),
     cost_multiplier: provider.cost_multiplier ?? '1',
     limit_daily_usd: provider.limit_daily_usd ?? '',
     limit_monthly_usd: provider.limit_monthly_usd ?? '',
@@ -150,7 +150,7 @@ export function buildCreatePayload(values: ProviderFormValues) {
     default_model: values.default_model.trim() || null,
     supported_models: parseModelList(values.supported_models_text),
     category: (values.category && values.category !== '__none__') ? values.category : null,
-    priority: Number(values.priority || 0),
+    weight: Number(values.weight || 100),
     config: parseJsonObject(values.config_text),
   }
 }
@@ -162,7 +162,7 @@ export function buildUpdatePayload(values: ProviderFormValues) {
     base_url: values.base_url.trim() || null,
     default_model: values.default_model.trim() || null,
     supported_models: parseModelList(values.supported_models_text),
-    priority: Number(values.priority || 0),
+    weight: Number(values.weight || 100),
     cost_multiplier: parseOptionalNumber(values.cost_multiplier),
     limit_daily_usd: parseOptionalNumber(values.limit_daily_usd),
     limit_monthly_usd: parseOptionalNumber(values.limit_monthly_usd),

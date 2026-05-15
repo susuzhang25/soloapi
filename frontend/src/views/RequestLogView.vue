@@ -48,6 +48,8 @@ const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null
 
 // Filters
 const searchQuery = ref('')
+const providerFilter = ref('')
+const keyNameFilter = ref('')
 const appTypeFilter = ref<'all' | 'claude' | 'codex' | 'gemini' | 'generic'>('all')
 const statusFilter = ref<'all' | 'success' | 'error'>('all')
 const streamingFilter = ref<'all' | 'streaming' | 'non-streaming'>('all')
@@ -85,6 +87,9 @@ async function fetchLogs() {
       page_size: pageSize.value,
       sort: sortDir.value,
     }
+    if (searchQuery.value) params.model = searchQuery.value
+    if (providerFilter.value) params.provider_name = providerFilter.value
+    if (keyNameFilter.value) params.key_name = keyNameFilter.value
     if (appTypeFilter.value !== 'all') params.app_type = appTypeFilter.value
     if (statusFilter.value === 'success') {
       params.status_code = 200
@@ -121,7 +126,7 @@ function toggleSort() {
 }
 
 // Re-fetch when filters change
-watch([appTypeFilter, statusFilter, streamingFilter], () => {
+watch([searchQuery, providerFilter, keyNameFilter, appTypeFilter, statusFilter, streamingFilter], () => {
   currentPage.value = 1
   fetchLogs()
 })
@@ -200,12 +205,13 @@ onMounted(fetchLogs)
             </div>
           </div>
 
-          <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_140px_140px_160px]">
+          <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_160px_160px_140px_120px_120px]">
             <div class="relative">
               <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input v-model="searchQuery" class="pl-9" :placeholder="t('logs.searchPlaceholder')" />
             </div>
-
+            <Input v-model="providerFilter" :placeholder="t('common.provider')" />
+            <Input v-model="keyNameFilter" :placeholder="t('common.keyName')" />
             <Select v-model="appTypeFilter">
               <SelectTrigger>
                 <SelectValue :placeholder="t('common.appType')" />
@@ -270,6 +276,7 @@ onMounted(fetchLogs)
                     </button>
                   </TableHead>
                   <TableHead>{{ t('common.provider') }}</TableHead>
+                  <TableHead>{{ t('common.keyName') }}</TableHead>
                   <TableHead>{{ t('common.app') }}</TableHead>
                   <TableHead>{{ t('common.model') }}</TableHead>
                   <TableHead>{{ t('common.user') }}</TableHead>
@@ -290,6 +297,11 @@ onMounted(fetchLogs)
                   <TableCell class="align-top text-sm">
                     <Badge variant="secondary" class="text-xs">
                       {{ log.provider_name || log.provider_id || '—' }}
+                    </Badge>
+                  </TableCell>
+                  <TableCell class="align-top text-sm">
+                    <Badge variant="secondary" class="text-xs">
+                      {{ log.api_key_name || '—' }}
                     </Badge>
                   </TableCell>
                   <TableCell class="align-top">
@@ -339,13 +351,13 @@ onMounted(fetchLogs)
                 </TableRow>
 
                 <TableRow v-if="!isLoading && !logs.length">
-                  <TableCell colspan="12" class="py-14 text-center text-sm text-muted-foreground">
+                  <TableCell colspan="13" class="py-14 text-center text-sm text-muted-foreground">
                   {{ t('logs.noLogs') }}
                   </TableCell>
                 </TableRow>
 
                 <TableRow v-if="isLoading">
-                  <TableCell colspan="12" class="py-14 text-center text-sm text-muted-foreground">
+                  <TableCell colspan="13" class="py-14 text-center text-sm text-muted-foreground">
                     <LoaderCircle class="mr-2 inline size-4 animate-spin" />
                   {{ t('common.loading') }}
                   </TableCell>

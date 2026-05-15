@@ -11,11 +11,11 @@ from sqlmodel import Field, SQLModel
 
 class ApiKey(SQLModel, table=True):
     __tablename__ = "api_keys"
-    """Full api_keys table fields."""
     id: str = Field(primary_key=True)
     provider_id: Optional[str] = None
     name: Optional[str] = None
     key_hash: str
+    key_value: Optional[str] = None
     key_prefix: Optional[str] = None
     is_active: bool = True
     expires_at: Optional[int] = None
@@ -25,28 +25,26 @@ class ApiKey(SQLModel, table=True):
     total_cost_usd: str = "0"
     created_at: Optional[int] = None
     last_used_at: Optional[int] = None
-    # Internal implementation note.
     user_id: Optional[str] = None
-    tags: str = "[]"  # JSON array string
+    tags: str = "[]"
 
 
 class ApiKeyCreate(SQLModel):
-    """ApiKeyCreate implementation."""
     name: str = Field(..., description="Key display name or note.")
-    user_id: Optional[str] = Field(None, description="Owner user ID; uses the default user when omitted.")
-    provider_id: Optional[str] = Field(None, description="Bound provider ID; uses the default provider when omitted.")
-    expires_at: Optional[int] = Field(None, description="Expiration time as a Unix timestamp; never expires when omitted.")
-    rate_limit_per_minute: Optional[int] = Field(None, description="Requests allowed per minute.")
+    user_id: Optional[str] = Field(None, description="Owner user ID.")
+    provider_id: Optional[str] = Field(None, description="Bound provider ID.")
+    expires_at: Optional[int] = Field(None, description="Expiration Unix timestamp.")
+    rate_limit_per_minute: Optional[int] = Field(None, description="Requests per minute.")
     daily_limit_usd: Optional[str] = Field(None, description="Daily USD limit.")
     tags: str = Field("[]", description="JSON array of tags.")
 
 
 class ApiKeyResponse(BaseModel):
-    """ApiKeyResponse implementation."""
     id: str
     provider_id: Optional[str] = None
     name: Optional[str] = None
-    key_prefix: Optional[str] = Field(None, description="Key prefix for display only, for example sk-solo-abc1...")
+    key_prefix: Optional[str] = Field(None, description="Key prefix for display")
+    key_value: Optional[str] = Field(None, description="Full API key value")
     user_id: Optional[str] = None
     tags: str = "[]"
     is_active: bool = True
@@ -65,6 +63,7 @@ class ApiKeyResponse(BaseModel):
             provider_id=ak.provider_id,
             name=ak.name,
             key_prefix=ak.key_prefix,
+            key_value=ak.key_value,
             user_id=ak.user_id,
             tags=ak.tags,
             is_active=ak.is_active,
@@ -79,5 +78,4 @@ class ApiKeyResponse(BaseModel):
 
 
 class ApiKeyCreated(ApiKeyResponse):
-    """ApiKeyCreated implementation."""
-    raw_key: str = Field(..., description="Plaintext API key; store it securely because it cannot be viewed again.")
+    raw_key: str = Field(..., description="Plaintext API key")

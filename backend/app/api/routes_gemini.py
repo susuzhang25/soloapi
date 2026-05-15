@@ -1,9 +1,12 @@
-"""Gemini-compatible routes."""
+"""Gemini-compatible routes - New with ModelPool."""
 from __future__ import annotations
 
+import json
 import time
-from typing import Any
+import uuid
+from typing import Any, AsyncGenerator, Optional, Tuple
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
@@ -11,141 +14,167 @@ from app.adapters.gemini_adapter import GeminiAdapter
 from app.core.auth import Principal, verify_gateway_key
 from app.core.logger import get_logger
 from app.core.rate_limit import get_client_key, get_rate_limit_manager
-from app.core.router import ClientType, extract_model_from_path
+from app.core.router import ClientType
 from app.models.request_log import RequestLogCreate
 from app.services.cost_service import get_cost_service
 from app.services.metrics_service import get_metrics_service
-from app.services.provider_pool import get_pool
+from app.services.model_pool import get_model_pool, ProviderEndpoint
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["Gemini"])
 
-GEMINI_MODELS = [
-    {"name": "models/gemini-2.0-flash", "displayName": "Gemini 2.0 Flash", "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]},
-    {"name": "models/gemini-2.0-flash-lite", "displayName": "Gemini 2.0 Flash Lite", "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]},
-    {"name": "models/gemini-1.5-pro", "displayName": "Gemini 1.5 Pro", "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]},
-    {"name": "models/gemini-1.5-flash", "displayName": "Gemini 1.5 Flash", "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]},
-]
+CLIENT_PROTOCOL = "gemini"
+
+
+def get_protocol_url(endpoint: ProviderEndpoint, client_protocol: str) -> Optional[Tuple[str, str]]:
+    """获取端点URL和协议."""
+    if client_protocol == "gemini" and endpoint.gemini_url:
+        return (f"{endpoint.gemini_url}", "gemini")
+    if client_protocol == "gemini" and endpoint.openai_url:
+        return (f"{endpoint.openai_url}/v1/chat/completions", "openai")
+    return None
+
+
+def build_headers(endpoint: ProviderEndpoint, protocol: str) -> dict[str, str]:
+    """构建请求头."""
+    headers = {"Content-Type": "application/json"}
+    if endpoint.api_key:
+        headers["Authorization"] = f"Bearer {endpoint.api_key}"
+    headers.update(endpoint.extra_headers or {})
+    return headers
+
+
+async def execute_stream(
+    url: str,
+    endpoint: ProviderEndpoint,
+    client_protocol: str,
+    endpoint_protocol: str,
+    body: dict
+) -> AsyncGenerator[str, None]:
+    """执行流式请求."""
+    needs_conversion = client_protocol != endpoint_protocol
+    request_body = body.copy()
+    request_body["model"] = endpoint.provider_model
+    headers = build_headers(endpoint, endpoint_protocol)
+    
+    async with httpx.AsyncClient(timeout=300) as client:
+        async with client.stream("POST", url, headers=headers, json=request_body) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if line:
+                    yield line
+
+
+async def execute_sync(
+    url: str,
+    endpoint: ProviderEndpoint,
+    client_protocol: str,
+    endpoint_protocol: str,
+    body: dict
+) -> dict:
+    """执行同步请求."""
+    request_body = body.copy()
+    request_body["model"] = endpoint.provider_model
+    headers = build_headers(endpoint, endpoint_protocol)
+    
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(url, headers=headers, json=request_body)
+        resp.raise_for_status()
+        return resp.json()
 
 
 @router.get("/v1beta/models")
 async def list_gemini_models() -> dict[str, Any]:
-    return {"models": GEMINI_MODELS}
+    """List available models from ModelPool."""
+    pool = get_model_pool()
+    models = pool.get_all_models()
+    
+    return {
+        "models": [
+            {
+                "name": f"models/{model}",
+                "version": "1.0",
+                "displayName": model,
+                "description": f"Model {model}",
+                "inputTokenLimit": 8192,
+                "outputTokenLimit": 4096,
+            }
+            for model in models
+        ]
+    }
 
 
-@router.get("/v1beta/models/{model_id}")
-async def get_model(model_id: str) -> dict[str, Any]:
-    for m in GEMINI_MODELS:
-        if m["name"] == f"models/{model_id}" or m["name"] == model_id:
-            return m
-    raise HTTPException(status_code=404, detail=f"Model {model_id} not found")
-
-
-@router.post("/v1beta/models/{model_id}:generateContent")
+@router.post("/v1beta/models/{model}:generateContent")
 async def generate_content(
-    model_id: str,
+    model: str,
     request: Request,
     principal: Principal = Depends(verify_gateway_key),
 ) -> Any:
+    """Generate content using ModelPool."""
     rl = get_rate_limit_manager()
     client_key = get_client_key(request)
+    
+    body = await request.json()
+    platform_model = model.replace("models/", "")
+    
     await rl.check(client_key, is_stream=False)
-
-    body = await request.json()
-    unified_req = GeminiAdapter.to_unified(body, model=model_id, client_type=ClientType.GEMINI)
-
-    pool = get_pool()
-    metrics = get_metrics_service()
+    
+    pool = get_model_pool()
+    model_pool = pool.get_pool(platform_model)
+    
+    if not model_pool:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Model not found: {platform_model}"
+        )
+    
+    endpoint = model_pool.select_by_random()
+    if not endpoint:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"No available provider for model: {platform_model}"
+        )
+    
+    url_info = get_protocol_url(endpoint, CLIENT_PROTOCOL)
+    if not url_info:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Provider {endpoint.provider_name} doesn't support {CLIENT_PROTOCOL}"
+        )
+    
+    url, endpoint_protocol = url_info
+    request_id = str(uuid.uuid4())
     start = time.monotonic()
-
+    metrics = get_metrics_service()
+    
     try:
-        resp = await pool.execute(unified_req, app_type="gemini")
-    except HTTPException:
-        raise
+        response = await execute_sync(url, endpoint, CLIENT_PROTOCOL, endpoint_protocol, body)
+        
+        latency_ms = int((time.monotonic() - start) * 1000)
+        metrics.record(RequestLogCreate(
+            request_id=request_id,
+            provider_id=endpoint.provider_id,
+            api_key_id=principal.key_id,
+            user_id=principal.user_id,
+            app_type="gemini",
+            model=platform_model,
+            request_model=endpoint.provider_model,
+            is_streaming=False,
+            latency_ms=latency_ms,
+            status_code=200,
+            client_ip=client_key,
+        ))
+        
+        return response
+        
+    except httpx.HTTPStatusError as e:
+        logger.error("provider_request_failed",
+                    provider=endpoint.provider_name,
+                    status=e.response.status_code)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Provider error: {e.response.status_code}"
+        )
     except Exception as e:
-        logger.error("gemini_request_error", error=str(e), request_id=unified_req.request_id)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
-
-    latency_ms = int((time.monotonic() - start) * 1000)
-    costs = await get_cost_service().calculate(resp.model, resp.usage)
-    metrics.record(RequestLogCreate(
-        request_id=unified_req.request_id,
-        provider_id=resp.provider_id,
-        api_key_id=principal.key_id,
-        user_id=principal.user_id,
-        app_type="gemini",
-        model=resp.model,
-        request_model=unified_req.original_model,
-        input_tokens=resp.usage.input_tokens,
-        output_tokens=resp.usage.output_tokens,
-        input_cost_usd=costs["input_cost_usd"],
-        output_cost_usd=costs["output_cost_usd"],
-        cache_read_cost_usd=costs["cache_read_cost_usd"],
-        cache_creation_cost_usd=costs["cache_creation_cost_usd"],
-        total_cost_usd=costs["total_cost_usd"],
-        latency_ms=latency_ms,
-        status_code=200,
-        client_ip=client_key,
-    ))
-
-    # Gemini-compatible routes.
-    if principal.user_id and costs["total_cost_usd"] != "0":
-        try:
-            from app.services.user_service import get_user_service
-            await get_user_service().deduct_balance(
-                user_id=principal.user_id,
-                amount=costs["total_cost_usd"],
-                description=f"Gemini {resp.model}",
-                reference_type="request_log",
-                reference_id=unified_req.request_id,
-            )
-        except Exception as e:
-            logger.warning("balance_deduct_failed", user_id=principal.user_id, error=str(e))
-
-    return GeminiAdapter.from_unified(resp)
-
-
-@router.post("/v1beta/models/{model_id}:streamGenerateContent")
-async def stream_generate_content(
-    model_id: str,
-    request: Request,
-    principal: Principal = Depends(verify_gateway_key),
-) -> Any:
-    rl = get_rate_limit_manager()
-    client_key = get_client_key(request)
-    await rl.check(client_key, is_stream=True)
-
-    body = await request.json()
-    unified_req = GeminiAdapter.to_unified(body, model=model_id, client_type=ClientType.GEMINI)
-    unified_req.stream = True
-
-    pool = get_pool()
-    metrics = get_metrics_service()
-    start = time.monotonic()
-
-    provider_id, stream_gen = await pool.execute_stream(unified_req, app_type="gemini")
-
-    async def sse_generator():
-        try:
-            async for chunk in stream_gen:
-                yield chunk
-        except Exception as e:
-            logger.error("gemini_stream_error", error=str(e))
-        finally:
-            latency_ms = int((time.monotonic() - start) * 1000)
-            metrics.record(RequestLogCreate(
-                request_id=unified_req.request_id,
-                provider_id=provider_id,
-                app_type="gemini",
-                model=unified_req.model,
-                is_streaming=True,
-                latency_ms=latency_ms,
-                status_code=200,
-                client_ip=client_key,
-            ))
-
-    return StreamingResponse(
-        sse_generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Request-Id": unified_req.request_id},
-    )
+        logger.error("request_error", error=str(e), request_id=request_id)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))

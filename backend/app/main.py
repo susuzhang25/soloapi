@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, AsyncGenerator
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import routes_anthropic, routes_openai, routes_gemini, routes_admin, routes_auth
+from app.api import routes_anthropic, routes_openai, routes_gemini, routes_admin, routes_auth, routes_user
 from app.core.config import get_settings
 from app.core.healthcheck import run_health_checks
 from app.core.logger import get_logger, setup_logging
@@ -21,14 +24,60 @@ from app.services.key_pool_service import init_key_pool_service
 from app.services.metrics_service import init_metrics_service
 from app.services.model_health_service import init_model_health_service
 from app.services.model_mapping_service import init_model_mapping_service
-from app.services.provider_pool import get_pool, init_pool
+from app.services.provider_pool import init_pool
 from app.services.quota_service import init_quota_service
 from app.services.rollup_service import run_rollup_loop
 from app.services.session_service import init_session_service, get_session_service
 from app.services.user_service import init_user_service
+from app.services.backup_service import init_backup_service, get_backup_service
+from app.services.model_pool import init_model_pool
 
 setup_logging()
 logger = get_logger(__name__)
+
+CAPTURE_PATH = Path(__file__).resolve().parents[2] / "request_capture.ndjson"
+CAPTURE_ROUTES = {"/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1/response"}
+SENSITIVE_HEADERS = {"authorization", "x-api-key", "api-key", "anthropic-api-key"}
+SENSITIVE_BODY_KEYS = {"api_key", "apikey", "key", "token", "authorization", "password", "secret"}
+MAX_CAPTURE_BODY_BYTES = 512 * 1024
+
+
+def _redact_body(value: Any) -> Any:
+    if isinstance(value, dict):
+        redacted: dict[str, Any] = {}
+        for key, item in value.items():
+            key_text = str(key).lower()
+            if key_text in SENSITIVE_BODY_KEYS or key_text.endswith("_api_key"):
+                redacted[key] = "***redacted***"
+            else:
+                redacted[key] = _redact_body(item)
+        return redacted
+    if isinstance(value, list):
+        return [_redact_body(item) for item in value]
+    return value
+
+
+def _decode_body(body: bytes, content_type: str | None) -> Any:
+    if len(body) > MAX_CAPTURE_BODY_BYTES:
+        return {
+            "truncated": True,
+            "bytes": len(body),
+            "preview": body[:MAX_CAPTURE_BODY_BYTES].decode("utf-8", errors="replace"),
+        }
+    text = body.decode("utf-8", errors="replace")
+    if content_type and "application/json" in content_type.lower():
+        try:
+            return _redact_body(json.loads(text))
+        except json.JSONDecodeError:
+            return {"invalid_json": True, "raw": text}
+    return text
+
+
+def _write_capture(record: dict[str, Any]) -> None:
+    CAPTURE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(record, ensure_ascii=False)
+    with CAPTURE_PATH.open("a", encoding="utf-8") as capture_file:
+        capture_file.write(line + "\n")
 
 
 @asynccontextmanager
@@ -43,7 +92,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
 
     # FastAPI application setup.
-    db_url = f"sqlite+aiosqlite:///{settings.db_abs_path}"
+    db_url = f"sqlite+aiosqlite:///{settings.db_abs_path.as_posix()}"
     init_engine(db_url)
     await create_all_tables()
 
@@ -57,20 +106,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     session_svc = init_session_service()
     model_health_svc = init_model_health_service()
 
+    backup_svc = init_backup_service()
+    backup_svc.start("weekly")
+
     key_pool_svc = init_key_pool_service()
     await key_pool_svc.reload()
 
     mapping_svc = init_model_mapping_service()
     await mapping_svc.reload()
 
-    pool = get_pool()
+    # Initialize Model Pool (new architecture)
+    await init_model_pool()
 
     # FastAPI application setup.
     tasks = [
-        asyncio.create_task(run_health_checks(pool), name="health_check"),
         asyncio.create_task(session_svc.run_cleanup_loop(), name="session_cleanup"),
         asyncio.create_task(run_rollup_loop(), name="usage_rollup"),
-        asyncio.create_task(model_health_svc.run_loop(), name="model_health_check"),
+        # Model health check disabled - execute method not implemented
+        # asyncio.create_task(model_health_svc.run_loop(), name="model_health_check"),
     ]
 
     logger.info("gateway_started")
@@ -84,6 +137,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.services.metrics_service import get_metrics_service
     try:
         await get_metrics_service().stop()
+    except Exception:
+        pass
+
+    try:
+        get_backup_service().stop()
     except Exception:
         pass
 
@@ -102,7 +160,7 @@ def create_app() -> FastAPI:
 
 Supported protocols:
 - **Anthropic** Messages API (Claude Code / Claude SDK)
-- **OpenAI** Chat Completions API (Codex CLI / OpenAI SDK)
+- **OpenAI** Responses API / Chat Completions API (OpenAI SDK / Codex CLI)
 - **Google Gemini** API (Gemini CLI)
 
 Admin API: `/admin/*`
@@ -125,6 +183,28 @@ Admin API: `/admin/*`
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         start = time.monotonic()
+        capture_record: dict[str, Any] | None = None
+        if settings.log_request_body and request.url.path in CAPTURE_ROUTES:
+            body = await request.body()
+            headers = {
+                key: "***redacted***" if key.lower() in SENSITIVE_HEADERS else value
+                for key, value in request.headers.items()
+            }
+            capture_record = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client": request.client.host if request.client else None,
+                "method": request.method,
+                "path": request.url.path,
+                "query": str(request.url.query),
+                "headers": headers,
+                "body": _decode_body(body, request.headers.get("content-type")),
+            }
+
+            async def receive():
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            request = Request(request.scope, receive)
+
         response = await call_next(request)
         latency = int((time.monotonic() - start) * 1000)
         logger.info(
@@ -134,6 +214,13 @@ Admin API: `/admin/*`
             status=response.status_code,
             latency_ms=latency,
         )
+        if capture_record is not None:
+            capture_record["status"] = response.status_code
+            capture_record["latency_ms"] = latency
+            try:
+                await asyncio.to_thread(_write_capture, capture_record)
+            except Exception as exc:
+                logger.warning("request_capture_failed", error=str(exc), path=request.url.path)
         return response
 
     # FastAPI application setup.
@@ -145,12 +232,13 @@ Admin API: `/admin/*`
             content={"error": {"type": "internal_error", "message": "Internal server error"}},
         )
 
-    # FastAPI application setup.
-    app.include_router(routes_anthropic.router)  # /v1/messages
-    app.include_router(routes_openai.router)      # /v1/chat/completions
+    # FastAPI application setup - using new ModelPool-based routes
+    app.include_router(routes_anthropic.router)   # /v1/messages
+    app.include_router(routes_openai.router)      # /v1/responses, /v1/chat/completions
     app.include_router(routes_gemini.router)      # /v1beta/models
     app.include_router(routes_admin.router)       # /admin/*
     app.include_router(routes_auth.router)        # /auth/*
+    app.include_router(routes_user.router)       # /api/user/*
 
     # FastAPI application setup.
     @app.get("/health", tags=["System"])
@@ -165,7 +253,7 @@ Admin API: `/admin/*`
             "docs": "/docs",
             "endpoints": {
                 "anthropic": "POST /v1/messages",
-                "openai": "POST /v1/chat/completions",
+                "openai": "POST /v1/responses or POST /v1/chat/completions",
                 "gemini": "POST /v1beta/models/{model}:generateContent",
                 "admin": "/admin/*",
             },

@@ -40,7 +40,6 @@ def add_sample_providers(conn: sqlite3.Connection):
             "website_url": "https://platform.openai.com",
             "base_url": "https://api.openai.com/v1",
             "supported_models": json.dumps(["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"]),
-            "priority": 0,
             "is_enabled": 1,
             "is_current": 1,
             "in_failover_queue": 1,
@@ -65,7 +64,6 @@ def add_sample_providers(conn: sqlite3.Connection):
             "website_url": "https://www.anthropic.com",
             "base_url": "https://api.anthropic.com",
             "supported_models": json.dumps(["claude-opus-4", "claude-sonnet-4", "claude-haiku-4"]),
-            "priority": 1,
             "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
@@ -86,7 +84,6 @@ def add_sample_providers(conn: sqlite3.Connection):
             "website_url": "https://azure.microsoft.com",
             "base_url": "https://{resource_name}.openai.azure.com",
             "supported_models": json.dumps(["gpt-4o", "gpt-4", "gpt-35-turbo"]),
-            "priority": 2,
             "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
@@ -106,7 +103,6 @@ def add_sample_providers(conn: sqlite3.Connection):
             "website_url": "https://bailian.console.aliyun.com",
             "base_url": "https://dashscope.aliyuncs.com/apps/anthropic",
             "supported_models": json.dumps(["qwen3.6-plus", "qwen-max", "qwen-turbo"]),
-            "priority": 10,
             "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
@@ -128,7 +124,6 @@ def add_sample_providers(conn: sqlite3.Connection):
             "website_url": "https://open.bigmodel.cn",
             "base_url": "https://open.bigmodel.cn/api/anthropic",
             "supported_models": json.dumps(["glm-4", "glm-4-plus", "glm-3-turbo"]),
-            "priority": 11,
             "is_enabled": 1,
             "is_current": 0,
             "in_failover_queue": 1,
@@ -146,11 +141,11 @@ def add_sample_providers(conn: sqlite3.Connection):
         cursor.execute('''
             INSERT OR REPLACE INTO providers (
                 id, name, provider_type, app_type, api_key_header, category, website_url, base_url,
-                supported_models, priority, is_enabled, is_current, in_failover_queue,
+                supported_models, is_enabled, is_current, in_failover_queue,
                 cost_multiplier, config, created_at
             ) VALUES (
                 :id, :name, :provider_type, :app_type, :api_key_header, :category, :website_url, :base_url,
-                :supported_models, :priority, :is_enabled, :is_current, :in_failover_queue,
+                :supported_models, :is_enabled, :is_current, :in_failover_queue,
                 :cost_multiplier, :config, strftime('%s', 'now')
             )
         ''', p)

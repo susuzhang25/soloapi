@@ -5,6 +5,7 @@ export interface RequestLogRecord {
   request_id: string | null
   provider_id: string | null
   provider_name: string | null
+  api_key_name: string | null
   endpoint_id: number | null
   api_key_id: string | null
   user_id: string | null
@@ -38,11 +39,13 @@ export interface RequestLogListParams {
   page?: number
   page_size?: number
   provider_id?: string
+  provider_name?: string
   model?: string
   user_id?: string
   app_type?: string
   status_code?: number
   is_streaming?: boolean
+  key_name?: string
   start_time?: number
   end_time?: number
   sort?: 'asc' | 'desc'

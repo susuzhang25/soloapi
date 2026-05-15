@@ -18,7 +18,11 @@ def unified_to_openai(req: UnifiedRequest) -> dict[str, Any]:
 
     # Internal implementation note.
     if req.system:
-        messages.append({"role": "system", "content": req.system})
+        if isinstance(req.system, str):
+            messages.append({"role": "system", "content": req.system})
+        else:
+            parts = [b.text for b in req.system if b.type == "text" and b.text]
+            messages.append({"role": "system", "content": "\n".join(parts)})
 
     for msg in req.messages:
         if isinstance(msg.content, str):

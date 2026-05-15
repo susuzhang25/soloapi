@@ -23,8 +23,8 @@ const navItems = [
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
   { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/request-logs' },
   { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-pricing' },
-  { labelKey: 'layout.nav.dashboard', icon: BarChart3, disabled: true },
-  { labelKey: 'layout.nav.settings', icon: Settings2, disabled: true },
+  { labelKey: 'layout.nav.dashboard', icon: BarChart3, to: '/admin/dashboard' },
+  { labelKey: 'layout.nav.settings', icon: Settings2, to: '/admin/settings' },
 ]
 </script>
 

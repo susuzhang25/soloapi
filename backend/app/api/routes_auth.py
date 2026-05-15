@@ -6,6 +6,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -33,9 +34,24 @@ class LoginResponse(BaseModel):
     token: str
 
 
-@router.post("/auth/login", summary="Admin login")
+class SetupStatusResponse(BaseModel):
+    needs_setup: bool
+
+
+async def _admin_count(session: AsyncSession) -> int:
+    result = await session.exec(select(func.count()).select_from(User).where(User.role == "admin"))
+    return int(result.one() or 0)
+
+
+@router.get("/auth/setup-status", summary="Check whether initial admin setup is required")
+async def setup_status(session: AsyncSession = Depends(db_session)) -> SetupStatusResponse:
+    """Return whether the instance still needs its first admin account."""
+    return SetupStatusResponse(needs_setup=(await _admin_count(session)) == 0)
+
+
+@router.post("/auth/login", summary="User login")
 async def login(data: LoginRequest, session: AsyncSession = Depends(db_session)) -> LoginResponse:
-    """Authenticate an admin user with username and password."""
+    """Authenticate a user with username and password."""
     stmt = select(User).where(User.username == data.username)
     result = await session.exec(stmt)
     user = result.first()
@@ -51,9 +67,6 @@ async def login(data: LoginRequest, session: AsyncSession = Depends(db_session))
 
     if user.status != "active":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
-
-    if user.role != "admin":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role is required")
 
     user.last_login_at = int(time.time())
     session.add(user)
@@ -76,6 +89,12 @@ async def login(data: LoginRequest, session: AsyncSession = Depends(db_session))
 @router.post("/auth/register-admin", summary="Register admin")
 async def register_admin(data: LoginRequest, session: AsyncSession = Depends(db_session)) -> LoginResponse:
     """Create an admin account for initial system setup."""
+    if await _admin_count(session) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Initial setup is already complete",
+        )
+
     stmt = select(User).where(User.username == data.username)
     result = await session.exec(stmt)
     existing = result.first()
