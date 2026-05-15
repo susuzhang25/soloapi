@@ -1,56 +1,39 @@
-version: '3.8'
+name: jiugeapi
 
 services:
   jiugeapi-gateway:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
-    image: ghcr.io/jiugecode/jiugeapi-gateway:latest
+    image: ${JIUGEAPI_IMAGE:-ghcr.io/jiugeli/jiugeapi:master}
+    pull_policy: ${JIUGEAPI_PULL_POLICY:-always}
     container_name: jiugeapi-gateway
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${JIUGEAPI_PORT:-8000}:8000"
     environment:
-      - APP_ENV=production
-      - DB_PATH=/app/data/api_gateway.db
-      - LOG_LEVEL=info
+      APP_ENV: production
+      DB_PATH: /app/data/api_gateway.db
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REQUIRE_AUTH: ${REQUIRE_AUTH:-false}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
     volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
+      - jiugeapi_data:/app/data
     networks:
       - jiugeapi-network
     healthcheck:
-      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health', timeout=5)"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import httpx; httpx.get('http://localhost:8000/health', timeout=5)",
+        ]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
-
-  # Optional: Frontend service (if needed)
-  # jiugeapi-frontend:
-  #   build:
-  #     context: ./frontend
-  #     dockerfile: Dockerfile
-  #   image: ghcr.io/jiugecode/jiugeapi-frontend:latest
-  #   container_name: jiugeapi-frontend
-  #   restart: unless-stopped
-  #   ports:
-  #     - "3000:3000"
-  #   environment:
-  #     - API_URL=http://jiugeapi-gateway:8000
-  #   networks:
-  #     - jiugeapi-network
-  #   depends_on:
-  #     jiugeapi-gateway:
-  #       condition: service_healthy
 
 networks:
   jiugeapi-network:
     driver: bridge
 
 volumes:
-  data:
-    driver: local
-  logs:
-    driver: local
+  jiugeapi_data:
