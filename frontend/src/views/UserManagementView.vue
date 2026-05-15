@@ -56,6 +56,7 @@ import {
   type UserFormValues,
   type UserRecord,
   type UserRole,
+  type UserTransaction,
 } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
@@ -73,7 +74,7 @@ const isLoading = ref(false)
 const actionUserId = ref<string | null>(null)
 const editingUser = ref<UserRecord | null>(null)
 const balanceUser = ref<UserRecord | null>(null)
-const transactions = ref<Array<{ id: number | string; type: string; amount: string; balance_before: string; balance_after: string; description?: string | null; created_at: number }>>([])
+const transactions = ref<UserTransaction[]>([])
 const loadingTransactions = ref(false)
 const users = ref<UserRecord[]>([])
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -139,7 +140,7 @@ function openCreateDialog() {
 function openEditDialog(user: UserRecord) {
   editingUser.value = user
   form.username = user.username
-  form.display_name = user.display_name
+  form.display_name = user.display_name ?? ''
   form.email = user.email ?? ''
   form.role = user.role
   form.notes = user.notes ?? ''
@@ -190,9 +191,9 @@ async function submitForm() {
     if (editingUser.value) {
       await updateUser(connection.value, editingUser.value.id, {
         display_name: form.display_name,
-        email: form.email || null,
+        email: form.email || undefined,
         role: form.role,
-        notes: form.notes || null,
+        notes: form.notes || undefined,
       })
       setFeedback('success', t('users.updated', { name: form.display_name }))
     } else {
@@ -568,7 +569,7 @@ fetchUsers()
                   {{ txn.description || '—' }}
                 </TableCell>
                 <TableCell class="text-xs text-muted-foreground">
-                  {{ new Date(txn.created_at * 1000).toLocaleString(locale) }}
+                  {{ txn.created_at ? new Date(txn.created_at * 1000).toLocaleString(locale) : '鈥?' }}
                 </TableCell>
               </TableRow>
 

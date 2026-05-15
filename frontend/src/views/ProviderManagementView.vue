@@ -165,6 +165,35 @@ const providerStats = computed(() => {
   return { total, enabled, failover, official }
 })
 
+// Computed property to parse supported models
+const parsedSupportedModels = computed(() => {
+  return form.supported_models_text
+    .split(/[\n,]/)
+    .map(m => m.trim())
+    .filter(Boolean)
+})
+
+// Get provider model for a platform model (either from custom mapping or auto-generated)
+function getProviderModelForPlatform(platformModel: string): string {
+  const customMapping = form.model_mappings.find(m => m.platform_model === platformModel)
+  if (customMapping) {
+    return customMapping.provider_model
+  }
+  // Auto-generate: find the original model name
+  const original = parsedSupportedModels.value.find(m => m.toLowerCase() === platformModel)
+  return original || platformModel
+}
+
+// Add a new empty model mapping
+function addModelMapping() {
+  form.model_mappings.push({ platform_model: '', provider_model: '' })
+}
+
+// Remove a model mapping
+function removeModelMapping(index: number) {
+  form.model_mappings.splice(index, 1)
+}
+
 function applyFormValues(values: ProviderFormValues) {
   Object.assign(form, values)
 }
@@ -298,11 +327,41 @@ async function submitForm() {
 
   try {
     if (editingProvider.value) {
-      await updateProvider(connection.value, editingProvider.value.id, form)
-      setFeedback('success', t('providers.updated', { name: form.name }))
+      const response = await updateProvider(connection.value, editingProvider.value.id, form)
+      // Check if new model mappings or pricings were created
+      const createdMappings = response?.created_mappings || []
+      const createdPricings = response?.created_pricings || []
+      
+      let message = t('providers.updated', { name: form.name })
+      if (createdMappings.length > 0 || createdPricings.length > 0) {
+        const details = []
+        if (createdMappings.length > 0) {
+          details.push(`Created ${createdMappings.length} model mapping(s): ${createdMappings.join(', ')}`)
+        }
+        if (createdPricings.length > 0) {
+          details.push(`Created ${createdPricings.length} pricing record(s): ${createdPricings.join(', ')}`)
+        }
+        message += '\n' + details.join('\n')
+      }
+      setFeedback('success', message)
     } else {
-      await createProvider(connection.value, form)
-      setFeedback('success', t('providers.created', { name: form.name }))
+      const response = await createProvider(connection.value, form)
+      // Check if model mappings or pricings were created
+      const createdMappings = response?.created_mappings || []
+      const createdPricings = response?.created_pricings || []
+      
+      let message = t('providers.created', { name: form.name })
+      if (createdMappings.length > 0 || createdPricings.length > 0) {
+        const details = []
+        if (createdMappings.length > 0) {
+          details.push(`Created ${createdMappings.length} model mapping(s): ${createdMappings.join(', ')}`)
+        }
+        if (createdPricings.length > 0) {
+          details.push(`Created ${createdPricings.length} pricing record(s): ${createdPricings.join(', ')}`)
+        }
+        message += '\n' + details.join('\n')
+      }
+      setFeedback('success', message)
     }
 
     dialogOpen.value = false
@@ -709,6 +768,58 @@ fetchProviders()
           <div class="space-y-2 sm:col-span-2">
             <Label for="supported-models">{{ t('providers.supportedModels') }}</Label>
             <Textarea id="supported-models" v-model="form.supported_models_text" rows="4" :placeholder="t('providers.supportedModelsPlaceholder')" />
+          </div>
+
+          <!-- Model Mappings Section -->
+          <div class="space-y-3 sm:col-span-2">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('providers.modelMappings') }}</Label>
+              <Button type="button" variant="outline" size="sm" @click="addModelMapping">
+                <Plus class="mr-1 size-3" />
+                {{ t('providers.addMapping') }}
+              </Button>
+            </div>
+            <div class="text-xs text-muted-foreground">
+              {{ t('providers.modelMappingsHelp') }}
+            </div>
+            
+            <div v-if="form.model_mappings.length === 0" class="text-sm text-muted-foreground py-2">
+              {{ t('providers.noMappings') }}
+            </div>
+            
+            <div v-for="(mapping, index) in form.model_mappings" :key="index" class="flex gap-2 items-start">
+              <div class="flex-1 space-y-1">
+                <Label class="text-xs text-muted-foreground">{{ t('providers.platformModel') }}</Label>
+                <Input 
+                  v-model="mapping.platform_model" 
+                  :placeholder="'kimi-k2.5'" 
+                  class="text-sm"
+                />
+              </div>
+              <div class="flex-1 space-y-1">
+                <Label class="text-xs text-muted-foreground">{{ t('providers.providerModel') }}</Label>
+                <Input 
+                  v-model="mapping.provider_model" 
+                  :placeholder="'kimi-k2.5-latest'" 
+                  class="text-sm"
+                />
+              </div>
+              <Button type="button" variant="ghost" size="sm" class="mt-5" @click="removeModelMapping(index)">
+                <X class="size-4" />
+              </Button>
+            </div>
+            
+            <!-- Auto-generated mappings preview -->
+            <div v-if="parsedSupportedModels.length > 0" class="mt-4 rounded-md border border-dashed border-border/60 bg-muted/30 p-3">
+              <div class="text-xs font-medium mb-2">{{ t('providers.autoMappingsPreview') }}</div>
+              <div class="space-y-1">
+                <div v-for="model in parsedSupportedModels" :key="model" class="flex items-center gap-2 text-xs">
+                  <span class="text-muted-foreground">{{ model.toLowerCase() }}</span>
+                  <span class="text-muted-foreground">→</span>
+                  <span>{{ getProviderModelForPlatform(model.toLowerCase()) }}</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="space-y-3 sm:col-span-2">

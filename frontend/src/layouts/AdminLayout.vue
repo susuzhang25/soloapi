@@ -19,12 +19,12 @@ function handleLogout() {
 }
 
 const navItems = [
-  { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/providers' },
-  { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
-  { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/request-logs' },
-  { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-pricing' },
-  { labelKey: 'layout.nav.dashboard', icon: BarChart3, to: '/admin/dashboard' },
-  { labelKey: 'layout.nav.settings', icon: Settings2, to: '/admin/settings' },
+  { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/providers', disabled: false },
+  { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users', disabled: false },
+  { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/request-logs', disabled: false },
+  { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-pricing', disabled: false },
+  { labelKey: 'layout.nav.dashboard', icon: BarChart3, to: '/admin/dashboard', disabled: false },
+  { labelKey: 'layout.nav.settings', icon: Settings2, to: '/admin/settings', disabled: false },
 ]
 </script>
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import secrets
 import time
+import uuid
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -96,6 +97,10 @@ async def create_provider(
     data: ProviderCreate,
     session: AsyncSession = Depends(db_session),
 ) -> dict:
+    from sqlmodel import select
+    from app.models.model_mapping import ModelMapping
+    from app.models.provider import ModelPricing
+    
     provider_id = secrets.token_hex(16)
     now = int(time.time())
     provider = Provider(
@@ -114,9 +119,85 @@ async def create_provider(
     )
     session.add(provider)
     await session.commit()
+    
+    # Create model mappings and pricing for each supported model
+    created_mappings = []
+    created_pricings = []
+    
+    # Build model mappings from custom mappings or auto-generate
+    model_mappings_to_create: dict[str, str] = {}
+    
+    if data.model_mappings:
+        # Use custom mappings provided by user
+        for platform_model, provider_model in data.model_mappings.items():
+            model_mappings_to_create[platform_model.lower().strip()] = provider_model.strip()
+    
+    # For any supported models not in custom mappings, auto-generate
+    for model_name in data.supported_models:
+        platform_model = model_name.lower().strip()
+        if platform_model not in model_mappings_to_create:
+            model_mappings_to_create[platform_model] = model_name.strip()
+    
+    # Create model mappings
+    for platform_model, provider_model in model_mappings_to_create.items():
+        # Check if model mapping already exists
+        stmt = select(ModelMapping).where(
+            ModelMapping.platform_model == platform_model,
+            ModelMapping.provider_id == provider_id
+        )
+        existing_mapping = (await session.execute(stmt)).first()
+        
+        if not existing_mapping:
+            # Create new model mapping
+            mapping = ModelMapping(
+                platform_model=platform_model,
+                provider_id=provider_id,
+                provider_model=provider_model,
+                is_active=True,
+                notes=f"Created from provider {data.name}",
+                created_at=now,
+            )
+            session.add(mapping)
+            created_mappings.append(platform_model)
+        
+        # Check if pricing already exists (by lowercase model name)
+        stmt = select(ModelPricing).where(ModelPricing.model_id == platform_model)
+        existing_pricing = (await session.execute(stmt)).first()
+        
+        if not existing_pricing:
+            # Create default pricing
+            pricing = ModelPricing(
+                model_id=platform_model,
+                display_name=provider_model,  # Use original casing for display
+                input_cost_per_million="0",
+                output_cost_per_million="0",
+                cache_read_cost_per_million="0",
+                cache_creation_cost_per_million="0",
+                context_length=None,
+                max_output_tokens=None,
+                supports_streaming=True,
+                supports_vision=False,
+                supports_function_calling=False,
+                supports_json_mode=False,
+                is_active=True,
+                updated_at=now,
+            )
+            session.add(pricing)
+            created_pricings.append(platform_model)
+    
+    # Commit all mappings and pricings
+    if created_mappings or created_pricings:
+        await session.commit()
+    
     # Admin API routes.
     await get_pool().add_provider_to_pool(provider)
-    return {"id": provider_id, "message": "Provider created"}
+    
+    return {
+        "id": provider_id,
+        "message": "Provider created",
+        "created_mappings": created_mappings,
+        "created_pricings": created_pricings,
+    }
 
 
 @router.put("/providers/{provider_id}")
@@ -125,20 +206,98 @@ async def update_provider(
     data: ProviderUpdate,
     session: AsyncSession = Depends(db_session),
 ) -> dict:
+    from sqlmodel import select
+    from app.models.model_mapping import ModelMapping
+    from app.models.provider import ModelPricing
+    
     provider = await session.get(Provider, provider_id)
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
+    
+    # Get old supported models before update
+    old_supported_models = set(provider.supported_models or [])
+    
     updates = data.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
+    
     for k, v in updates.items():
         setattr(provider, k, v)
     provider.updated_at = int(time.time())
     session.add(provider)
     await session.commit()
+    
+    # If supported_models updated, create new mappings and pricing for new models
+    created_mappings = []
+    created_pricings = []
+    now = int(time.time())
+    
+    if "supported_models" in updates and data.supported_models:
+        new_supported_models = set(data.supported_models)
+        added_models = new_supported_models - old_supported_models
+        
+        for model_name in added_models:
+            # Normalize model name (lowercase for platform model)
+            platform_model = model_name.lower().strip()
+            provider_model = model_name.strip()
+            
+            # Check if model mapping already exists
+            stmt = select(ModelMapping).where(
+                ModelMapping.platform_model == platform_model,
+                ModelMapping.provider_id == provider_id
+            )
+            existing_mapping = (await session.execute(stmt)).first()
+            
+            if not existing_mapping:
+                # Create new model mapping
+                mapping = ModelMapping(
+                    platform_model=platform_model,
+                    provider_id=provider_id,
+                    provider_model=provider_model,
+                    is_active=True,
+                    notes=f"Auto-created from provider update {provider.name}",
+                    created_at=now,
+                )
+                session.add(mapping)
+                created_mappings.append(platform_model)
+            
+            # Check if pricing already exists (by lowercase model name)
+            stmt = select(ModelPricing).where(ModelPricing.model_id == platform_model)
+            existing_pricing = (await session.execute(stmt)).first()
+            
+            if not existing_pricing:
+                # Create default pricing
+                pricing = ModelPricing(
+                    model_id=platform_model,
+                    display_name=provider_model,
+                    input_cost_per_million="0",
+                    output_cost_per_million="0",
+                    cache_read_cost_per_million="0",
+                    cache_creation_cost_per_million="0",
+                    context_length=None,
+                    max_output_tokens=None,
+                    supports_streaming=True,
+                    supports_vision=False,
+                    supports_function_calling=False,
+                    supports_json_mode=False,
+                    is_active=True,
+                    updated_at=now,
+                )
+                session.add(pricing)
+                created_pricings.append(platform_model)
+        
+        # Commit all new mappings and pricings
+        if created_mappings or created_pricings:
+            await session.commit()
+    
     # Admin API routes.
     await get_pool().update_provider_in_pool(provider)
-    return {"message": "Provider updated"}
+    
+    return {
+        "message": "Provider updated",
+        "created_mappings": created_mappings,
+        "created_pricings": created_pricings,
+    }
 
 
 @router.delete("/providers/{provider_id}")
@@ -632,45 +791,90 @@ async def sync_model_pricing(
     supported_models, and create a model_pricing entry for each
     model name that does not already exist.
     """
-    # Clean up duplicates: keep first row per lowercase model_id
-    await session.execute(text(
-        "DELETE FROM model_pricing WHERE rowid NOT IN ("
-        "SELECT MIN(rowid) FROM model_pricing GROUP BY LOWER(model_id))"
-    ))
+    import traceback
+    try:
+        print("DEBUG: Starting sync_model_pricing")
+        
+        # Clean up duplicates: keep first row per lowercase model_id
+        print("DEBUG: Cleaning up duplicates...")
+        await session.execute(text(
+            "DELETE FROM model_pricing WHERE rowid NOT IN ("
+            "SELECT MIN(rowid) FROM model_pricing GROUP BY LOWER(model_id))"
+        ))
+        print("DEBUG: Duplicates cleaned")
 
-    result = await session.exec(select(Provider))
-    providers = result.all()
+        print("DEBUG: Querying providers...")
+        result = await session.exec(select(Provider))
+        providers = result.all()
+        print(f"DEBUG: Found {len(providers)} providers")
 
-    # Collect unique lowercase model names across all providers
-    unique_models: set[str] = set()
-    for provider in providers:
-        models = provider.supported_models or []
-        if isinstance(models, str):
-            import json
-            models = json.loads(models)
-        for model_name in models:
-            unique_models.add(model_name.lower())
+        # Collect unique lowercase model names across all providers
+        unique_models: set[str] = set()
+        for provider in providers:
+            print(f"DEBUG: Provider {provider.name}, supported_models: {provider.supported_models}")
+            models = provider.supported_models or []
+            if isinstance(models, str):
+                import json
+                models = json.loads(models)
+            for model_name in models:
+                unique_models.add(model_name.lower())
 
-    # Fetch all existing model_ids (lowercase) to check duplicates
-    all_rows = await session.exec(select(ModelPricing))
-    existing_ids: set[str] = set()
-    for row in all_rows:
-        existing_ids.add(row.model_id.lower())
+        print(f"DEBUG: Unique models: {unique_models}")
 
-    created = 0
-    for model_id in sorted(unique_models):
-        if model_id in existing_ids:
-            continue
-        pricing = ModelPricing(
-            model_id=model_id,
-            display_name=model_id,
-            updated_at=int(time.time()),
-        )
-        session.add(pricing)
-        created += 1
+        # Fetch all existing model_ids (lowercase) to check duplicates
+        print("DEBUG: Querying existing pricings...")
+        all_rows = await session.exec(select(ModelPricing))
+        existing_ids: set[str] = set()
+        for row in all_rows:
+            existing_ids.add(row.model_id.lower())
+        print(f"DEBUG: Existing ids: {existing_ids}")
 
-    await session.commit()
-    return {"message": "Model pricing synced", "created": created}
+        created = 0
+        now = int(time.time())
+        for model_id in sorted(unique_models):
+            if model_id in existing_ids:
+                print(f"DEBUG: Skipping {model_id} (already exists)")
+                continue
+            print(f"DEBUG: Creating pricing for {model_id}")
+            # Use raw SQL insert because ModelPricing ORM doesn't match DB schema (has extra id/provider_id columns)
+            await session.execute(text(
+                """INSERT INTO model_pricing 
+                (id, provider_id, model_id, display_name, input_cost_per_million, output_cost_per_million,
+                 cache_read_cost_per_million, cache_creation_cost_per_million,
+                 supports_streaming, supports_vision, supports_function_calling, supports_json_mode,
+                 is_active, updated_at)
+                VALUES (:id, :provider_id, :model_id, :display_name, :input_cost, :output_cost,
+                        :cache_read, :cache_create, :streaming, :vision, :function_call, :json_mode,
+                        :active, :updated)"""
+            ), {
+                "id": str(uuid.uuid4()),
+                "provider_id": "default",
+                "model_id": model_id,
+                "display_name": model_id,
+                "input_cost": "0",
+                "output_cost": "0",
+                "cache_read": "0",
+                "cache_create": "0",
+                "streaming": 1,
+                "vision": 0,
+                "function_call": 0,
+                "json_mode": 0,
+                "active": 1,
+                "updated": now
+            })
+            created += 1
+            print(f"DEBUG: Created pricing for {model_id}")
+
+        print(f"DEBUG: Committing {created} new pricings")
+        await session.commit()
+        print("DEBUG: Commit successful")
+        return {"message": "Model pricing synced", "created": created}
+    except Exception as e:
+        await session.rollback()
+        error_msg = f"Sync failed: {str(e)}\n{traceback.format_exc()}"
+        print(f"DEBUG ERROR: {error_msg}")
+        logger.error(error_msg)
+        raise HTTPException(status_code=500, detail=error_msg)
 
 
 @router.delete("/model-pricing/{model_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete model pricing")
@@ -902,17 +1106,18 @@ async def list_request_logs(
         where = "WHERE " + " AND ".join(conditions)
 
     # Total count
-    count_sql = text(f"SELECT COUNT(*) FROM request_logs rl LEFT JOIN providers p ON rl.provider_id = p.id LEFT JOIN api_keys ak ON rl.api_key_id = ak.id {where}")
+    count_sql = text(f"SELECT COUNT(*) FROM request_logs rl LEFT JOIN providers p ON rl.provider_id = p.id LEFT JOIN api_keys ak ON rl.api_key_id = ak.id LEFT JOIN users u ON rl.user_id = u.id {where}")
     count_result = await session.execute(count_sql, params)
     total = count_result.scalar() or 0
 
     # Paginated rows
     order_dir = sort.upper()
     data_sql = text(
-        f"SELECT rl.*, p.name AS provider_name, ak.name AS api_key_name"
+        f"SELECT rl.*, p.name AS provider_name, ak.name AS api_key_name, u.username AS username"
         f" FROM request_logs rl"
         f" LEFT JOIN providers p ON rl.provider_id = p.id"
         f" LEFT JOIN api_keys ak ON rl.api_key_id = ak.id"
+        f" LEFT JOIN users u ON rl.user_id = u.id"
         f" {where} ORDER BY rl.created_at {order_dir} LIMIT :limit OFFSET :offset"
     )
     result = await session.execute(data_sql, params)

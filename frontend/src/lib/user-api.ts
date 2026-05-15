@@ -162,6 +162,10 @@ export interface UserFormValues {
   notes: string
 }
 
+export type UserUpdateValues = Partial<UserFormValues> & {
+  status?: 'active' | 'disabled'
+}
+
 export interface UserTransaction {
   id: string
   type: string
@@ -197,7 +201,7 @@ export async function createUser(config: AdminConnectionConfig, data: UserFormVa
   } catch (e) { throw normalizeError(e) }
 }
 
-export async function updateUser(config: AdminConnectionConfig, userId: string, data: Partial<UserFormValues>): Promise<void> {
+export async function updateUser(config: AdminConnectionConfig, userId: string, data: UserUpdateValues): Promise<void> {
   try {
     await adminClient(config).put(`/admin/users/${userId}`, null, { params: data })
   } catch (e) { throw normalizeError(e) }

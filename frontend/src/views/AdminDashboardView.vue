@@ -16,12 +16,12 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { getAdminDashboard, type AdminDashboardStats } from '@/lib/dashboard-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
 const adminToken = useStorage('soloapi.admin.token', '')
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 
 const stats = ref<AdminDashboardStats | null>(null)

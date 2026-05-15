@@ -165,6 +165,8 @@ class ProviderCreate(SQLModel):
     category: Optional[ProviderCategory] = None
     weight: int = 100
     config: dict[str, Any] = Field(default_factory=dict)
+    # Custom model mappings: platform_model -> provider_model
+    model_mappings: Optional[dict[str, str]] = Field(default_factory=dict)
 
 
 class ProviderUpdate(SQLModel):

@@ -95,7 +95,9 @@ async function handleBackupNow() {
   }
 }
 
-async function handleFrequencyChange(val: string) {
+async function handleFrequencyChange(val: unknown) {
+  if (typeof val !== 'string') return
+
   feedback.value = null
   try {
     await setBackupFrequency(connection.value, val)
@@ -117,7 +119,7 @@ async function handleDelete(filename: string) {
   }
 }
 
-function formatTime(ts: number | null): string {
+function formatTime(ts: number | null | undefined): string {
   if (!ts) return '—'
   return new Date(ts * 1000).toLocaleString(locale.value)
 }

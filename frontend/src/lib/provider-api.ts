@@ -35,6 +35,11 @@ export interface ProviderRecord {
   updated_at?: number
 }
 
+export interface ModelMappingItem {
+  platform_model: string
+  provider_model: string
+}
+
 export interface ProviderFormValues {
   name: string
   provider_type: ProviderType
@@ -50,6 +55,8 @@ export interface ProviderFormValues {
   limit_monthly_usd: string
   in_failover_queue: boolean
   config_text: string
+  // Model mappings: platform_model -> provider_model
+  model_mappings: ModelMappingItem[]
 }
 
 export interface AdminConnectionConfig {
@@ -118,6 +125,7 @@ export function createDefaultProviderForm(): ProviderFormValues {
     limit_monthly_usd: '',
     in_failover_queue: false,
     config_text: '{}',
+    model_mappings: [],
   }
 }
 
@@ -137,10 +145,30 @@ export function toProviderFormValues(provider: ProviderRecord): ProviderFormValu
     limit_monthly_usd: provider.limit_monthly_usd ?? '',
     in_failover_queue: Boolean(provider.in_failover_queue),
     config_text: JSON.stringify(provider.config ?? {}, null, 2),
+    model_mappings: [], // Will be populated when editing
   }
 }
 
 export function buildCreatePayload(values: ProviderFormValues) {
+  // Parse supported models
+  const supportedModels = parseModelList(values.supported_models_text)
+  
+  // Build model mappings from form
+  const modelMappings: Record<string, string> = {}
+  for (const mapping of values.model_mappings) {
+    if (mapping.platform_model && mapping.provider_model) {
+      modelMappings[mapping.platform_model] = mapping.provider_model
+    }
+  }
+  
+  // For models without explicit mapping, use lowercase as platform_model
+  for (const model of supportedModels) {
+    const platformModel = model.toLowerCase().trim()
+    if (!modelMappings[platformModel]) {
+      modelMappings[platformModel] = model.trim()
+    }
+  }
+  
   return {
     name: values.name.trim(),
     provider_type: values.provider_type,
@@ -148,10 +176,11 @@ export function buildCreatePayload(values: ProviderFormValues) {
     api_key: values.api_key.trim() || null,
     base_url: values.base_url.trim() || null,
     default_model: values.default_model.trim() || null,
-    supported_models: parseModelList(values.supported_models_text),
+    supported_models: supportedModels,
     category: (values.category && values.category !== '__none__') ? values.category : null,
     weight: Number(values.weight || 100),
     config: parseJsonObject(values.config_text),
+    model_mappings: modelMappings,
   }
 }
 
