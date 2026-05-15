@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { listMyLogs, getUserDashboard, type UserRequestLog, type UserDashboardStats } from '@/lib/user-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 
@@ -27,7 +27,7 @@ const sortDir = ref<'desc' | 'asc'>('desc')
 const dashStats = ref<UserDashboardStats | null>(null)
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
 

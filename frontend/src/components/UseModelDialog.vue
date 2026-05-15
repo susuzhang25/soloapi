@@ -36,7 +36,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 
 const { t } = useI18n()
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 
 const protocol = ref<Protocol>('openai')
 const selectedKeyId = ref<string>('')
@@ -53,7 +53,7 @@ const selectedKey = computed(() => props.keys.find((k) => k.id === selectedKeyId
 const apiKey = computed(() => selectedKey.value?.key_value || 'sk-solo-xxx')
 
 const apiBaseUrl = computed(() => {
-  const base = adminBaseUrl.value.trim().replace(/\/+$/, '') || 'http://localhost:8000'
+  const base = adminBaseUrl.value.trim().replace(/\/+$/, '') || window.location.origin
   return base
 })
 

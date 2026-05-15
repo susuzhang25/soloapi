@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 const router = useRouter()
 const { t } = useI18n()
 
-const baseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const baseUrl = useStorage('soloapi.admin.base-url', '')
 const baseUrlInput = ref(baseUrl.value)
 
 const username = ref('')
@@ -28,7 +28,7 @@ async function handleLogin() {
   error.value = ''
   isSubmitting.value = true
 
-  baseUrl.value = baseUrlInput.value.trim() || 'http://localhost:8000'
+  baseUrl.value = baseUrlInput.value.trim().replace(/\/+$/, '')
 
   try {
     const response = await fetch(`${baseUrl.value}/auth/login`, {
@@ -85,7 +85,7 @@ async function handleLogin() {
             id="base-url"
             v-model="baseUrlInput"
             class="border-white/10 bg-white/[0.04] text-white placeholder:text-slate-500"
-            placeholder="http://localhost:8000"
+            placeholder="Current host (blank)"
           />
         </div>
 

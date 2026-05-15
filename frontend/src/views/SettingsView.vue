@@ -46,7 +46,7 @@ import {
   type BackupRecord,
 } from '@/lib/settings-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 
@@ -62,7 +62,7 @@ const uploadInput = ref<HTMLInputElement | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
 

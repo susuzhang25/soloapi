@@ -1,6 +1,16 @@
 # SoloAPI Dockerfile
 # Multi-stage build for production
 
+FROM node:22-slim as frontend-builder
+
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend ./
+RUN npm run build
+
 FROM python:3.12-slim as builder
 
 # Install build dependencies
@@ -40,6 +50,7 @@ WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /app/app ./app
 COPY --from=builder /app/api_gateway_schema.sql ./
+COPY --from=frontend-builder /frontend/dist ./frontend/dist
 
 # Create data directory for SQLite
 RUN mkdir -p /app/data && chown -R appuser:appgroup /app

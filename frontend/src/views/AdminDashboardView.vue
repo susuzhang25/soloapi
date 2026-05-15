@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { getAdminDashboard, type AdminDashboardStats } from '@/lib/dashboard-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t } = useI18n()
 const router = useRouter()
@@ -28,7 +28,7 @@ const stats = ref<AdminDashboardStats | null>(null)
 const isLoading = ref(false)
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
 

@@ -6,7 +6,7 @@ export interface AdminConnectionConfig {
 }
 
 function createClient(config: AdminConnectionConfig) {
-  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '') || '/api'
+  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '')
   return axios.create({
     baseURL: baseUrl,
     timeout: 15000,

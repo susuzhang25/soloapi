@@ -46,7 +46,7 @@ import {
 } from '@/lib/model-pricing-api'
 import { listMyKeys, type UserApiKey } from '@/lib/user-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t } = useI18n()
 
@@ -105,7 +105,7 @@ const editForm = ref<{
 })
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
 

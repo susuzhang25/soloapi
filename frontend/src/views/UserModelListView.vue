@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/table'
 import { listUserModels, listMyKeys, type UserModelRecord, type UserApiKey } from '@/lib/user-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t } = useI18n()
 
@@ -33,7 +33,7 @@ const useDialogOpen = ref(false)
 const useKeys = ref<{ id: string; name: string | null; key_value: string | null }[]>([])
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
 

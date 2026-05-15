@@ -11,7 +11,9 @@ from typing import Any, AsyncGenerator
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api import routes_anthropic, routes_openai, routes_gemini, routes_admin, routes_auth, routes_user
 from app.core.config import get_settings
@@ -163,7 +165,7 @@ Supported protocols:
 - **OpenAI** Responses API / Chat Completions API (OpenAI SDK / Codex CLI)
 - **Google Gemini** API (Gemini CLI)
 
-Admin API: `/admin/*`
+Admin API: `/api/admin/*`
 """,
         docs_url="/docs",
         redoc_url="/redoc",
@@ -236,7 +238,7 @@ Admin API: `/admin/*`
     app.include_router(routes_anthropic.router)   # /v1/messages
     app.include_router(routes_openai.router)      # /v1/responses, /v1/chat/completions
     app.include_router(routes_gemini.router)      # /v1beta/models
-    app.include_router(routes_admin.router)       # /admin/*
+    app.include_router(routes_admin.router, prefix="/api")  # /api/admin/*
     app.include_router(routes_auth.router)        # /auth/*
     app.include_router(routes_user.router)       # /api/user/*
 
@@ -247,6 +249,9 @@ Admin API: `/admin/*`
 
     @app.get("/", tags=["System"])
     async def root():
+        frontend_index = Path(__file__).resolve().parents[2] / "frontend" / "dist" / "index.html"
+        if frontend_index.exists():
+            return FileResponse(str(frontend_index))
         return {
             "name": settings.app_name,
             "version": settings.app_version,
@@ -255,9 +260,28 @@ Admin API: `/admin/*`
                 "anthropic": "POST /v1/messages",
                 "openai": "POST /v1/responses or POST /v1/chat/completions",
                 "gemini": "POST /v1beta/models/{model}:generateContent",
-                "admin": "/admin/*",
+                "admin": "/api/admin/*",
             },
         }
+
+    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if frontend_dist.exists():
+        assets_dir = frontend_dist / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+        public_files = ("favicon.svg", "icons.svg", "vite.svg", "vue.svg")
+        for file_name in public_files:
+            file_path = frontend_dist / file_name
+            if file_path.exists():
+                @app.get(f"/{file_name}", include_in_schema=False)
+                async def frontend_public_file(path: Path = file_path):
+                    return FileResponse(str(path))
+
+        @app.get("/admin/{path:path}", include_in_schema=False)
+        @app.get("/user/{path:path}", include_in_schema=False)
+        async def frontend_app(path: str):
+            return FileResponse(str(frontend_dist / "index.html"))
 
     return app
 

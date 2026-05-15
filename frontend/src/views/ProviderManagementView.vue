@@ -72,7 +72,7 @@ import {
   type TestProviderResult,
 } from '@/lib/provider-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', 'http://localhost:8000')
+const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t } = useI18n()
 
@@ -128,7 +128,7 @@ const categoryOptions = computed<Array<{ label: string; value: ProviderCategory 
 ])
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim() || 'http://localhost:8000',
+  baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
 
