@@ -1,180 +1,249 @@
-# API Gateway Database Project
+# SoloAPI
 
-基于 CC Switch 数据库设计，为 API 网关优化的 SQLite 数据库方案。
+SoloAPI is a self-hosted API gateway for managing multiple LLM providers, virtual API keys, model mappings, usage logs, pricing, and failover. The Docker image contains both the backend API and the built frontend admin UI, so the quickest deployment path is Docker Compose.
 
-## 文件结构
+SoloAPI 是一个自托管的 LLM API 网关，用于统一管理多供应商、虚拟 API Key、模型映射、请求日志、模型定价和故障切换。Docker 镜像已经同时包含后端接口和前端管理界面，最快的部署方式是 Docker Compose。
 
-```
-├── api_gateway.db                 # SQLite 数据库文件
-├── api_gateway_schema.sql         # 数据库架构 SQL
-├── api_gateway_schema.json        # 架构 JSON 文档
-├── database_manager.py            # Python 数据库操作类
-├── SCHEMA.md                      # 详细架构文档
-├── init_database.py               # 数据库初始化脚本
-└── README.md                      # 项目说明
-```
+## Quick Start With Docker Compose
 
-## 快速开始
-
-### 1. 创建数据库
+### 1. Clone the repository
 
 ```bash
-python -c "
-import sqlite3
-conn = sqlite3.connect('api_gateway.db')
-with open('api_gateway_schema.sql', 'r') as f:
-    conn.executescript(f.read())
-conn.commit()
-conn.close()
-print('Database created!')
-"
+git clone https://github.com/JiugeLi/jiugeapi.git
+cd jiugeapi
 ```
 
-### 2. 使用 Python 操作类
+### 2. Log in to GitHub Container Registry if needed
 
-```python
-from database_manager import DatabaseManager
+The default image is published by GitHub Actions:
 
-# 初始化
-with DatabaseManager() as db:
-    # 获取供应商
-    providers = db.get_providers()
-    
-    # 记录请求
-    db.log_request({
-        'provider_id': 'openai-official',
-        'model': 'gpt-4o',
-        'input_tokens': 100,
-        'output_tokens': 200,
-        'status_code': 200
-    })
-    
-    # 获取统计
-    stats = db.get_request_stats()
-    print(f"Total cost: ${stats['total_cost_usd']}")
+```text
+ghcr.io/jiugeli/jiugeapi:master
 ```
 
-## 数据库表
+If the package is public, you can skip login. If Docker cannot pull the image, create a GitHub token with `read:packages` permission, then run:
 
-| 表名 | 用途 | 记录数 |
-|------|------|--------|
-| `providers` | 供应商配置 | 3 |
-| `provider_endpoints` | 端点 URL | 3 |
-| `model_pricing` | 模型定价 | 4 |
-| `request_logs` | 请求日志 | 1 |
-| `usage_daily_rollups` | 使用统计 | 0 |
-| `provider_health` | 健康状态 | 0 |
-| `proxy_config` | 代理配置 | 4 |
-| `api_keys` | API Key 管理 | 0 |
-| `prompts` | 提示词模板 | 0 |
-| `settings` | 系统设置 | 5 |
-| `cache` | 缓存 | 0 |
-| `config_backups` | 配置备份 | 0 |
-
-## 核心特性
-
-### 1. 供应商管理
-- 多供应商支持 (OpenAI, Anthropic, Azure, 阿里云等)
-- API Key 加密存储
-- 优先级和故障转移队列
-- 成本限制和配额管理
-
-### 2. 请求日志
-- 详细 token 统计
-- 成本自动计算
-- 延迟监控
-- 错误追踪
-
-### 3. 健康监控
-- 实时健康状态
-- 失败率统计
-- 熔断器配置
-- 自动故障转移
-
-### 4. 使用统计
-- 按天/小时汇总
-- 多维度统计
-- 成本分析
-- 性能监控
-
-## 与 CC Switch 对比
-
-| 特性 | CC Switch | This API Gateway |
-|------|-----------|------------------|
-| 表数量 | 17 | 12 (精简) |
-| 供应商管理 | 是 | 是 (增强) |
-| 请求日志 | 是 | 是 (增强) |
-| 健康监控 | 是 | 是 |
-| 成本计算 | 是 | 是 (支持缓存成本) |
-| 多 API Key | 否 | 是 |
-| 缓存表 | 否 | 是 |
-| 配置备份 | 是 | 是 |
-
-## 扩展建议
-
-### 1. 添加加密
-```python
-from cryptography.fernet import Fernet
-
-# 加密 API Key
-cipher = Fernet(key)
-encrypted = cipher.encrypt(api_key.encode())
+```bash
+echo "YOUR_GITHUB_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
 ```
 
-### 2. 添加 Redis 缓存
-```python
-import redis
+### 3. Start SoloAPI
 
-cache = redis.Redis()
-cache.setex('model_pricing', 3600, json.dumps(pricing))
+```bash
+docker compose pull
+docker compose up -d
 ```
 
-### 3. 添加 Web 管理界面
-```python
-from flask import Flask
-app = Flask(__name__)
+Open:
 
-@app.route('/providers')
-def list_providers():
-    return jsonify(db.get_providers())
+```text
+Admin UI:     http://localhost:8000/admin/login
+API docs:     http://localhost:8000/docs
+Health check: http://localhost:8000/health
 ```
 
-### 3. 备份数据库
+If deploying on a server, replace `localhost` with your server IP or domain name.
 
-```python
-from backend.app.db.init_database import backup_database
+## Docker Compose 快速启动
 
-# 创建数据库备份
-backup_path = backup_database()
-print(f"备份文件路径: {backup_path}")
+### 1. 拉取代码
+
+```bash
+git clone https://github.com/JiugeLi/jiugeapi.git
+cd jiugeapi
 ```
 
-## 性能优化
+### 2. 按需登录 GitHub Container Registry
 
-### 索引
-- providers: type, app_type, enabled, priority
-- request_logs: provider, model, created_at, status
-- usage_daily_rollups: date, provider
+GitHub Actions 会自动构建并推送镜像：
 
-### 分区建议
-对于高流量场景，request_logs 可以按日期分区：
-```sql
--- 按月分表
-CREATE TABLE request_logs_2025_01 (...);
-CREATE TABLE request_logs_2025_02 (...);
+```text
+ghcr.io/jiugeli/jiugeapi:master
 ```
 
-## 备份策略
+如果镜像是公开包，可以跳过登录。如果拉取镜像时报权限错误，请创建一个带 `read:packages` 权限的 GitHub token，然后执行：
 
-```python
-# 自动备份
-import shutil
-from datetime import datetime
+```bash
+echo "YOUR_GITHUB_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
+```
 
-backup_name = f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
-shutil.copy2('api_gateway.db', f'backups/{backup_name}')
+### 3. 启动 SoloAPI
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+启动后访问：
+
+```text
+管理后台:   http://localhost:8000/admin/login
+接口文档:   http://localhost:8000/docs
+健康检查:   http://localhost:8000/health
+```
+
+如果部署在服务器上，请把 `localhost` 换成服务器 IP 或域名。
+
+## Common Commands / 常用命令
+
+Check container status / 查看容器状态：
+
+```bash
+docker compose ps
+```
+
+View logs / 查看日志：
+
+```bash
+docker compose logs -f --tail=100
+```
+
+Stop SoloAPI / 停止 SoloAPI：
+
+```bash
+docker compose down
+```
+
+Upgrade to the latest GitHub Actions image / 升级到 GitHub Actions 构建的最新镜像：
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Restart after changing environment variables / 修改环境变量后重启：
+
+```bash
+docker compose up -d
+```
+
+## Configuration / 配置
+
+`docker-compose.yml` uses the GHCR image by default and exposes container port `8000`.
+
+`docker-compose.yml` 默认使用 GHCR 镜像，并暴露容器内的 `8000` 端口。
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `JIUGEAPI_IMAGE` | `ghcr.io/jiugeli/jiugeapi:master` | Docker image to run |
+| `JIUGEAPI_PULL_POLICY` | `always` | Image pull policy |
+| `JIUGEAPI_PORT` | `8000` | Host port mapped to container port `8000` |
+| `LOG_LEVEL` | `INFO` | Log level |
+| `REQUIRE_AUTH` | `false` | Whether gateway API key auth is required |
+| `RATE_LIMIT_ENABLED` | `true` | Whether rate limiting is enabled |
+
+Note: the Docker Compose environment variable names are kept as `JIUGEAPI_*` for compatibility with existing deployments. They can be renamed in a future breaking release.
+
+说明：Docker Compose 环境变量名暂时保留为 `JIUGEAPI_*`，用于兼容已有部署。后续如做破坏性版本升级，可以再统一迁移为 SoloAPI 命名。
+
+Example: run on port `18000`.
+
+示例：改用 `18000` 端口启动。
+
+```bash
+JIUGEAPI_PORT=18000 docker compose up -d
+```
+
+Then open / 然后访问：
+
+```text
+http://localhost:18000/admin/login
+```
+
+On Windows PowerShell:
+
+Windows PowerShell 写法：
+
+```powershell
+$env:JIUGEAPI_PORT = "18000"
+docker compose up -d
+```
+
+## Data Persistence / 数据持久化
+
+The SQLite database is stored in the Docker named volume `jiugeapi_data`:
+
+SQLite 数据库保存在 Docker named volume `jiugeapi_data` 中：
+
+```text
+Container path / 容器路径: /app/data/api_gateway.db
+Volume name / 卷名称:      jiugeapi_data
+```
+
+The admin UI includes database upload, download, backup, and restore tools.
+
+管理后台已提供数据库上传、下载、备份和还原功能。
+
+```text
+System Settings -> Database Backup
+系统设置 -> 数据备份
+```
+
+You can also create a backup from the command line:
+
+也可以用命令行备份：
+
+```bash
+docker compose exec jiugeapi-gateway sqlite3 /app/data/api_gateway.db ".backup /app/data/backup.db"
+```
+
+## Local Image Build / 本地构建镜像
+
+Daily deployment should use the GitHub Actions image from GHCR. If you really need to build locally:
+
+日常部署建议直接使用 GHCR 上由 GitHub Actions 构建的镜像。如果确实需要在本机自行构建：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+This builds and runs:
+
+这会构建并运行：
+
+```text
+jiugeapi-gateway:local
+```
+
+## Development / 开发
+
+Backend:
+
+```bash
+cd backend
+uv sync --locked
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## CI And Images / CI 与镜像
+
+Pushes to `master` run GitHub Actions:
+
+推送到 `master` 会触发 GitHub Actions：
+
+- Backend schema/test check
+- Frontend build
+- Repository hygiene check
+- Multi-architecture Docker build and push to GHCR
+
+The default deployment image is:
+
+默认部署镜像：
+
+```text
+ghcr.io/jiugeli/jiugeapi:master
 ```
 
 ## License
 
-基于 CC Switch 开源项目设计
+This project is based on the original CC Switch database design ideas and extends them for a self-hosted API gateway workflow.
+
+本项目基于 CC Switch 的数据库设计思路，并扩展为适合自托管 API 网关的完整工作流。
