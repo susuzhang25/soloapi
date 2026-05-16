@@ -439,20 +439,37 @@ async def get_stats(
 
 @router.get("/health")
 async def get_health() -> dict:
-    failover = get_failover_manager()
-    pool = get_pool()
-    providers = await pool.get_all_providers()
-    states = failover.get_all_states()
+    """Return rich health status for every provider.
 
-    result = []
-    for p in providers:
-        result.append({
-            "id": p.id,
-            "name": p.name,
-            "is_enabled": p.is_enabled,
-            "circuit_state": states.get(p.id, "closed"),
-        })
-    return {"providers": result}
+    Each entry includes:
+    - ``status``: ok | degraded | open | no_keys | disabled
+    - ``circuit_breaker``: state, consecutive_failures, recovery_remaining_s
+    - ``keys``: total / available / in_cooldown counts
+    - ``last_probe``: last background probe result from provider_health table
+    """
+    from app.services.provider_health_service import get_provider_health_service
+    try:
+        svc = get_provider_health_service()
+        providers = await svc.get_health_snapshot()
+    except RuntimeError:
+        # Fallback if service not yet initialised (e.g. during tests)
+        failover = get_failover_manager()
+        pool = get_pool()
+        raw = await pool.get_all_providers()
+        states = failover.get_all_states()
+        providers = [
+            {
+                "id": p.id,
+                "name": p.name,
+                "is_enabled": p.is_enabled,
+                "status": "open" if states.get(p.id) == "open" else "ok",
+                "circuit_breaker": {"state": states.get(p.id, "closed")},
+                "keys": {"total": 0, "available": 0, "in_cooldown": 0},
+                "last_probe": None,
+            }
+            for p in raw
+        ]
+    return {"providers": providers}
 
 
 @router.post("/reload")

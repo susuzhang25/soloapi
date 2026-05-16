@@ -14,8 +14,9 @@ import {
   ServerCog,
   Trash2,
   X,
+  ShieldOff,
 } from 'lucide-vue-next'
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Badge } from '@/components/ui/badge'
@@ -55,9 +56,11 @@ import {
   createProvider,
   deleteProvider,
   deleteProviderKey,
+  getProviderHealth,
   listProviderKeys,
   listProviders,
   reloadProviders,
+  resetCircuitBreakers,
   revealProviderKey,
   testProvider,
   toProviderFormValues,
@@ -66,6 +69,7 @@ import {
   updateProvider,
   type ProviderCategory,
   type ProviderFormValues,
+  type ProviderHealthEntry,
   type ProviderKeyRecord,
   type ProviderRecord,
   type ProviderType,
@@ -83,6 +87,31 @@ const dialogTab = ref<'info' | 'keys'>('info')
 const isSubmitting = ref(false)
 const isLoading = ref(false)
 const actionProviderId = ref<string | null>(null)
+
+// ── Health status ─────────────────────────────────────────────────────────────
+const healthMap = ref<Record<string, ProviderHealthEntry>>({})
+let healthTimer: ReturnType<typeof setInterval> | null = null
+
+async function fetchHealth() {
+  try {
+    const resp = await getProviderHealth(connection.value)
+    const map: Record<string, ProviderHealthEntry> = {}
+    for (const entry of resp.providers) map[entry.id] = entry
+    healthMap.value = map
+  } catch {
+    // Health is best-effort; don't surface errors here
+  }
+}
+
+function startHealthPolling() {
+  fetchHealth()
+  if (healthTimer) clearInterval(healthTimer)
+  healthTimer = setInterval(fetchHealth, 15_000)
+}
+
+function stopHealthPolling() {
+  if (healthTimer) { clearInterval(healthTimer); healthTimer = null }
+}
 
 // ── Delete confirm dialogs ────────────────────────────────────────────────────
 const deleteProviderTarget = ref<ProviderRecord | null>(null)
@@ -395,6 +424,19 @@ async function handleReload() {
   }
 }
 
+async function handleResetCircuitBreakers() {
+  actionProviderId.value = 'reset-cb'
+  feedback.value = null
+  try {
+    const result = await resetCircuitBreakers(connection.value)
+    setFeedback('success', t('providers.circuitBreakerReset', { count: result.reset?.length ?? 0 }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('providers.circuitBreakerResetFailed'))
+  } finally {
+    actionProviderId.value = null
+  }
+}
+
 async function handleToggle(provider: ProviderRecord, nextValue: boolean) {
   actionProviderId.value = provider.id
   feedback.value = null
@@ -434,6 +476,8 @@ async function confirmDeleteProvider() {
 }
 
 fetchProviders()
+onMounted(startHealthPolling)
+onUnmounted(stopHealthPolling)
 </script>
 
 <template>
@@ -476,6 +520,17 @@ fetchProviders()
                 <LoaderCircle v-if="actionProviderId === 'reload'" class="mr-2 size-4 animate-spin" />
                 <ServerCog v-else class="mr-2 size-4" />
                 {{ t('providers.reload') }}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="actionProviderId === 'reset-cb'"
+                :title="t('providers.circuitBreakerResetHint')"
+                @click="handleResetCircuitBreakers"
+              >
+                <LoaderCircle v-if="actionProviderId === 'reset-cb'" class="mr-2 size-4 animate-spin" />
+                <ShieldOff v-else class="mr-2 size-4" />
+                {{ t('providers.circuitBreakerResetBtn') }}
               </Button>
               <Button @click="openCreateDialog">
                 <Plus class="mr-2 size-4" />
@@ -528,6 +583,7 @@ fetchProviders()
                   <TableHead>{{ t('providers.supportedModels') }}</TableHead>
                   <TableHead>{{ t('common.weight') }}</TableHead>
                   <TableHead>{{ t('common.failover') }}</TableHead>
+                  <TableHead>{{ t('common.status') }}</TableHead>
                   <TableHead>{{ t('common.enabled') }}</TableHead>
                   <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
                 </TableRow>
@@ -574,6 +630,49 @@ fetchProviders()
                     <Badge :variant="provider.in_failover_queue ? 'default' : 'secondary'">
                       {{ provider.in_failover_queue ? t('providers.inPool') : t('providers.excluded') }}
                     </Badge>
+                  </TableCell>
+                  <TableCell class="align-top">
+                    <!-- Health status badge -->
+                    <template v-if="healthMap[provider.id]">
+                      <span
+                        :class="[
+                          'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium',
+                          healthMap[provider.id].status === 'ok'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : healthMap[provider.id].status === 'degraded'
+                              ? 'bg-amber-100 text-amber-700'
+                              : healthMap[provider.id].status === 'open'
+                                ? 'bg-rose-100 text-rose-700'
+                                : healthMap[provider.id].status === 'no_keys'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-slate-100 text-slate-500',
+                        ]"
+                        :title="healthMap[provider.id].status === 'open'
+                          ? `熔断中，${healthMap[provider.id].circuit_breaker.recovery_remaining_s ?? '?'}s 后自动探测`
+                          : healthMap[provider.id].status === 'no_keys'
+                            ? `所有 Key 冷却中 (${healthMap[provider.id].keys.in_cooldown}/${healthMap[provider.id].keys.total})`
+                            : healthMap[provider.id].status === 'degraded'
+                              ? `${healthMap[provider.id].keys.in_cooldown} 个 Key 冷却中`
+                              : ''"
+                      >
+                        <span
+                          :class="[
+                            'size-1.5 rounded-full',
+                            healthMap[provider.id].status === 'ok' ? 'bg-emerald-500' :
+                            healthMap[provider.id].status === 'degraded' ? 'bg-amber-500' :
+                            'bg-rose-500',
+                          ]"
+                        />
+                        {{
+                          healthMap[provider.id].status === 'ok' ? t('common.active') :
+                          healthMap[provider.id].status === 'degraded' ? t('providers.healthDegraded') :
+                          healthMap[provider.id].status === 'open' ? t('providers.healthOpen') :
+                          healthMap[provider.id].status === 'no_keys' ? t('providers.healthNoKeys') :
+                          t('common.unknown')
+                        }}
+                      </span>
+                    </template>
+                    <span v-else class="text-xs text-muted-foreground">—</span>
                   </TableCell>
                   <TableCell class="align-top">
                     <Switch

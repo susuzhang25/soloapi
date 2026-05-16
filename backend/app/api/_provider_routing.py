@@ -36,22 +36,27 @@ PROTOCOL_GEMINI = "gemini"
 # ── Cooldown policy ──────────────────────────────────────────────────────────
 #
 # Different upstream errors deserve different cooldowns:
-# - 401/403/404 are configuration problems that won't fix themselves; cool the
-#   key down for a long time so we don't keep burning attempts on it.
+# - 401/403 are auth failures — the key is wrong, cool it down for a long time.
+# - 404 is "resource not found" — usually a bad model name in the provider
+#   config, NOT a bad key. Use a short cooldown so the key isn't locked out
+#   for 10 minutes just because the model mapping is wrong.
 # - 429 means "slow down"; a short cooldown is enough.
 # - 5xx / network errors are likely transient.
 #
 # The cooldown is applied at the key level, so a flapping provider key won't
 # be retried for that many seconds; ``key_pool_service.pick_key`` then skips
 # it automatically.
-KEY_COOLDOWN_AUTH_FAILURE = 600       # 10 min
-KEY_COOLDOWN_RATE_LIMIT = 30          # 30 s
-KEY_COOLDOWN_TRANSIENT = 60           # 1 min
+KEY_COOLDOWN_AUTH_FAILURE = 600       # 10 min  (401, 403)
+KEY_COOLDOWN_NOT_FOUND = 60           # 1 min   (404 — bad model name, not bad key)
+KEY_COOLDOWN_RATE_LIMIT = 30          # 30 s    (429)
+KEY_COOLDOWN_TRANSIENT = 60           # 1 min   (5xx, network)
 
 
 def cooldown_for_status(status_code: int) -> int:
-    if status_code in (401, 403, 404):
+    if status_code in (401, 403):
         return KEY_COOLDOWN_AUTH_FAILURE
+    if status_code == 404:
+        return KEY_COOLDOWN_NOT_FOUND
     if status_code == 429:
         return KEY_COOLDOWN_RATE_LIMIT
     return KEY_COOLDOWN_TRANSIENT

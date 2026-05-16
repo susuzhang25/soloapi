@@ -27,6 +27,7 @@ from app.services.key_pool_service import init_key_pool_service
 from app.services.metrics_service import get_metrics_service, init_metrics_service
 from app.services.model_mapping_service import init_model_mapping_service
 from app.services.model_pool import init_model_pool
+from app.services.provider_health_service import init_provider_health_service
 from app.services.provider_pool import init_pool
 from app.services.quota_service import init_quota_service
 from app.services.rollup_service import run_rollup_loop
@@ -127,6 +128,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Initialize Model Pool (new architecture)
     await init_model_pool()
 
+    # Start provider health monitoring (probes OPEN circuit breakers every 30s)
+    health_svc = init_provider_health_service(probe_interval=30)
+    health_svc.start()
+
     # FastAPI application setup.
     tasks = [
         asyncio.create_task(session_svc.run_cleanup_loop(), name="session_cleanup"),
@@ -140,6 +145,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+
+    health_svc.stop()
 
     try:
         await get_metrics_service().stop()

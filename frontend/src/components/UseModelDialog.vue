@@ -53,8 +53,20 @@ const selectedKey = computed(() => props.keys.find((k) => k.id === selectedKeyId
 const apiKey = computed(() => selectedKey.value?.key_value || 'sk-solo-xxx')
 
 const apiBaseUrl = computed(() => {
-  const base = adminBaseUrl.value.trim().replace(/\/+$/, '') || window.location.origin
-  return base
+  const stored = adminBaseUrl.value.trim().replace(/\/+$/, '')
+  if (stored) return stored
+
+  // In development the frontend runs on :5173 (Vite) while the backend is on
+  // :8000. window.location.origin would give the Vite port, which is wrong for
+  // API clients — they need to talk directly to the backend.
+  // In production both are served from the same origin, so origin is correct.
+  const origin = window.location.origin
+  const devPort = '5173'
+  const backendPort = '8000'
+  if (origin.includes(`:${devPort}`)) {
+    return origin.replace(`:${devPort}`, `:${backendPort}`)
+  }
+  return origin
 })
 
 const openaiBaseUrl = computed(() => `${apiBaseUrl.value}/v1`)

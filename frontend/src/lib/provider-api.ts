@@ -241,6 +241,13 @@ export async function reloadProviders(config: AdminConnectionConfig) {
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function resetCircuitBreakers(config: AdminConnectionConfig): Promise<{ reset: string[] }> {
+  try {
+    const r = await apiClient(config).post<{ reset: string[] }>('/admin/circuit-breakers/reset')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 // ── Provider Keys ─────────────────────────────────────────────────────────────
 
 export async function listProviderKeys(config: AdminConnectionConfig, providerId: string): Promise<ProviderKeyRecord[]> {
@@ -285,6 +292,55 @@ export async function testProvider(config: AdminConnectionConfig, providerId: st
       null,
       { params: model ? { model } : {} },
     )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+// ── Provider health ───────────────────────────────────────────────────────────
+
+export type ProviderStatus = 'ok' | 'degraded' | 'open' | 'no_keys' | 'disabled' | 'unknown'
+
+export interface ProviderCircuitBreaker {
+  state: 'closed' | 'open' | 'half_open'
+  consecutive_failures: number
+  recovery_remaining_s: number | null
+  last_failure_ago_s: number | null
+  last_success_ago_s: number | null
+}
+
+export interface ProviderKeyStats {
+  total: number
+  available: number
+  in_cooldown: number
+}
+
+export interface ProviderLastProbe {
+  is_healthy: boolean | null
+  status: string
+  last_check_at: number | null
+  last_success_at: number | null
+  last_failure_at: number | null
+  avg_response_time_ms: number | null
+  consecutive_failures: number
+}
+
+export interface ProviderHealthEntry {
+  id: string
+  name: string
+  is_enabled: boolean
+  status: ProviderStatus
+  circuit_breaker: ProviderCircuitBreaker
+  keys: ProviderKeyStats
+  last_probe: ProviderLastProbe | null
+}
+
+export interface ProviderHealthResponse {
+  providers: ProviderHealthEntry[]
+}
+
+export async function getProviderHealth(config: AdminConnectionConfig): Promise<ProviderHealthResponse> {
+  try {
+    const r = await apiClient(config).get<ProviderHealthResponse>('/admin/health')
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
