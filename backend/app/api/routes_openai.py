@@ -50,7 +50,22 @@ def _build_request_body(ctx: AttemptContext, body: dict) -> dict:
 def _adapt_response(response_data: dict, endpoint_protocol: str) -> dict:
     if endpoint_protocol == PROTOCOL_ANTHROPIC:
         return OpenAIAdapter.from_anthropic(response_data)
+    # Some reasoning models (e.g. kimi-k2.5) return content=null with a
+    # separate "reasoning" / "reasoning_content" field. Clients that only
+    # read "content" would see an empty response. Merge reasoning into
+    # content so standard OpenAI clients work correctly.
+    _merge_reasoning_into_content(response_data)
     return response_data
+
+
+def _merge_reasoning_into_content(data: dict) -> None:
+    """Promote reasoning text to content when content is null/empty."""
+    for choice in data.get("choices") or []:
+        msg = choice.get("message") or {}
+        content = msg.get("content")
+        reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
+        if not content and reasoning:
+            msg["content"] = reasoning
 
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
@@ -279,6 +294,22 @@ async def _forward_stream(
                 yield chunk
         else:
             async for line in relay():
+                # For reasoning models (e.g. kimi-k2.5), the delta may carry
+                # "reasoning" instead of "content". Promote it so standard
+                # clients that only read delta.content see the output.
+                if line.startswith("data: ") and line[6:].strip() not in ("", "[DONE]"):
+                    try:
+                        chunk = json.loads(line[6:])
+                        for choice in chunk.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            if not delta.get("content") and (
+                                delta.get("reasoning") or delta.get("reasoning_content")
+                            ):
+                                delta["content"] = delta.get("reasoning") or delta.get("reasoning_content")
+                        yield f"data: {json.dumps(chunk)}\n"
+                        continue
+                    except (json.JSONDecodeError, Exception):
+                        pass
                 yield f"{line}\n"
 
     if responses_original is not None:

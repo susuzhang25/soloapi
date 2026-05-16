@@ -70,8 +70,21 @@ def _adapt_response(response_data: dict, endpoint_protocol: str) -> dict:
     # when called via the Messages endpoint, so we treat the response shape as
     # the source of truth and convert defensively.
     if endpoint_protocol == PROTOCOL_OPENAI or "choices" in response_data:
+        # Promote reasoning to content before converting so the Anthropic
+        # response carries the actual text (handles kimi-k2.5 etc.).
+        _merge_reasoning_into_content(response_data)
         return AnthropicAdapter.from_openai(response_data)
     return _normalize_anthropic_response(response_data)
+
+
+def _merge_reasoning_into_content(data: dict) -> None:
+    """Promote reasoning text to content when content is null/empty."""
+    for choice in data.get("choices") or []:
+        msg = choice.get("message") or {}
+        content = msg.get("content")
+        reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
+        if not content and reasoning:
+            msg["content"] = reasoning
 
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
