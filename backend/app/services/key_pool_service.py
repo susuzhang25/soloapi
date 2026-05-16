@@ -42,24 +42,35 @@ class KeyPoolService:
     # Internal implementation note.
 
     async def reload(self) -> None:
-        """reload helper."""
+        """Rebuild the in-memory key pool from ``provider_keys`` + ``providers.api_key``.
+
+        Every provider whose ``api_key`` column is set gets a synthetic slot so
+        that the cooldown mechanism works even when no explicit ``provider_keys``
+        rows exist.  Explicit pool keys always take precedence over the synthetic
+        slot (they are listed first).
+        """
+        from app.models.provider import Provider
+
         async with get_session() as session:
-            stmt = select(ProviderKey).where(ProviderKey.is_active == True)  # noqa: E712
-            result = await session.exec(stmt)
-            rows = result.all()
+            pool_keys_result = await session.exec(
+                select(ProviderKey).where(ProviderKey.is_active == True)  # noqa: E712
+            )
+            pool_keys = pool_keys_result.all()
+
+            providers_result = await session.exec(select(Provider).where(Provider.is_enabled == True))  # noqa: E712
+            providers = providers_result.all()
 
         now_mono = time.monotonic()
         now_ts = time.time()
         new_slots: dict[str, list[_KeySlot]] = {}
 
-        for pk in rows:
+        # 1. Explicit pool keys (from provider_keys table)
+        pool_key_providers: set[str] = set()
+        for pk in pool_keys:
             pid = pk.provider_id
+            pool_key_providers.add(pid)
             db_cooldown = pk.cooldown_until or 0
-            if db_cooldown and db_cooldown > now_ts:
-                mono_until = now_mono + (db_cooldown - now_ts)
-            else:
-                mono_until = 0.0
-
+            mono_until = now_mono + (db_cooldown - now_ts) if db_cooldown and db_cooldown > now_ts else 0.0
             slot = _KeySlot(
                 key_id=pk.id,
                 api_key=pk.api_key,
@@ -67,6 +78,27 @@ class KeyPoolService:
                 cooldown_until=mono_until,
             )
             new_slots.setdefault(pid, []).append(slot)
+
+        # 2. Synthetic slot for providers that only have provider.api_key
+        for p in providers:
+            if p.api_key and p.id not in pool_key_providers:
+                # Use a synthetic key_id so mark_error/mark_success can find it.
+                synthetic_id = f"__builtin__{p.id}"
+                # Preserve existing cooldown from the current pool if present.
+                existing_cooldown = 0.0
+                async with self._lock:
+                    for slot in self._slots.get(p.id, []):
+                        if slot.key_id == synthetic_id:
+                            existing_cooldown = slot.cooldown_until
+                            break
+                new_slots.setdefault(p.id, []).append(
+                    _KeySlot(
+                        key_id=synthetic_id,
+                        api_key=p.api_key,
+                        is_active=True,
+                        cooldown_until=existing_cooldown,
+                    )
+                )
 
         async with self._lock:
             self._slots = new_slots
@@ -111,6 +143,7 @@ class KeyPoolService:
                     slot.cooldown_until = 0.0
                     break
 
+        # Only persist to DB for real provider_keys rows.
         try:
             async with get_session() as session:
                 stmt = select(ProviderKey).where(
@@ -155,6 +188,7 @@ class KeyPoolService:
             error=error[:100],
         )
 
+        # Only persist to DB for real provider_keys rows (not synthetic slots).
         try:
             async with get_session() as session:
                 stmt = select(ProviderKey).where(
@@ -175,6 +209,21 @@ class KeyPoolService:
             pass
 
     # Internal implementation note.
+
+    async def get_slot_summary(self, provider_id: str) -> dict[str, int]:
+        """Return ``{total, available, in_cooldown}`` from in-memory slots.
+
+        Includes both explicit pool keys and the synthetic slot for
+        ``provider.api_key``. Used by the health monitoring service.
+        """
+        async with self._lock:
+            slots = self._slots.get(provider_id, [])
+            if not slots:
+                return {"total": 0, "available": 0, "in_cooldown": 0}
+            now = time.monotonic()
+            total = len(slots)
+            in_cooldown = sum(1 for s in slots if not s.is_available(now))
+            return {"total": total, "available": total - in_cooldown, "in_cooldown": in_cooldown}
 
     async def list_keys(self, provider_id: Optional[str] = None) -> list[ProviderKey]:
         async with get_session() as session:

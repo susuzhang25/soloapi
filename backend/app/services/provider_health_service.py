@@ -250,7 +250,7 @@ class ProviderHealthService:
             ph = health_by_id.get(p.id)
 
             # Key pool summary
-            key_summary = await self._key_summary(p.id, key_svc)
+            key_summary = await self._key_summary(p.id, key_svc, p)
 
             # Derive a single top-level status for the frontend to colour-code:
             # "ok"       — circuit closed, keys available
@@ -290,20 +290,12 @@ class ProviderHealthService:
         return result
 
     @staticmethod
-    async def _key_summary(provider_id: str, key_svc) -> dict[str, int]:
-        """Return ``{total, available, in_cooldown}`` for a provider's key pool."""
+    async def _key_summary(provider_id: str, key_svc, provider: "Provider") -> dict[str, int]:
+        """Return ``{total, available, in_cooldown}`` from the key pool's in-memory slots."""
         if key_svc is None:
             return {"total": 0, "available": 0, "in_cooldown": 0}
         try:
-            keys = await key_svc.list_keys(provider_id=provider_id)
-            total = len(keys)
-            now_ts = int(time.time())
-            in_cooldown = sum(
-                1 for k in keys
-                if k.in_cooldown and k.cooldown_until and k.cooldown_until > now_ts
-            )
-            available = total - in_cooldown
-            return {"total": total, "available": available, "in_cooldown": in_cooldown}
+            return await key_svc.get_slot_summary(provider_id)
         except Exception:
             return {"total": 0, "available": 0, "in_cooldown": 0}
 
