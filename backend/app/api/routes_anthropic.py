@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.adapters.anthropic_adapter import AnthropicAdapter
+from app.api.url_helpers import anthropic_messages_url, openai_chat_completions_url
 from app.core.auth import Principal, verify_gateway_key
 from app.core.logger import get_logger
 from app.core.rate_limit import get_client_key, get_rate_limit_manager
@@ -59,19 +60,19 @@ def get_protocol_url(endpoint: ProviderEndpoint, client_protocol: str) -> Option
     """
     # 优先同协议
     if client_protocol == "anthropic" and endpoint.anthropic_url:
-        return (f"{endpoint.anthropic_url}/v1/messages", "anthropic")
+        return (anthropic_messages_url(endpoint.anthropic_url), "anthropic")
     
     if client_protocol == "openai" and endpoint.openai_url:
-        return (f"{endpoint.openai_url}/v1/chat/completions", "openai")
+        return (openai_chat_completions_url(endpoint.openai_url), "openai")
     
     # 协议转换（如果需要）
     if client_protocol == "anthropic" and endpoint.openai_url:
         # Anthropic -> OpenAI
-        return (f"{endpoint.openai_url}/v1/chat/completions", "openai")
+        return (openai_chat_completions_url(endpoint.openai_url), "openai")
     
     if client_protocol == "openai" and endpoint.anthropic_url:
         # OpenAI -> Anthropic
-        return (f"{endpoint.anthropic_url}/v1/messages", "anthropic")
+        return (anthropic_messages_url(endpoint.anthropic_url), "anthropic")
     
     return None
 
@@ -150,7 +151,7 @@ async def execute_stream(
     # 发送请求
     headers = build_headers(endpoint, endpoint_protocol)
     
-    async with httpx.AsyncClient(timeout=300) as client:
+    async with httpx.AsyncClient(timeout=300, trust_env=False) as client:
         try:
             async with client.stream("POST", url, headers=headers, json=request_body) as resp:
                 # Check status before streaming
@@ -208,7 +209,7 @@ async def execute_sync(
     headers = build_headers(endpoint, endpoint_protocol)
     
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
             resp = await client.post(url, headers=headers, json=request_body)
             
             if resp.status_code == 429:

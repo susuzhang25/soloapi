@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.adapters.gemini_adapter import GeminiAdapter
+from app.api.url_helpers import openai_chat_completions_url
 from app.core.auth import Principal, verify_gateway_key
 from app.core.logger import get_logger
 from app.core.rate_limit import get_client_key, get_rate_limit_manager
@@ -31,7 +32,7 @@ def get_protocol_url(endpoint: ProviderEndpoint, client_protocol: str) -> Option
     if client_protocol == "gemini" and endpoint.gemini_url:
         return (f"{endpoint.gemini_url}", "gemini")
     if client_protocol == "gemini" and endpoint.openai_url:
-        return (f"{endpoint.openai_url}/v1/chat/completions", "openai")
+        return (openai_chat_completions_url(endpoint.openai_url), "openai")
     return None
 
 
@@ -57,7 +58,7 @@ async def execute_stream(
     request_body["model"] = endpoint.provider_model
     headers = build_headers(endpoint, endpoint_protocol)
     
-    async with httpx.AsyncClient(timeout=300) as client:
+    async with httpx.AsyncClient(timeout=300, trust_env=False) as client:
         async with client.stream("POST", url, headers=headers, json=request_body) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
@@ -77,7 +78,7 @@ async def execute_sync(
     request_body["model"] = endpoint.provider_model
     headers = build_headers(endpoint, endpoint_protocol)
     
-    async with httpx.AsyncClient(timeout=120) as client:
+    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
         resp = await client.post(url, headers=headers, json=request_body)
         resp.raise_for_status()
         return resp.json()

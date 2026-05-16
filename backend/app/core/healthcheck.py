@@ -25,7 +25,7 @@ async def _check_provider(provider_id: str, base_url: str, api_key: str, timeout
     ]
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
         for url in probe_urls:
             try:
                 resp = await client.get(url, headers=headers)

@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.url_helpers import openai_chat_completions_url
 from app.api.routes_auth import verify_admin_session
 from app.core.config import get_settings
 from app.core.failover import get_failover_manager
@@ -166,24 +167,33 @@ async def create_provider(
         existing_pricing = (await session.execute(stmt)).first()
         
         if not existing_pricing:
-            # Create default pricing
-            pricing = ModelPricing(
-                model_id=platform_model,
-                display_name=provider_model,  # Use original casing for display
-                input_cost_per_million="0",
-                output_cost_per_million="0",
-                cache_read_cost_per_million="0",
-                cache_creation_cost_per_million="0",
-                context_length=None,
-                max_output_tokens=None,
-                supports_streaming=True,
-                supports_vision=False,
-                supports_function_calling=False,
-                supports_json_mode=False,
-                is_active=True,
-                updated_at=now,
-            )
-            session.add(pricing)
+            await session.execute(text(
+                """INSERT INTO model_pricing
+                (id, provider_id, model_id, display_name, input_cost_per_million, output_cost_per_million,
+                 cache_read_cost_per_million, cache_creation_cost_per_million,
+                 context_length, max_output_tokens, supports_streaming, supports_vision,
+                 supports_function_calling, supports_json_mode, is_active, updated_at)
+                VALUES (:id, :provider_id, :model_id, :display_name, :input_cost, :output_cost,
+                        :cache_read, :cache_create, :context_length, :max_output_tokens,
+                        :streaming, :vision, :function_call, :json_mode, :active, :updated)"""
+            ), {
+                "id": str(uuid.uuid4()),
+                "provider_id": provider_id,
+                "model_id": platform_model,
+                "display_name": provider_model,
+                "input_cost": "0",
+                "output_cost": "0",
+                "cache_read": "0",
+                "cache_create": "0",
+                "context_length": None,
+                "max_output_tokens": None,
+                "streaming": 1,
+                "vision": 0,
+                "function_call": 0,
+                "json_mode": 0,
+                "active": 1,
+                "updated": now,
+            })
             created_pricings.append(platform_model)
     
     # Commit all mappings and pricings
@@ -267,24 +277,33 @@ async def update_provider(
             existing_pricing = (await session.execute(stmt)).first()
             
             if not existing_pricing:
-                # Create default pricing
-                pricing = ModelPricing(
-                    model_id=platform_model,
-                    display_name=provider_model,
-                    input_cost_per_million="0",
-                    output_cost_per_million="0",
-                    cache_read_cost_per_million="0",
-                    cache_creation_cost_per_million="0",
-                    context_length=None,
-                    max_output_tokens=None,
-                    supports_streaming=True,
-                    supports_vision=False,
-                    supports_function_calling=False,
-                    supports_json_mode=False,
-                    is_active=True,
-                    updated_at=now,
-                )
-                session.add(pricing)
+                await session.execute(text(
+                    """INSERT INTO model_pricing
+                    (id, provider_id, model_id, display_name, input_cost_per_million, output_cost_per_million,
+                     cache_read_cost_per_million, cache_creation_cost_per_million,
+                     context_length, max_output_tokens, supports_streaming, supports_vision,
+                     supports_function_calling, supports_json_mode, is_active, updated_at)
+                    VALUES (:id, :provider_id, :model_id, :display_name, :input_cost, :output_cost,
+                            :cache_read, :cache_create, :context_length, :max_output_tokens,
+                            :streaming, :vision, :function_call, :json_mode, :active, :updated)"""
+                ), {
+                    "id": str(uuid.uuid4()),
+                    "provider_id": provider_id,
+                    "model_id": platform_model,
+                    "display_name": provider_model,
+                    "input_cost": "0",
+                    "output_cost": "0",
+                    "cache_read": "0",
+                    "cache_create": "0",
+                    "context_length": None,
+                    "max_output_tokens": None,
+                    "streaming": 1,
+                    "vision": 0,
+                    "function_call": 0,
+                    "json_mode": 0,
+                    "active": 1,
+                    "updated": now,
+                })
                 created_pricings.append(platform_model)
         
         # Commit all new mappings and pricings
@@ -317,6 +336,7 @@ async def delete_provider(
         "request_logs",
         "provider_health",
         "provider_model_health",
+        "model_pricing",
     ):
         await session.execute(text(f"DELETE FROM {table} WHERE provider_id = :provider_id"), {"provider_id": provider_id})
     await session.delete(provider)
@@ -376,7 +396,7 @@ async def test_provider(
     if not api_key:
         raise HTTPException(status_code=400, detail="No API key configured")
 
-    base_url = (provider.base_url or "https://api.openai.com/v1").rstrip("/")
+    url = openai_chat_completions_url(provider.base_url or "https://api.openai.com/v1")
     headers = {provider.api_key_header or "Authorization": f"Bearer {api_key}"}
 
     payload = {
@@ -388,8 +408,8 @@ async def test_provider(
 
     start = time.time()
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(f"{base_url}/chat/completions", json=payload, headers=headers)
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+            resp = await client.post(url, json=payload, headers=headers)
         latency_ms = int((time.time() - start) * 1000)
         ok = resp.status_code < 400
         body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
