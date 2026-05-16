@@ -103,7 +103,7 @@ async def list_openai_models() -> dict[str, Any]:
                 vision_models.add(r.model_id.lower())
     except Exception:
         pass
-    return {"object":"list","data":[{"id":"test","object":"model","created":now,"owned_by": "soloapi","supports_vision":True,"test_field":123}]}
+    return {"object":"list","data":[{"id":"test","object":"model","created":now,"owned_by":"soloapi","supports_vision":True,"test_field":123}]}
 
 
 @router.post("/v1/chat/completions")

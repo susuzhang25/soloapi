@@ -1,4 +1,4 @@
-"""Anthropic-compatible routes - V2 with ModelPool."""
+﻿"""Anthropic-compatible routes - V2 with ModelPool."""
 from __future__ import annotations
 
 import json
@@ -24,7 +24,6 @@ from app.services.model_pool import get_model_pool, ProviderEndpoint
 logger = get_logger(__name__)
 router = APIRouter(tags=["Anthropic"])
 
-# 客户端协议
 CLIENT_PROTOCOL = "anthropic"
 
 
@@ -49,23 +48,20 @@ async def list_anthropic_models() -> dict[str, Any]:
 
 
 def get_protocol_url(endpoint: ProviderEndpoint, client_protocol: str) -> Optional[Tuple[str, str]]:
-    """获取端点URL和协议.
+    """鑾峰彇绔偣URL鍜屽崗璁?
     
     Args:
-        endpoint: 供应商端点
-        client_protocol: 客户端协议
-    
+        endpoint: 渚涘簲鍟嗙鐐?        client_protocol: 瀹㈡埛绔崗璁?    
     Returns:
         (url, endpoint_protocol) or None
     """
-    # 优先同协议
     if client_protocol == "anthropic" and endpoint.anthropic_url:
         return (anthropic_messages_url(endpoint.anthropic_url), "anthropic")
     
     if client_protocol == "openai" and endpoint.openai_url:
         return (openai_chat_completions_url(endpoint.openai_url), "openai")
     
-    # 协议转换（如果需要）
+    # 鍗忚杞崲锛堝鏋滈渶瑕侊級
     if client_protocol == "anthropic" and endpoint.openai_url:
         # Anthropic -> OpenAI
         return (openai_chat_completions_url(endpoint.openai_url), "openai")
@@ -78,20 +74,19 @@ def get_protocol_url(endpoint: ProviderEndpoint, client_protocol: str) -> Option
 
 
 def build_headers(endpoint: ProviderEndpoint, protocol: str) -> dict[str, str]:
-    """构建请求头."""
+    """鏋勫缓璇锋眰澶?"""
     headers = {
         "Content-Type": "application/json",
         **(endpoint.extra_headers or {})
     }
     
-    # 添加认证
+    # 娣诲姞璁よ瘉
     if endpoint.api_key:
         if endpoint.api_key_header == "Authorization":
             headers["Authorization"] = f"Bearer {endpoint.api_key}"
         else:
             headers[endpoint.api_key_header] = endpoint.api_key
     
-    # 协议特定头
     if protocol == "anthropic":
         headers["anthropic-version"] = "2023-06-01"
     
@@ -119,18 +114,15 @@ async def execute_stream(
     endpoint_protocol: str,
     body: dict
 ) -> AsyncGenerator[str, None]:
-    """执行流式请求.
+    """鎵ц娴佸紡璇锋眰.
     
     Args:
-        url: 请求URL
-        endpoint: 供应商端点
-        client_protocol: 客户端协议
-        endpoint_protocol: 端点协议
-        body: 请求体
-    """
+        url: 璇锋眰URL
+        endpoint: 渚涘簲鍟嗙鐐?        client_protocol: 瀹㈡埛绔崗璁?        endpoint_protocol: 绔偣鍗忚
+        body: 璇锋眰浣?    """
     needs_conversion = client_protocol != endpoint_protocol
     
-    # 准备请求体（替换模型名）
+    # 鍑嗗璇锋眰浣擄紙鏇挎崲妯″瀷鍚嶏級
     request_body = AnthropicAdapter.normalize_request(body)
     request_body["model"] = endpoint.provider_model
     
@@ -142,14 +134,13 @@ async def execute_stream(
                 platform_model=body.get("model"),
                 provider_model=endpoint.provider_model)
     
-    # 协议转换
+    # 鍗忚杞崲
     if needs_conversion:
         if client_protocol == "anthropic" and endpoint_protocol == "openai":
             request_body = AnthropicAdapter.to_openai(request_body)
-        # TODO: 支持其他协议转换
+        # TODO: 鏀寔鍏朵粬鍗忚杞崲
     
-    # 发送请求
-    headers = build_headers(endpoint, endpoint_protocol)
+    # 鍙戦€佽姹?    headers = build_headers(endpoint, endpoint_protocol)
     
     async with httpx.AsyncClient(timeout=300, trust_env=False) as client:
         try:
@@ -193,20 +184,18 @@ async def execute_sync(
     endpoint_protocol: str,
     body: dict
 ) -> dict:
-    """执行同步请求."""
+    """鎵ц鍚屾璇锋眰."""
     needs_conversion = client_protocol != endpoint_protocol
     
-    # 准备请求体
-    request_body = AnthropicAdapter.normalize_request(body)
+    # 鍑嗗璇锋眰浣?    request_body = AnthropicAdapter.normalize_request(body)
     request_body["model"] = endpoint.provider_model
     
-    # 协议转换
+    # 鍗忚杞崲
     if needs_conversion:
         if client_protocol == "anthropic" and endpoint_protocol == "openai":
             request_body = AnthropicAdapter.to_openai(request_body)
     
-    # 发送请求
-    headers = build_headers(endpoint, endpoint_protocol)
+    # 鍙戦€佽姹?    headers = build_headers(endpoint, endpoint_protocol)
     
     try:
         async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
@@ -241,7 +230,7 @@ async def execute_sync(
             detail=f"Provider error: {e.response.status_code}"
         )
     
-    # 响应转换
+    # 鍝嶅簲杞崲
     if needs_conversion:
         if client_protocol == "anthropic" and endpoint_protocol == "openai":
             # Convert OpenAI response to Anthropic format
@@ -262,7 +251,7 @@ async def create_message(
     rl = get_rate_limit_manager()
     client_key = get_client_key(request)
     
-    # 解析请求
+    # 瑙ｆ瀽璇锋眰
     body = await request.json()
     
     # Validate required fields
@@ -281,10 +270,9 @@ async def create_message(
                stream=is_stream,
                has_messages="messages" in body)
     
-    # 限流检查
     await rl.check(client_key, is_stream=is_stream)
     
-    # 从内存获取ModelPool
+    # 浠庡唴瀛樿幏鍙朚odelPool
     pool = get_model_pool()
     model_pool = pool.get_pool(platform_model)
     
@@ -294,21 +282,20 @@ async def create_message(
             detail=f"Model not found: {platform_model}"
         )
     
-    # 生成请求ID
+    # 鐢熸垚璇锋眰ID
     request_id = f"msg-{uuid.uuid4().hex[:24]}"
     start = time.monotonic()
     metrics = get_metrics_service()
     
-    # 故障转移：尝试所有可用供应商
+    # 鏁呴殰杞Щ锛氬皾璇曟墍鏈夊彲鐢ㄤ緵搴斿晢
     excluded_providers: List[str] = []
     last_error: Optional[str] = None
     
     while True:
-        # 选择供应商（排除已失败的）
         endpoint = model_pool.select_by_weight_ordered(excluded_providers)
         
         if not endpoint:
-            # 所有供应商都失败了
+            # 鎵€鏈変緵搴斿晢閮藉け璐ヤ簡
             logger.error("all_providers_failed",
                         model=platform_model,
                         tried=excluded_providers,
@@ -324,7 +311,7 @@ async def create_message(
                    provider_model=endpoint.provider_model,
                    attempt=len(excluded_providers)+1)
         
-        # 确定协议URL
+        # 纭畾鍗忚URL
         url_info = get_protocol_url(endpoint, CLIENT_PROTOCOL)
         if not url_info:
             logger.warning("provider_no_protocol",
@@ -335,7 +322,7 @@ async def create_message(
         
         url, endpoint_protocol = url_info
         
-        # 执行请求
+        # 鎵ц璇锋眰
         try:
             if is_stream:
                 stream = execute_stream(
@@ -346,7 +333,7 @@ async def create_message(
                     body=body
                 )
                 
-                # 包装流以支持故障转移
+                # 鍖呰娴佷互鏀寔鏁呴殰杞Щ
                 async def wrapped_stream_with_failover():
                     nonlocal excluded_providers, last_error
                     stream_ok = True
@@ -354,7 +341,7 @@ async def create_message(
                     
                     try:
                         async for line in stream:
-                            # 检查是否是错误事件
+                            # 妫€鏌ユ槸鍚︽槸閿欒浜嬩欢
                             if line.startswith("data: "):
                                 try:
                                     data = json.loads(line[6:])
@@ -362,12 +349,11 @@ async def create_message(
                                         error_info = data.get("error", {})
                                         error_type = error_info.get("type", "")
                                         
-                                        # 速率限制或认证错误时切换到下一个供应商
+                                        # 閫熺巼闄愬埗鎴栬璇侀敊璇椂鍒囨崲鍒颁笅涓€涓緵搴斿晢
                                         if error_type in ["rate_limit_error"] or \
                                            error_info.get("message", "").startswith("Provider error"):
                                             error_occurred = True
                                             last_error = error_info.get("message", "Unknown error")
-                                            # 不yield这个错误，而是尝试下一个供应商
                                             return
                                 except:
                                     pass
@@ -380,10 +366,9 @@ async def create_message(
                         logger.error("stream_error", error=str(e), request_id=request_id)
                     finally:
                         if error_occurred:
-                            # 标记这个供应商失败
                             excluded_providers.append(endpoint.provider_id)
                         
-                        # 记录指标
+                        # 璁板綍鎸囨爣
                         latency_ms = int((time.monotonic() - start) * 1000)
                         metrics.record(RequestLogCreate(
                             request_id=request_id,
@@ -397,9 +382,6 @@ async def create_message(
                             client_ip=client_key,
                         ))
                 
-                # 尝试执行流
-                # 注意：这里需要更复杂的逻辑来支持流的中断和重试
-                # 简化版本：直接返回流，错误时抛出异常
                 return StreamingResponse(
                     wrapped_stream_with_failover(),
                     media_type="text/event-stream",
@@ -410,7 +392,7 @@ async def create_message(
                 )
             
             else:
-                # 同步请求
+                # 鍚屾璇锋眰
                 response = await execute_sync(
                     url=url,
                     endpoint=endpoint,
@@ -419,7 +401,7 @@ async def create_message(
                     body=body
                 )
                 
-                # 成功！记录指标并返回
+                # 鎴愬姛锛佽褰曟寚鏍囧苟杩斿洖
                 latency_ms = int((time.monotonic() - start) * 1000)
                 usage = response.get("usage", {}) or {}
                 token_usage = TokenUsage(
@@ -455,7 +437,7 @@ async def create_message(
                 return response
                 
         except httpx.HTTPStatusError as e:
-            # HTTP 错误 - 标记供应商失败并继续
+            # HTTP 閿欒 - 鏍囪渚涘簲鍟嗗け璐ュ苟缁х画
             logger.warning("provider_failed",
                           provider=endpoint.provider_name,
                           status=e.response.status_code,
@@ -464,7 +446,7 @@ async def create_message(
             excluded_providers.append(endpoint.provider_id)
             last_error = f"Provider {endpoint.provider_name} error {e.response.status_code}"
             
-            # 记录失败指标
+            # 璁板綍澶辫触鎸囨爣
             latency_ms = int((time.monotonic() - start) * 1000)
             metrics.record(RequestLogCreate(
                 request_id=request_id,
@@ -478,11 +460,11 @@ async def create_message(
                 client_ip=client_key,
             ))
             
-            # 继续循环，尝试下一个供应商
+            # 缁х画寰幆锛屽皾璇曚笅涓€涓緵搴斿晢
             continue
             
         except Exception as e:
-            # 其他错误
+            # 鍏朵粬閿欒
             logger.error("provider_exception",
                         provider=endpoint.provider_name,
                         error=str(e))
@@ -490,10 +472,9 @@ async def create_message(
             excluded_providers.append(endpoint.provider_id)
             last_error = str(e)
             
-            # 继续循环，尝试下一个供应商
+            # 缁х画寰幆锛屽皾璇曚笅涓€涓緵搴斿晢
             continue
     
-    # 如果所有供应商都失败了，抛出最终错误
     raise HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail=f"All providers failed. Last error: {last_error}"
