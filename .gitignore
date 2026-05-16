@@ -1,4 +1,4 @@
-# JiugeAPI Gateway
+# SoloAPI
 
 # Databases and sensitive runtime data
 *.db
@@ -14,12 +14,27 @@ cc_switch_providers_backup.db
 
 # Environment variables and secrets
 .env
+.env.*
+!.env.example
 .env.local
 .env.production
 .env.*.local
 .encryption_key
+backend/.env
+backend/.env.*
+!backend/.env.example
 
+# Local debug and migration scratch files
+_debug_*.py
+_test_*.py
+test_sync_debug.py
+backend/_debug_*.py
+backend/test_debug.py
+backend/plain_write_venv.txt
 tests/
+tests/debug_*.py
+tests/dump_*.py
+
 # Python
 __pycache__/
 *.py[cod]
@@ -53,7 +68,9 @@ frontend/dist/
 *.log
 logs/
 request_capture.ndjson
+request_capture*.ndjson
 backend/request_capture.ndjson
+*.ndjson
 
 # Temporary and local analysis scripts
 analyze_cc_providers.py
