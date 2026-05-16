@@ -31,7 +31,8 @@ test_sync_debug.py
 backend/_debug_*.py
 backend/test_debug.py
 backend/plain_write_venv.txt
-tests/
+# Root-level scratch test files only (backend/tests/ is the real test suite)
+/tests/
 tests/debug_*.py
 tests/dump_*.py
 
