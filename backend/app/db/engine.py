@@ -90,6 +90,10 @@ async def create_all_tables() -> None:
 
     engine = get_engine()
     try:
+        # First apply column-level migrations so create_all sees the patched
+        # schema. Then create_all fills in any tables / indexes still missing.
+        from app.db.migrations import apply_migrations
+        await apply_migrations()
         async with engine.begin() as conn:
             await conn.run_sync(SQLModel.metadata.create_all)
     except OperationalError as exc:

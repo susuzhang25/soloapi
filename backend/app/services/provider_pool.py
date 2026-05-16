@@ -1,4 +1,10 @@
-"""Compatibility provider pool for admin and health services."""
+"""Compatibility provider pool used by admin/health code.
+
+Runtime selection lives in :mod:`app.services.model_pool`. This module is a
+thin facade kept around because admin endpoints still reach for a
+"provider list" abstraction; under the covers every mutation triggers a
+``ModelPool`` rebuild so the runtime view stays in sync.
+"""
 from __future__ import annotations
 
 from typing import Optional
@@ -9,12 +15,19 @@ from app.db.engine import get_session
 from app.models.provider import Provider
 
 
-class ProviderPool:
-    """Small provider registry backed by the database.
+async def _reload_runtime_pool() -> None:
+    """Rebuild the runtime model pool, swallowing the not-initialised case."""
+    try:
+        from app.services.model_pool import reload_model_pool
 
-    Runtime model selection is handled by `model_pool`. This class keeps older
-    admin and health code paths working while the project migrates.
-    """
+        await reload_model_pool()
+    except RuntimeError:
+        # ModelPool isn't initialised yet (e.g. during startup mutation tests).
+        pass
+
+
+class ProviderPool:
+    """Read-only registry of enabled providers backed by the DB."""
 
     async def get_all_providers(self) -> list[Provider]:
         async with get_session() as session:
@@ -22,33 +35,27 @@ class ProviderPool:
             return list(result.all())
 
     async def add_provider_to_pool(self, provider: Provider) -> None:
-        await self._reload_model_pool()
+        await _reload_runtime_pool()
 
     async def update_provider_in_pool(self, provider: Provider) -> None:
-        await self._reload_model_pool()
+        await _reload_runtime_pool()
 
     async def remove_provider(self, provider_id: str) -> None:
-        await self._reload_model_pool()
-
-    async def _reload_model_pool(self) -> None:
-        try:
-            from app.services.model_pool import reload_model_pool
-
-            await reload_model_pool()
-        except RuntimeError:
-            pass
+        await _reload_runtime_pool()
 
 
 _pool: Optional[ProviderPool] = None
 
 
 async def init_pool() -> ProviderPool:
+    """Initialise the global provider pool registry."""
     global _pool
     _pool = ProviderPool()
     return _pool
 
 
 def get_pool() -> ProviderPool:
+    """Return the global provider pool registry."""
     if _pool is None:
         raise RuntimeError("ProviderPool not initialized. Call init_pool() first.")
     return _pool

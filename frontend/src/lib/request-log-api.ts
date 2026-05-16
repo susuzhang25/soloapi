@@ -1,4 +1,6 @@
-import axios from 'axios'
+import { apiClient, normalizeAxiosError, type AdminConnectionConfig } from './http'
+
+export type { AdminConnectionConfig }
 
 export interface RequestLogRecord {
   id: number
@@ -58,46 +60,12 @@ export interface RequestLogListResponse {
   items: RequestLogRecord[]
 }
 
-export interface AdminConnectionConfig {
-  baseUrl: string
-  token: string
-}
-
-function createClient(config: AdminConnectionConfig) {
-  return axios.create({
-    baseURL: '/api',
-    timeout: 30000,
-    headers: config.token
-      ? {
-          Authorization: config.token.startsWith('Bearer ')
-            ? config.token
-            : `Bearer ${config.token}`,
-        }
-      : undefined,
-  })
-}
-
-function normalizeAxiosError(error: unknown): Error {
-  if (axios.isAxiosError(error)) {
-    const detail =
-      (typeof error.response?.data?.detail === 'string' && error.response.data.detail) ||
-      error.response?.data?.error?.message ||
-      error.message
-
-    return new Error(detail)
-  }
-
-  return error instanceof Error ? error : new Error('请求失败')
-}
-
 export async function listRequestLogs(
   config: AdminConnectionConfig,
-  params: RequestLogListParams
+  params: RequestLogListParams,
 ): Promise<RequestLogListResponse> {
   try {
-    const response = await createClient(config).get<RequestLogListResponse>('/admin/request-logs', { params })
-    return response.data
-  } catch (error) {
-    throw normalizeAxiosError(error)
-  }
+    const r = await apiClient(config).get<RequestLogListResponse>('/admin/request-logs', { params })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
 }

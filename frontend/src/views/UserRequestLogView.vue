@@ -183,8 +183,8 @@ onMounted(() => {
         <div v-if="feedback" :class="[
           'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
           feedback.type === 'success'
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-            : 'border-rose-200 bg-rose-50 text-rose-900',
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            : 'border-rose-200 bg-rose-50 text-rose-800',
         ]">
           <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
           <AlertTriangle v-else class="mt-0.5 size-4 shrink-0" />
@@ -231,8 +231,8 @@ onMounted(() => {
               <TableCell class="align-top whitespace-nowrap text-sm">{{ formatLatency(log.latency_ms) }}</TableCell>
               <TableCell class="align-top">
                 <span :class="['inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                  log.status_code >= 200 && log.status_code < 300 ? 'text-emerald-700 bg-emerald-50' :
-                  log.status_code >= 400 ? 'text-rose-700 bg-rose-50' : 'text-muted-foreground bg-secondary'
+                  log.status_code >= 200 && log.status_code < 300 ? 'text-emerald-700 bg-emerald-100' :
+                  log.status_code >= 400 ? 'text-rose-700 bg-rose-100' : 'text-muted-foreground bg-secondary'
                 ]">{{ log.status_code }}</span>
               </TableCell>
             </TableRow>

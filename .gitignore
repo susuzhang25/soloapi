@@ -99,6 +99,9 @@ backend/backup/
 *.bak
 *.backup
 
+# Static build artifacts (served from frontend/dist in production)
+backend/static/
+
 # Tests and coverage
 .pytest_cache/
 .coverage

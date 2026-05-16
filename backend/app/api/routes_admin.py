@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.api.url_helpers import openai_chat_completions_url
+from app.api.url_helpers import openai_chat_completions_url, anthropic_messages_url
 from app.api.routes_auth import verify_admin_session
 from app.core.config import get_settings
 from app.core.failover import get_failover_manager
@@ -28,13 +28,104 @@ from app.models.model_mapping import ModelMappingCreate
 from app.services.api_key_service import get_api_key_service
 from app.services.key_pool_service import get_key_pool_service
 from app.services.metrics_service import get_metrics_service
-from app.services.model_health_service import get_model_health_service
 from app.services.model_mapping_service import get_model_mapping_service
 from app.services.provider_pool import get_pool, init_pool  # Admin API routes.
 from app.services.rollup_service import rollup_hour
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(verify_admin_session)])
+
+
+# ── Mapping / pricing helpers (shared by create/update) ───────────────────────
+
+
+async def _ensure_pricing(session: AsyncSession, model_id: str, display_name: str, now: int) -> bool:
+    """Insert a default ``model_pricing`` row when one does not yet exist.
+
+    Returns True when a row was created.
+    """
+    stmt = select(ModelPricing).where(ModelPricing.model_id == model_id)
+    if (await session.execute(stmt)).first():
+        return False
+    await session.execute(text(
+        """INSERT INTO model_pricing
+        (model_id, display_name, input_cost_per_million, output_cost_per_million,
+         cache_read_cost_per_million, cache_creation_cost_per_million,
+         context_length, max_output_tokens, supports_streaming, supports_vision,
+         supports_function_calling, supports_json_mode, is_active, updated_at)
+        VALUES (:model_id, :display_name, :input_cost, :output_cost,
+                :cache_read, :cache_create, :context_length, :max_output_tokens,
+                :streaming, :vision, :function_call, :json_mode, :active, :updated)"""
+    ), {
+        "model_id": model_id,
+        "display_name": display_name,
+        "input_cost": "0",
+        "output_cost": "0",
+        "cache_read": "0",
+        "cache_create": "0",
+        "context_length": None,
+        "max_output_tokens": None,
+        "streaming": 1,
+        "vision": 0,
+        "function_call": 0,
+        "json_mode": 0,
+        "active": 1,
+        "updated": now,
+    })
+    return True
+
+
+async def _sync_model_artifacts(
+    session: AsyncSession,
+    *,
+    provider_id: str,
+    provider_name: str,
+    supported_models: list[str],
+    custom_mappings: Optional[dict[str, str]],
+    note_prefix: str,
+) -> tuple[list[str], list[str]]:
+    """Create model_mappings + model_pricing rows for ``supported_models``.
+
+    Existing rows are kept untouched. Returns ``(created_mappings, created_pricings)``.
+    """
+    from app.models.model_mapping import ModelMapping
+
+    mappings_to_create: dict[str, str] = {}
+    if custom_mappings:
+        for platform_model, provider_model in custom_mappings.items():
+            mappings_to_create[platform_model.lower().strip()] = provider_model.strip()
+    for model_name in supported_models:
+        platform = model_name.lower().strip()
+        if platform and platform not in mappings_to_create:
+            mappings_to_create[platform] = model_name.strip()
+
+    now = int(time.time())
+    created_mappings: list[str] = []
+    created_pricings: list[str] = []
+
+    for platform_model, provider_model in mappings_to_create.items():
+        stmt = select(ModelMapping).where(
+            ModelMapping.platform_model == platform_model,
+            ModelMapping.provider_id == provider_id,
+        )
+        if not (await session.execute(stmt)).first():
+            session.add(ModelMapping(
+                platform_model=platform_model,
+                provider_id=provider_id,
+                provider_model=provider_model,
+                is_active=True,
+                notes=f"{note_prefix} {provider_name}",
+                created_at=now,
+            ))
+            created_mappings.append(platform_model)
+
+        if await _ensure_pricing(session, platform_model, provider_model, now):
+            created_pricings.append(platform_model)
+
+    if created_mappings or created_pricings:
+        await session.commit()
+
+    return created_mappings, created_pricings
 
 
 # ── Provider CRUD ─────────────────────────────────────────────────────────────
@@ -99,17 +190,13 @@ async def create_provider(
     data: ProviderCreate,
     session: AsyncSession = Depends(db_session),
 ) -> dict:
-    from sqlmodel import select
-    from app.models.model_mapping import ModelMapping
-    from app.models.provider import ModelPricing
-    
     provider_id = secrets.token_hex(16)
     now = int(time.time())
     provider = Provider(
         id=provider_id,
         name=data.name,
         provider_type=data.provider_type,
-        app_type=data.app_type,
+        app_type="generic",
         api_key=data.api_key,
         base_url=data.base_url,
         default_model=data.default_model,
@@ -121,88 +208,18 @@ async def create_provider(
     )
     session.add(provider)
     await session.commit()
-    
-    # Create model mappings and pricing for each supported model
-    created_mappings = []
-    created_pricings = []
-    
-    # Build model mappings from custom mappings or auto-generate
-    model_mappings_to_create: dict[str, str] = {}
-    
-    if data.model_mappings:
-        # Use custom mappings provided by user
-        for platform_model, provider_model in data.model_mappings.items():
-            model_mappings_to_create[platform_model.lower().strip()] = provider_model.strip()
-    
-    # For any supported models not in custom mappings, auto-generate
-    for model_name in data.supported_models:
-        platform_model = model_name.lower().strip()
-        if platform_model not in model_mappings_to_create:
-            model_mappings_to_create[platform_model] = model_name.strip()
-    
-    # Create model mappings
-    for platform_model, provider_model in model_mappings_to_create.items():
-        # Check if model mapping already exists
-        stmt = select(ModelMapping).where(
-            ModelMapping.platform_model == platform_model,
-            ModelMapping.provider_id == provider_id
-        )
-        existing_mapping = (await session.execute(stmt)).first()
-        
-        if not existing_mapping:
-            # Create new model mapping
-            mapping = ModelMapping(
-                platform_model=platform_model,
-                provider_id=provider_id,
-                provider_model=provider_model,
-                is_active=True,
-                notes=f"Created from provider {data.name}",
-                created_at=now,
-            )
-            session.add(mapping)
-            created_mappings.append(platform_model)
-        
-        # Check if pricing already exists (by lowercase model name)
-        stmt = select(ModelPricing).where(ModelPricing.model_id == platform_model)
-        existing_pricing = (await session.execute(stmt)).first()
-        
-        if not existing_pricing:
-            await session.execute(text(
-                """INSERT INTO model_pricing
-                (id, provider_id, model_id, display_name, input_cost_per_million, output_cost_per_million,
-                 cache_read_cost_per_million, cache_creation_cost_per_million,
-                 context_length, max_output_tokens, supports_streaming, supports_vision,
-                 supports_function_calling, supports_json_mode, is_active, updated_at)
-                VALUES (:id, :provider_id, :model_id, :display_name, :input_cost, :output_cost,
-                        :cache_read, :cache_create, :context_length, :max_output_tokens,
-                        :streaming, :vision, :function_call, :json_mode, :active, :updated)"""
-            ), {
-                "id": str(uuid.uuid4()),
-                "provider_id": provider_id,
-                "model_id": platform_model,
-                "display_name": provider_model,
-                "input_cost": "0",
-                "output_cost": "0",
-                "cache_read": "0",
-                "cache_create": "0",
-                "context_length": None,
-                "max_output_tokens": None,
-                "streaming": 1,
-                "vision": 0,
-                "function_call": 0,
-                "json_mode": 0,
-                "active": 1,
-                "updated": now,
-            })
-            created_pricings.append(platform_model)
-    
-    # Commit all mappings and pricings
-    if created_mappings or created_pricings:
-        await session.commit()
-    
-    # Admin API routes.
+
+    created_mappings, created_pricings = await _sync_model_artifacts(
+        session,
+        provider_id=provider_id,
+        provider_name=data.name,
+        supported_models=data.supported_models or [],
+        custom_mappings=data.model_mappings,
+        note_prefix="Created from provider",
+    )
+
     await get_pool().add_provider_to_pool(provider)
-    
+
     return {
         "id": provider_id,
         "message": "Provider created",
@@ -217,102 +234,38 @@ async def update_provider(
     data: ProviderUpdate,
     session: AsyncSession = Depends(db_session),
 ) -> dict:
-    from sqlmodel import select
-    from app.models.model_mapping import ModelMapping
-    from app.models.provider import ModelPricing
-    
     provider = await session.get(Provider, provider_id)
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
-    
-    # Get old supported models before update
-    old_supported_models = set(provider.supported_models or [])
-    
+
+    old_supported = set(provider.supported_models or [])
     updates = data.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
-    
+
     for k, v in updates.items():
         setattr(provider, k, v)
     provider.updated_at = int(time.time())
     session.add(provider)
     await session.commit()
-    
-    # If supported_models updated, create new mappings and pricing for new models
-    created_mappings = []
-    created_pricings = []
-    now = int(time.time())
-    
+
+    created_mappings: list[str] = []
+    created_pricings: list[str] = []
+
     if "supported_models" in updates and data.supported_models:
-        new_supported_models = set(data.supported_models)
-        added_models = new_supported_models - old_supported_models
-        
-        for model_name in added_models:
-            # Normalize model name (lowercase for platform model)
-            platform_model = model_name.lower().strip()
-            provider_model = model_name.strip()
-            
-            # Check if model mapping already exists
-            stmt = select(ModelMapping).where(
-                ModelMapping.platform_model == platform_model,
-                ModelMapping.provider_id == provider_id
+        added = list(set(data.supported_models) - old_supported)
+        if added:
+            created_mappings, created_pricings = await _sync_model_artifacts(
+                session,
+                provider_id=provider_id,
+                provider_name=provider.name,
+                supported_models=added,
+                custom_mappings=None,
+                note_prefix="Auto-created from provider update",
             )
-            existing_mapping = (await session.execute(stmt)).first()
-            
-            if not existing_mapping:
-                # Create new model mapping
-                mapping = ModelMapping(
-                    platform_model=platform_model,
-                    provider_id=provider_id,
-                    provider_model=provider_model,
-                    is_active=True,
-                    notes=f"Auto-created from provider update {provider.name}",
-                    created_at=now,
-                )
-                session.add(mapping)
-                created_mappings.append(platform_model)
-            
-            # Check if pricing already exists (by lowercase model name)
-            stmt = select(ModelPricing).where(ModelPricing.model_id == platform_model)
-            existing_pricing = (await session.execute(stmt)).first()
-            
-            if not existing_pricing:
-                await session.execute(text(
-                    """INSERT INTO model_pricing
-                    (id, provider_id, model_id, display_name, input_cost_per_million, output_cost_per_million,
-                     cache_read_cost_per_million, cache_creation_cost_per_million,
-                     context_length, max_output_tokens, supports_streaming, supports_vision,
-                     supports_function_calling, supports_json_mode, is_active, updated_at)
-                    VALUES (:id, :provider_id, :model_id, :display_name, :input_cost, :output_cost,
-                            :cache_read, :cache_create, :context_length, :max_output_tokens,
-                            :streaming, :vision, :function_call, :json_mode, :active, :updated)"""
-                ), {
-                    "id": str(uuid.uuid4()),
-                    "provider_id": provider_id,
-                    "model_id": platform_model,
-                    "display_name": provider_model,
-                    "input_cost": "0",
-                    "output_cost": "0",
-                    "cache_read": "0",
-                    "cache_create": "0",
-                    "context_length": None,
-                    "max_output_tokens": None,
-                    "streaming": 1,
-                    "vision": 0,
-                    "function_call": 0,
-                    "json_mode": 0,
-                    "active": 1,
-                    "updated": now,
-                })
-                created_pricings.append(platform_model)
-        
-        # Commit all new mappings and pricings
-        if created_mappings or created_pricings:
-            await session.commit()
-    
-    # Admin API routes.
+
     await get_pool().update_provider_in_pool(provider)
-    
+
     return {
         "message": "Provider updated",
         "created_mappings": created_mappings,
@@ -336,7 +289,6 @@ async def delete_provider(
         "request_logs",
         "provider_health",
         "provider_model_health",
-        "model_pricing",
     ):
         await session.execute(text(f"DELETE FROM {table} WHERE provider_id = :provider_id"), {"provider_id": provider_id})
     await session.delete(provider)
@@ -376,53 +328,101 @@ async def reveal_provider_key(key_id: str) -> dict:
 @router.post("/providers/{provider_id}/test", summary="Test provider with a quick request")
 async def test_provider(
     provider_id: str,
-    model: Optional[str] = Query(None, description="Model to test; defaults to provider's default_model"),
+    model: Optional[str] = Query(None, description="Model to test; if omitted, tests all supported_models"),
     session: AsyncSession = Depends(db_session),
 ) -> dict:
+    import asyncio
     import httpx
+
     provider = await session.get(Provider, provider_id)
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
 
-    test_model = model or provider.default_model
-    if not test_model and provider.supported_models:
-        test_model = provider.supported_models[0]
-    if not test_model:
-        raise HTTPException(status_code=400, detail="No model available to test")
-
-    # Pick api_key: prefer key pool, fallback to provider.api_key
     svc = get_key_pool_service()
     api_key = await svc.pick_key(provider_id) or provider.api_key
     if not api_key:
         raise HTTPException(status_code=400, detail="No API key configured")
 
-    url = openai_chat_completions_url(provider.base_url or "https://api.openai.com/v1")
-    headers = {provider.api_key_header or "Authorization": f"Bearer {api_key}"}
+    base_url = provider.base_url or "https://api.openai.com/v1"
+    ptype = (provider.provider_type or "").lower()
+    cfg = provider.config or {}
+    if isinstance(cfg, str):
+        try:
+            import json as _json
+            cfg = _json.loads(cfg)
+        except Exception:
+            cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
 
-    payload = {
-        "model": test_model,
-        "messages": [{"role": "user", "content": "Hi"}],
-        "max_tokens": 16,
-        "stream": False,
-    }
+    config_openai_url = cfg.get("openai_url")
+    config_anthropic_url = cfg.get("anthropic_url")
 
-    start = time.time()
-    try:
-        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
-            resp = await client.post(url, json=payload, headers=headers)
-        latency_ms = int((time.time() - start) * 1000)
-        ok = resp.status_code < 400
-        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        return {
-            "success": ok,
-            "status_code": resp.status_code,
-            "latency_ms": latency_ms,
-            "model": test_model,
-            "message": body.get("choices", [{}])[0].get("message", {}).get("content") if ok else body.get("error", {}).get("message", resp.text[:200]),
-        }
-    except Exception as e:
-        latency_ms = int((time.time() - start) * 1000)
-        return {"success": False, "status_code": 0, "latency_ms": latency_ms, "model": test_model, "message": str(e)}
+    has_openai = bool(config_openai_url or base_url)
+    has_anthropic = bool(config_anthropic_url)
+
+    if not has_openai and not has_anthropic:
+        is_anthropic = ptype == "anthropic" or "/anthropic/" in base_url.lower()
+        has_openai = not is_anthropic
+        has_anthropic = is_anthropic
+
+    if model:
+        models_to_test = [model]
+    elif provider.supported_models:
+        models_to_test = list(provider.supported_models)
+    elif provider.default_model:
+        models_to_test = [provider.default_model]
+    else:
+        raise HTTPException(status_code=400, detail="No model available to test")
+
+    async def _test_one(test_model: str) -> dict:
+        start = time.time()
+        all_results: list[dict] = []
+
+        for proto in ("anthropic", "openai"):
+            if proto == "anthropic" and not (has_anthropic or config_anthropic_url):
+                continue
+            if proto == "openai" and not (has_openai or config_openai_url):
+                continue
+
+            if proto == "anthropic":
+                test_url = anthropic_messages_url(config_anthropic_url or base_url)
+                test_headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+                payload = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
+            else:
+                test_url = openai_chat_completions_url(config_openai_url or base_url)
+                test_headers = {provider.api_key_header or "Authorization": f"Bearer {api_key}"}
+                payload = {"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16, "stream": False}
+
+            try:
+                async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+                    resp = await client.post(test_url, json=payload, headers=test_headers)
+                latency_ms = int((time.time() - start) * 1000)
+                ok = resp.status_code < 400
+                body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+                if ok:
+                    if proto == "anthropic":
+                        content_blocks = body.get("content", [])
+                        msg = content_blocks[0].get("text", "") if content_blocks else ""
+                    else:
+                        msg = body.get("choices", [{}])[0].get("message", {}).get("content", "")
+                else:
+                    msg = body.get("error", {}).get("message", resp.text[:200])
+                r = {"success": ok, "status_code": resp.status_code, "latency_ms": latency_ms, "model": test_model, "message": msg, "protocol": proto}
+                if ok:
+                    return r
+                all_results.append(r)
+            except Exception as e:
+                latency_ms = int((time.time() - start) * 1000)
+                all_results.append({"success": False, "status_code": 0, "latency_ms": latency_ms, "model": test_model, "message": str(e), "protocol": proto})
+
+        return all_results[0] if all_results else {"success": False, "status_code": 0, "latency_ms": int((time.time() - start) * 1000), "model": test_model, "message": "No URL configured", "protocol": ""}
+
+    results = await asyncio.gather(*[_test_one(m) for m in models_to_test])
+
+    if len(results) == 1:
+        return results[0]
+    return {"results": results}
 
 
 # Admin API routes.
@@ -561,47 +561,6 @@ async def trigger_rollup(
 ) -> dict:
     count = await rollup_hour(date, hour)
     return {"message": "Rollup completed", "date": date, "hour": hour, "rows": count}
-
-
-# Admin API routes.
-
-@router.get("/model-health", summary="List provider model health")
-async def get_model_health(
-    provider_id: Optional[str] = Query(None, description="Filter by provider."),
-) -> list[dict]:
-    svc = get_model_health_service()
-    return await svc.get_health(provider_id=provider_id)
-
-
-@router.get("/model-health/broken", summary="List unhealthy models")
-async def get_broken_models() -> list[dict]:
-    svc = get_model_health_service()
-    return await svc.get_broken()
-
-
-@router.post("/model-health/check", summary="Run a full model health check")
-async def check_all_model_health() -> dict:
-    svc = get_model_health_service()
-    result = await svc.check_all(triggered_by="manual")
-    return {"message": "Check completed", **result}
-
-
-@router.post("/model-health/check/{provider_id}", summary="Check models for one provider")
-async def check_provider_model_health(provider_id: str) -> dict:
-    svc = get_model_health_service()
-    try:
-        results = await svc.check_provider(provider_id, triggered_by="manual")
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
-    ok = sum(1 for v in results.values() if v["healthy"])
-    return {
-        "provider_id": provider_id,
-        "total": len(results),
-        "ok": ok,
-        "fail": len(results) - ok,
-        "models": results,
-    }
 
 
 # Admin API routes.
@@ -807,69 +766,49 @@ async def update_model_pricing(
 async def sync_model_pricing(
     session: AsyncSession = Depends(db_session),
 ) -> dict:
+    """Create a ``model_pricing`` row for every distinct supported model.
+
+    Existing rows are left intact. Duplicates that differ only by case are
+    collapsed first (keep the lowest ``rowid``).
     """
-    Collect all unique lowercase model names from all providers'
-    supported_models, and create a model_pricing entry for each
-    model name that does not already exist.
-    """
-    import traceback
+    import json as _json
+
     try:
-        print("DEBUG: Starting sync_model_pricing")
-        
-        # Clean up duplicates: keep first row per lowercase model_id
-        print("DEBUG: Cleaning up duplicates...")
+        # Collapse case-only duplicates left over from previous schemas.
         await session.execute(text(
             "DELETE FROM model_pricing WHERE rowid NOT IN ("
             "SELECT MIN(rowid) FROM model_pricing GROUP BY LOWER(model_id))"
         ))
-        print("DEBUG: Duplicates cleaned")
 
-        print("DEBUG: Querying providers...")
         result = await session.exec(select(Provider))
         providers = result.all()
-        print(f"DEBUG: Found {len(providers)} providers")
 
-        # Collect unique lowercase model names across all providers
         unique_models: set[str] = set()
         for provider in providers:
-            print(f"DEBUG: Provider {provider.name}, supported_models: {provider.supported_models}")
             models = provider.supported_models or []
             if isinstance(models, str):
-                import json
-                models = json.loads(models)
+                models = _json.loads(models)
             for model_name in models:
                 unique_models.add(model_name.lower())
 
-        print(f"DEBUG: Unique models: {unique_models}")
-
-        # Fetch all existing model_ids (lowercase) to check duplicates
-        print("DEBUG: Querying existing pricings...")
-        all_rows = await session.exec(select(ModelPricing))
-        existing_ids: set[str] = set()
-        for row in all_rows:
-            existing_ids.add(row.model_id.lower())
-        print(f"DEBUG: Existing ids: {existing_ids}")
+        existing_rows = await session.exec(select(ModelPricing))
+        existing_ids = {row.model_id.lower() for row in existing_rows}
 
         created = 0
         now = int(time.time())
         for model_id in sorted(unique_models):
             if model_id in existing_ids:
-                print(f"DEBUG: Skipping {model_id} (already exists)")
                 continue
-            print(f"DEBUG: Creating pricing for {model_id}")
-            # Use raw SQL insert because ModelPricing ORM doesn't match DB schema (has extra id/provider_id columns)
             await session.execute(text(
-                """INSERT INTO model_pricing 
-                (id, provider_id, model_id, display_name, input_cost_per_million, output_cost_per_million,
+                """INSERT INTO model_pricing
+                (model_id, display_name, input_cost_per_million, output_cost_per_million,
                  cache_read_cost_per_million, cache_creation_cost_per_million,
                  supports_streaming, supports_vision, supports_function_calling, supports_json_mode,
                  is_active, updated_at)
-                VALUES (:id, :provider_id, :model_id, :display_name, :input_cost, :output_cost,
+                VALUES (:model_id, :display_name, :input_cost, :output_cost,
                         :cache_read, :cache_create, :streaming, :vision, :function_call, :json_mode,
                         :active, :updated)"""
             ), {
-                "id": str(uuid.uuid4()),
-                "provider_id": "default",
                 "model_id": model_id,
                 "display_name": model_id,
                 "input_cost": "0",
@@ -881,21 +820,17 @@ async def sync_model_pricing(
                 "function_call": 0,
                 "json_mode": 0,
                 "active": 1,
-                "updated": now
+                "updated": now,
             })
             created += 1
-            print(f"DEBUG: Created pricing for {model_id}")
 
-        print(f"DEBUG: Committing {created} new pricings")
         await session.commit()
-        print("DEBUG: Commit successful")
+        logger.info("model_pricing_synced", created=created)
         return {"message": "Model pricing synced", "created": created}
-    except Exception as e:
+    except Exception as exc:
         await session.rollback()
-        error_msg = f"Sync failed: {str(e)}\n{traceback.format_exc()}"
-        print(f"DEBUG ERROR: {error_msg}")
-        logger.error(error_msg)
-        raise HTTPException(status_code=500, detail=error_msg)
+        logger.error("model_pricing_sync_failed", error=str(exc))
+        raise HTTPException(status_code=500, detail=f"Sync failed: {exc}") from exc
 
 
 @router.delete("/model-pricing/{model_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete model pricing")
@@ -930,9 +865,17 @@ class UserCreateBody(BaseModel):
     """UserCreateBody implementation."""
     username: str
     display_name: str
+    password: str = Field(..., min_length=4, description="Initial login password.")
     email: str | None = None
     role: str = "user"
     notes: str | None = None
+
+
+class PasswordResetBody(BaseModel):
+    """Body for admin password resets and user change-password requests."""
+    new_password: str = Field(..., min_length=4)
+    # Only required for the user-self-service path; admins can omit it.
+    old_password: str | None = None
 
 
 class BalanceAdjustBody(BaseModel):
@@ -965,6 +908,8 @@ async def list_users() -> list[dict]:
 
 @router.post("/users", status_code=status.HTTP_201_CREATED, summary="Create a user")
 async def create_user(data: UserCreateBody) -> dict:
+    from app.core.security import hash_password
+
     svc = get_user_service()
     try:
         user = await svc.create(
@@ -973,6 +918,7 @@ async def create_user(data: UserCreateBody) -> dict:
             email=data.email,
             role=data.role,
             notes=data.notes,
+            password_hash=hash_password(data.password),
         )
     except Exception as e:
         if "UNIQUE" in str(e):
@@ -990,6 +936,23 @@ async def create_user(data: UserCreateBody) -> dict:
         "notes": user.notes,
         "created_at": user.created_at,
     }
+
+
+@router.post("/users/{user_id}/reset-password", summary="Reset user password (admin)")
+async def admin_reset_password(user_id: str, data: PasswordResetBody) -> dict:
+    """Force-set a new password for any user.
+
+    Use sparingly — does not require the old password, since this is for
+    admin recovery flows. The user is forced to log in again because every
+    existing session is keyed on the previous password unlock.
+    """
+    from app.core.security import hash_password
+
+    svc = get_user_service()
+    if not await svc.get(user_id):
+        raise HTTPException(status_code=404, detail="User not found")
+    await svc.set_password(user_id, hash_password(data.new_password))
+    return {"message": "Password reset"}
 
 
 @router.get("/users/{user_id}", summary="Get user details")

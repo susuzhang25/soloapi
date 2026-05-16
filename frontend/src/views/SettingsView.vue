@@ -17,6 +17,7 @@ import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import {
   Table,
   TableBody,
@@ -60,6 +61,10 @@ const restoringFilename = ref<string | null>(null)
 const downloadingFilename = ref<string | null>(null)
 const uploadInput = ref<HTMLInputElement | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+
+// ── Confirm dialogs ───────────────────────────────────────────────────────────
+const restoreTarget = ref<string | null>(null)
+const isRestoring = ref(false)
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -188,9 +193,13 @@ async function handleDelete(filename: string) {
 }
 
 async function handleRestore(filename: string) {
-  const confirmed = window.confirm(t('settings.restoreConfirm', { file: filename }))
-  if (!confirmed) return
+  restoreTarget.value = filename
+}
 
+async function confirmRestore() {
+  if (!restoreTarget.value) return
+  const filename = restoreTarget.value
+  isRestoring.value = true
   restoringFilename.value = filename
   feedback.value = null
   try {
@@ -199,10 +208,12 @@ async function handleRestore(filename: string) {
       file: result.filename,
       backup: result.safety_backup?.filename || '-',
     }))
+    restoreTarget.value = null
     await fetchAll()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
+    isRestoring.value = false
     restoringFilename.value = null
   }
 }
@@ -234,8 +245,8 @@ onMounted(fetchAll)
       :class="[
         'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
         feedback.type === 'success'
-          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-          : 'border-rose-200 bg-rose-50 text-rose-900',
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          : 'border-rose-200 bg-rose-50 text-rose-800',
       ]"
     >
       <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
@@ -394,4 +405,17 @@ onMounted(fetchAll)
       </CardContent>
     </Card>
   </div>
+
+  <!-- Restore Confirm Dialog -->
+  <ConfirmDialog
+    :open="!!restoreTarget"
+    :title="t('settings.restoreConfirmTitle')"
+    :description="t('settings.restoreConfirm', { file: restoreTarget })"
+    :confirm-label="t('settings.restore')"
+    :cancel-label="t('common.cancel')"
+    variant="destructive"
+    :loading="isRestoring"
+    @confirm="confirmRestore"
+    @cancel="restoreTarget = null"
+  />
 </template>

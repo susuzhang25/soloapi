@@ -157,7 +157,6 @@ class ModelPricing(SQLModel, table=True):
 class ProviderCreate(SQLModel):
     name: str
     provider_type: ProviderType
-    app_type: AppType = AppType.generic
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     default_model: Optional[str] = None

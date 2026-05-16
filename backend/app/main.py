@@ -17,22 +17,21 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api import routes_anthropic, routes_openai, routes_gemini, routes_admin, routes_auth, routes_user
 from app.core.config import get_settings
-from app.core.healthcheck import run_health_checks
+from app.core.http_client import close_clients
 from app.core.logger import get_logger, setup_logging
 from app.db.engine import init_engine, create_all_tables, dispose_engine
 from app.services.api_key_service import init_api_key_service
+from app.services.backup_service import get_backup_service, init_backup_service
 from app.services.cost_service import init_cost_service
 from app.services.key_pool_service import init_key_pool_service
-from app.services.metrics_service import init_metrics_service
-from app.services.model_health_service import init_model_health_service
+from app.services.metrics_service import get_metrics_service, init_metrics_service
 from app.services.model_mapping_service import init_model_mapping_service
+from app.services.model_pool import init_model_pool
 from app.services.provider_pool import init_pool
 from app.services.quota_service import init_quota_service
 from app.services.rollup_service import run_rollup_loop
-from app.services.session_service import init_session_service, get_session_service
+from app.services.session_service import init_session_service
 from app.services.user_service import init_user_service
-from app.services.backup_service import init_backup_service, get_backup_service
-from app.services.model_pool import init_model_pool
 
 setup_logging()
 logger = get_logger(__name__)
@@ -93,6 +92,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         db=str(settings.db_abs_path),
     )
 
+    if not settings.require_auth:
+        logger.warning(
+            "gateway_authentication_disabled",
+            hint=(
+                "Set REQUIRE_AUTH=true in production. With auth disabled, "
+                "any client can use the gateway without an API key."
+            ),
+        )
+
     # FastAPI application setup.
     db_url = f"sqlite+aiosqlite:///{settings.db_abs_path.as_posix()}"
     init_engine(db_url)
@@ -106,7 +114,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     init_quota_service()
     init_user_service()
     session_svc = init_session_service()
-    model_health_svc = init_model_health_service()
 
     backup_svc = init_backup_service()
     backup_svc.start("weekly")
@@ -124,8 +131,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     tasks = [
         asyncio.create_task(session_svc.run_cleanup_loop(), name="session_cleanup"),
         asyncio.create_task(run_rollup_loop(), name="usage_rollup"),
-        # Model health check disabled - execute method not implemented
-        # asyncio.create_task(model_health_svc.run_loop(), name="model_health_check"),
     ]
 
     logger.info("gateway_started")
@@ -136,7 +141,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
 
-    from app.services.metrics_service import get_metrics_service
     try:
         await get_metrics_service().stop()
     except Exception:
@@ -147,6 +151,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception:
         pass
 
+    await close_clients()
     await dispose_engine()
     logger.info("gateway_stopped")
 

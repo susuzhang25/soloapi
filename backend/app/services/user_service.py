@@ -22,7 +22,8 @@ class UserService:
     # Internal implementation note.
 
     async def create(self, username: str, display_name: str, email: Optional[str] = None,
-                     role: str = "user", notes: Optional[str] = None) -> User:
+                     role: str = "user", notes: Optional[str] = None,
+                     password_hash: Optional[str] = None) -> User:
         now = int(time.time())
         user = User(
             username=username,
@@ -30,6 +31,7 @@ class UserService:
             email=email,
             role=role,
             notes=notes,
+            password_hash=password_hash,
             created_at=now,
             updated_at=now,
         )
@@ -39,6 +41,23 @@ class UserService:
             await session.refresh(user)
         logger.info("user_created", user_id=user.id, username=username, role=role)
         return user
+
+    async def set_password(self, user_id: str, password_hash: str) -> bool:
+        """Force a new password hash on the user.
+
+        Used by admin password resets and by the user's own change-password
+        flow once the old password has been verified by the caller.
+        """
+        async with get_session() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                return False
+            user.password_hash = password_hash
+            user.updated_at = int(time.time())
+            session.add(user)
+            await session.commit()
+        logger.info("user_password_updated", user_id=user_id)
+        return True
 
     async def get(self, user_id: str) -> Optional[User]:
         async with get_session() as session:

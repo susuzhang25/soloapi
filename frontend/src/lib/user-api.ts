@@ -1,30 +1,15 @@
-import axios from 'axios'
+/**
+ * User-facing and admin user-management API calls.
+ *
+ * All HTTP is done through the shared clients in ``./http``:
+ * - ``apiClient``  → baseURL = /api  (admin endpoints: /admin/*)
+ * - ``rootClient`` → baseURL = ''    (user endpoints: /api/user/*, /auth/*)
+ */
+import { apiClient, rootClient, normalizeAxiosError, type AdminConnectionConfig } from './http'
 
-export interface AdminConnectionConfig {
-  baseUrl: string
-  token: string
-}
+export type { AdminConnectionConfig }
 
-function createClient(config: AdminConnectionConfig) {
-  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '')
-  return axios.create({
-    baseURL: baseUrl,
-    timeout: 15000,
-    headers: config.token
-      ? { Authorization: config.token.startsWith('Bearer ') ? config.token : `Bearer ${config.token}` }
-      : undefined,
-  })
-}
-
-function normalizeError(error: unknown): Error {
-  if (axios.isAxiosError(error)) {
-    const detail =
-      (typeof error.response?.data?.detail === 'string' && error.response.data.detail) ||
-      error.message
-    return new Error(detail)
-  }
-  return error instanceof Error ? error : new Error('Request failed')
-}
+// ── User API Keys ─────────────────────────────────────────────────────────────
 
 export interface UserApiKey {
   id: string
@@ -46,9 +31,9 @@ export interface UserApiKeyCreated extends UserApiKey {
 
 export async function listMyKeys(config: AdminConnectionConfig): Promise<UserApiKey[]> {
   try {
-    const r = await createClient(config).get<UserApiKey[]>('/api/user/api-keys')
+    const r = await rootClient(config).get<UserApiKey[]>('/api/user/api-keys')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function createMyKey(
@@ -59,16 +44,18 @@ export async function createMyKey(
   try {
     const params: Record<string, string> = { name }
     if (dailyLimitUsd) params.daily_limit_usd = dailyLimitUsd
-    const r = await createClient(config).post<UserApiKeyCreated>('/api/user/api-keys', null, { params })
+    const r = await rootClient(config).post<UserApiKeyCreated>('/api/user/api-keys', null, { params })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function deleteMyKey(config: AdminConnectionConfig, keyId: string): Promise<void> {
   try {
-    await createClient(config).delete(`/api/user/api-keys/${keyId}`)
-  } catch (e) { throw normalizeError(e) }
+    await rootClient(config).delete(`/api/user/api-keys/${keyId}`)
+  } catch (e) { throw normalizeAxiosError(e) }
 }
+
+// ── User Request Logs ─────────────────────────────────────────────────────────
 
 export interface UserRequestLog {
   id: number
@@ -95,16 +82,15 @@ export interface RequestLogListResponse {
 
 export async function listMyLogs(
   config: AdminConnectionConfig,
-  params: { page?: number; page_size?: number; model?: string; sort?: 'asc' | 'desc' }
+  params: { page?: number; page_size?: number; model?: string; sort?: 'asc' | 'desc' },
 ): Promise<RequestLogListResponse> {
   try {
-    const r = await createClient(config).get<RequestLogListResponse>('/api/user/request-logs', { params })
+    const r = await rootClient(config).get<RequestLogListResponse>('/api/user/request-logs', { params })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
-
-// ── User Model List (read-only) ──────────────────────────────────────────────
+// ── User Model List (read-only) ───────────────────────────────────────────────
 
 export interface UserModelProvider {
   id: string
@@ -130,11 +116,10 @@ export interface UserModelRecord {
 
 export async function listUserModels(config: AdminConnectionConfig): Promise<UserModelRecord[]> {
   try {
-    const r = await createClient(config).get<UserModelRecord[]>('/api/user/models')
+    const r = await rootClient(config).get<UserModelRecord[]>('/api/user/models')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
-
 
 // ── Admin User Management ─────────────────────────────────────────────────────
 
@@ -160,9 +145,10 @@ export interface UserFormValues {
   email: string
   role: UserRole
   notes: string
+  password?: string
 }
 
-export type UserUpdateValues = Partial<UserFormValues> & {
+export type UserUpdateValues = Partial<Omit<UserFormValues, 'password'>> & {
   status?: 'active' | 'disabled'
 }
 
@@ -176,57 +162,54 @@ export interface UserTransaction {
   created_at: number | null
 }
 
-function adminClient(config: AdminConnectionConfig) {
-  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '') || '/api'
-  return axios.create({
-    baseURL: baseUrl,
-    timeout: 15000,
-    headers: config.token
-      ? { Authorization: config.token.startsWith('Bearer ') ? config.token : `Bearer ${config.token}` }
-      : undefined,
-  })
-}
-
 export async function listUsers(config: AdminConnectionConfig): Promise<UserRecord[]> {
   try {
-    const r = await adminClient(config).get<UserRecord[]>('/admin/users')
+    const r = await apiClient(config).get<UserRecord[]>('/admin/users')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function createUser(config: AdminConnectionConfig, data: UserFormValues): Promise<UserRecord> {
   try {
-    const r = await adminClient(config).post<UserRecord>('/admin/users', data)
+    const r = await apiClient(config).post<UserRecord>('/admin/users', data)
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function updateUser(config: AdminConnectionConfig, userId: string, data: UserUpdateValues): Promise<void> {
   try {
-    await adminClient(config).put(`/admin/users/${userId}`, null, { params: data })
-  } catch (e) { throw normalizeError(e) }
+    await apiClient(config).put(`/admin/users/${userId}`, null, { params: data })
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function deleteUser(config: AdminConnectionConfig, userId: string): Promise<void> {
   try {
-    await adminClient(config).delete(`/admin/users/${userId}`)
-  } catch (e) { throw normalizeError(e) }
+    await apiClient(config).delete(`/admin/users/${userId}`)
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
-export async function adjustBalance(config: AdminConnectionConfig, userId: string, amount: string, description?: string): Promise<{ balance: string }> {
+export async function adjustBalance(
+  config: AdminConnectionConfig,
+  userId: string,
+  amount: string,
+  description?: string,
+): Promise<{ balance: string }> {
   try {
-    const r = await adminClient(config).post<{ balance: string }>(`/admin/users/${userId}/balance`, { amount, description })
+    const r = await apiClient(config).post<{ balance: string }>(`/admin/users/${userId}/balance`, { amount, description })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
-export async function getUserTransactions(config: AdminConnectionConfig, userId: string, limit = 50): Promise<UserTransaction[]> {
+export async function getUserTransactions(
+  config: AdminConnectionConfig,
+  userId: string,
+  limit = 50,
+): Promise<UserTransaction[]> {
   try {
-    const r = await adminClient(config).get<UserTransaction[]>(`/admin/users/${userId}/transactions`, { params: { limit } })
+    const r = await apiClient(config).get<UserTransaction[]>(`/admin/users/${userId}/transactions`, { params: { limit } })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
-
 
 // ── User Dashboard ────────────────────────────────────────────────────────────
 
@@ -253,7 +236,52 @@ export interface UserDashboardStats {
 
 export async function getUserDashboard(config: AdminConnectionConfig): Promise<UserDashboardStats> {
   try {
-    const r = await createClient(config).get<UserDashboardStats>('/api/user/dashboard')
+    const r = await rootClient(config).get<UserDashboardStats>('/api/user/dashboard')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+// ── Account profile + password ────────────────────────────────────────────────
+
+export interface UserProfile {
+  id: string
+  username: string
+  email: string | null
+  display_name: string
+  role: string
+  status: string
+  balance: string
+  notes: string | null
+  created_at: number | null
+  last_login_at: number | null
+}
+
+export async function getMe(config: AdminConnectionConfig): Promise<UserProfile> {
+  try {
+    const r = await rootClient(config).get<UserProfile>('/api/user/me')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function changeMyPassword(
+  config: AdminConnectionConfig,
+  oldPassword: string,
+  newPassword: string,
+): Promise<void> {
+  try {
+    await rootClient(config).post('/api/user/me/password', {
+      old_password: oldPassword,
+      new_password: newPassword,
+    })
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function adminResetUserPassword(
+  config: AdminConnectionConfig,
+  userId: string,
+  newPassword: string,
+): Promise<void> {
+  try {
+    await apiClient(config).post(`/admin/users/${userId}/reset-password`, { new_password: newPassword })
+  } catch (e) { throw normalizeAxiosError(e) }
 }

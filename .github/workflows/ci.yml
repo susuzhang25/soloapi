@@ -33,7 +33,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: backend
-        run: uv sync --locked
+        run: uv sync --locked --all-groups
 
       - name: Verify empty database schema creation
         working-directory: backend
@@ -51,6 +51,10 @@ jobs:
           asyncio.run(main())
           print("empty schema ok")
           PY
+
+      - name: Run unit tests
+        working-directory: backend
+        run: uv run pytest tests -v
 
   frontend:
     name: Frontend Build

@@ -1,30 +1,6 @@
-import axios from 'axios'
+import { apiClient, normalizeAxiosError, type AdminConnectionConfig } from './http'
 
-export interface AdminConnectionConfig {
-  baseUrl: string
-  token: string
-}
-
-function client(config: AdminConnectionConfig) {
-  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '') || '/api'
-  return axios.create({
-    baseURL: baseUrl,
-    timeout: 30000,
-    headers: config.token
-      ? { Authorization: config.token.startsWith('Bearer ') ? config.token : `Bearer ${config.token}` }
-      : undefined,
-  })
-}
-
-function normalizeError(error: unknown): Error {
-  if (axios.isAxiosError(error)) {
-    const detail =
-      (typeof error.response?.data?.detail === 'string' && error.response.data.detail) ||
-      error.message
-    return new Error(detail)
-  }
-  return error instanceof Error ? error : new Error('Request failed')
-}
+export type { AdminConnectionConfig }
 
 export interface BackupStatus {
   running: boolean
@@ -54,48 +30,48 @@ export interface BackupRestoreResult {
 
 export async function getBackupStatus(config: AdminConnectionConfig): Promise<BackupStatus> {
   try {
-    const r = await client(config).get<BackupStatus>('/admin/backup/status')
+    const r = await apiClient(config).get<BackupStatus>('/admin/backup/status')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function createBackupNow(config: AdminConnectionConfig): Promise<BackupCreated> {
   try {
-    const r = await client(config).post<BackupCreated>('/admin/backup/now')
+    const r = await apiClient(config).post<BackupCreated>('/admin/backup/now')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function setBackupFrequency(config: AdminConnectionConfig, frequency: string): Promise<{ frequency: string }> {
   try {
-    const r = await client(config).put<{ frequency: string }>('/admin/backup/frequency', null, { params: { frequency } })
+    const r = await apiClient(config).put<{ frequency: string }>('/admin/backup/frequency', null, { params: { frequency } })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function listBackups(config: AdminConnectionConfig): Promise<BackupRecord[]> {
   try {
-    const r = await client(config).get<BackupRecord[]>('/admin/backup/list')
+    const r = await apiClient(config).get<BackupRecord[]>('/admin/backup/list')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function deleteBackup(config: AdminConnectionConfig, filename: string): Promise<void> {
   try {
-    await client(config).delete(`/admin/backup/${encodeURIComponent(filename)}`)
-  } catch (e) { throw normalizeError(e) }
+    await apiClient(config).delete(`/admin/backup/${encodeURIComponent(filename)}`)
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function restoreBackup(config: AdminConnectionConfig, filename: string): Promise<BackupRestoreResult> {
   try {
-    const r = await client(config).post<BackupRestoreResult>(`/admin/backup/${encodeURIComponent(filename)}/restore`)
+    const r = await apiClient(config).post<BackupRestoreResult>(`/admin/backup/${encodeURIComponent(filename)}/restore`)
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function uploadDatabaseBackup(config: AdminConnectionConfig, file: File): Promise<BackupCreated> {
   try {
-    const r = await client(config).post<BackupCreated>(
+    const r = await apiClient(config).post<BackupCreated>(
       '/admin/backup/upload',
       await file.arrayBuffer(),
       {
@@ -104,19 +80,19 @@ export async function uploadDatabaseBackup(config: AdminConnectionConfig, file: 
       },
     )
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function downloadCurrentDatabase(config: AdminConnectionConfig): Promise<Blob> {
   try {
-    const r = await client(config).get<Blob>('/admin/backup/database/download', { responseType: 'blob' })
+    const r = await apiClient(config).get<Blob>('/admin/backup/database/download', { responseType: 'blob' })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function downloadBackup(config: AdminConnectionConfig, filename: string): Promise<Blob> {
   try {
-    const r = await client(config).get<Blob>(`/admin/backup/${encodeURIComponent(filename)}/download`, { responseType: 'blob' })
+    const r = await apiClient(config).get<Blob>(`/admin/backup/${encodeURIComponent(filename)}/download`, { responseType: 'blob' })
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }

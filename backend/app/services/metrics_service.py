@@ -46,8 +46,15 @@ def _calc_cost(
 class MetricsService:
     """MetricsService implementation."""
 
+    # Cap the in-memory queue so a slow database can't blow up the process.
+    # Records dropped under back-pressure are logged so it's visible.
+    _MAX_QUEUE_SIZE = 10_000
+
     def __init__(self) -> None:
-        self._queue: asyncio.Queue[RequestLogCreate] = asyncio.Queue()
+        self._queue: asyncio.Queue[RequestLogCreate] = asyncio.Queue(
+            maxsize=self._MAX_QUEUE_SIZE
+        )
+        self._dropped = 0
         self._writer_task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
@@ -124,7 +131,15 @@ class MetricsService:
         try:
             self._queue.put_nowait(log)
         except asyncio.QueueFull:
-            logger.warning("metrics_queue_full", request_id=log.request_id)
+            self._dropped += 1
+            # Throttle the warning — every 100 drops is enough signal that
+            # something is wrong without flooding the log.
+            if self._dropped == 1 or self._dropped % 100 == 0:
+                logger.warning(
+                    "metrics_queue_full",
+                    request_id=log.request_id,
+                    total_dropped=self._dropped,
+                )
 
     # Internal implementation note.
 

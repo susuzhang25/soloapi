@@ -130,8 +130,8 @@ onMounted(fetchModels)
           :class="[
             'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
             feedback.type === 'error'
-              ? 'border-rose-200 bg-rose-50 text-rose-900'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-900',
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800',
           ]"
         >
           <AlertTriangle class="mt-0.5 size-4 shrink-0" />
@@ -190,7 +190,7 @@ onMounted(fetchModels)
                   <span
                     :class="[
                       'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      item.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700',
+                      item.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700',
                     ]"
                   >
                     {{ item.is_active ? t('common.enabled') : t('common.disabled') }}

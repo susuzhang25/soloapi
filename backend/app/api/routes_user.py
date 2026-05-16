@@ -5,17 +5,20 @@ import json
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.api.routes_auth import verify_admin_session
+from app.api.routes_auth import verify_user_session
 from app.core.logger import get_logger
+from app.core.security import hash_password, verify_password
 from app.db.engine import db_session
 from app.models.api_key import ApiKeyCreate
 from app.models.provider import ModelPricing, Provider
 from app.services.api_key_service import get_api_key_service
 from app.services.session_service import SessionData
+from app.services.user_service import get_user_service
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/user", tags=["User"])
@@ -28,9 +31,60 @@ def _get_user_id(session: SessionData) -> str:
     return uid
 
 
+# ── /me — profile + password ─────────────────────────────────────────────────
+
+
+class ChangePasswordBody(BaseModel):
+    old_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=4)
+
+
+@router.get("/me", summary="Current user profile")
+async def get_me(session: SessionData = Depends(verify_user_session)) -> dict:
+    """Return the profile of the user owning this session.
+
+    Used by the layout header to show display name / role and by the
+    settings panel to render account info without an extra round-trip
+    through ``/api/admin/users/{id}``.
+    """
+    uid = _get_user_id(session)
+    user = await get_user_service().get(uid)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "display_name": user.display_name,
+        "role": user.role,
+        "status": user.status,
+        "balance": user.balance,
+        "notes": user.notes,
+        "created_at": user.created_at,
+        "last_login_at": user.last_login_at,
+    }
+
+
+@router.post("/me/password", summary="Change my password")
+async def change_my_password(
+    data: ChangePasswordBody,
+    session: SessionData = Depends(verify_user_session),
+) -> dict:
+    """Verify old password, then write the new hash."""
+    uid = _get_user_id(session)
+    svc = get_user_service()
+    user = await svc.get(uid)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not user.password_hash or not verify_password(data.old_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Old password is incorrect")
+    await svc.set_password(uid, hash_password(data.new_password))
+    return {"message": "Password updated"}
+
+
 @router.get("/dashboard", summary="My dashboard statistics")
 async def my_dashboard(
-    session: SessionData = Depends(verify_admin_session),
+    session: SessionData = Depends(verify_user_session),
     db: AsyncSession = Depends(db_session),
 ) -> dict:
     user_id = _get_user_id(session)
@@ -92,7 +146,7 @@ async def my_dashboard(
 
 @router.get("/api-keys", summary="List my API keys")
 async def list_my_keys(
-    session: SessionData = Depends(verify_admin_session),
+    session: SessionData = Depends(verify_user_session),
 ) -> list[dict]:
     user_id = _get_user_id(session)
     keys = await get_api_key_service().list_keys()
@@ -119,7 +173,7 @@ async def list_my_keys(
 async def create_my_key(
     name: str = Query(..., description="Key name"),
     daily_limit_usd: Optional[str] = Query(None, description="Daily USD limit"),
-    session: SessionData = Depends(verify_admin_session),
+    session: SessionData = Depends(verify_user_session),
 ) -> dict:
     user_id = _get_user_id(session)
     data = ApiKeyCreate(name=name, user_id=user_id, daily_limit_usd=daily_limit_usd)
@@ -130,7 +184,7 @@ async def create_my_key(
 @router.delete("/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete my API key")
 async def delete_my_key(
     key_id: str,
-    session: SessionData = Depends(verify_admin_session),
+    session: SessionData = Depends(verify_user_session),
 ) -> None:
     user_id = _get_user_id(session)
     svc = get_api_key_service()
@@ -146,7 +200,7 @@ async def list_my_logs(
     page_size: int = Query(20, ge=1, le=200, description="Items per page"),
     model: Optional[str] = Query(None, description="Filter by model name"),
     sort: str = Query("desc", enum=["asc", "desc"], description="Sort by created_at"),
-    session: SessionData = Depends(verify_admin_session),
+    session: SessionData = Depends(verify_user_session),
     db_session: AsyncSession = Depends(db_session),
 ) -> dict:
     user_id = _get_user_id(session)
@@ -174,7 +228,7 @@ async def list_my_logs(
 
 @router.get("/models", summary="List available models (read-only)")
 async def list_models(
-    session: SessionData = Depends(verify_admin_session),
+    session: SessionData = Depends(verify_user_session),
     db_session: AsyncSession = Depends(db_session),
 ) -> list[dict]:
     stmt = select(ModelPricing)
@@ -207,3 +261,4 @@ async def list_models(
         item["providers"] = model_to_providers.get(item["model_id"], [])
 
     return items
+

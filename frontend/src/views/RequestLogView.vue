@@ -143,9 +143,9 @@ function formatLatency(ms: number | null): string {
 }
 
 function statusLabel(code: number): { label: string; color: string } {
-  if (code >= 200 && code < 300) return { label: String(code), color: 'text-emerald-700 bg-emerald-50' }
-  if (code >= 400 && code < 500) return { label: String(code), color: 'text-amber-700 bg-amber-50' }
-  if (code >= 500) return { label: String(code), color: 'text-rose-700 bg-rose-50' }
+  if (code >= 200 && code < 300) return { label: String(code), color: 'text-emerald-700 bg-emerald-100' }
+  if (code >= 400 && code < 500) return { label: String(code), color: 'text-amber-700 bg-amber-100' }
+  if (code >= 500) return { label: String(code), color: 'text-rose-700 bg-rose-100' }
   return { label: String(code), color: 'text-muted-foreground bg-secondary' }
 }
 
@@ -253,8 +253,8 @@ onMounted(fetchLogs)
             :class="[
               'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
               feedback.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900',
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800',
             ]"
           >
             <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />

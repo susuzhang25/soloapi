@@ -1,0 +1,23 @@
+{
+  "name": "soloapi",
+  "private": true,
+  "version": "0.1.0",
+  "description": "SoloAPI — unified AI provider gateway. Root scripts for one-command dev/preview.",
+  "scripts": {
+    "dev": "concurrently --names \"backend,frontend\" --prefix-colors \"cyan,magenta\" \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "cd backend && uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload",
+    "dev:frontend": "cd frontend && npm run dev",
+    "preview": "npm run build:frontend && npm run start:backend",
+    "build:frontend": "cd frontend && npm run build",
+    "start:backend": "cd backend && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000",
+    "test": "cd backend && uv run pytest tests -q",
+    "install:all": "npm install && cd frontend && npm install && cd ../backend && uv sync --all-groups",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f --tail=100",
+    "docker:build": "docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

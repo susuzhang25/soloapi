@@ -10,6 +10,7 @@ import {
   Trash2,
   Wallet,
   History,
+  KeyRound,
 } from 'lucide-vue-next'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -17,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import {
   Dialog,
   DialogContent,
@@ -53,6 +55,7 @@ import {
   deleteUser,
   adjustBalance,
   getUserTransactions,
+  adminResetUserPassword,
   type UserFormValues,
   type UserRecord,
   type UserRole,
@@ -72,6 +75,10 @@ const transactionsDialogOpen = ref(false)
 const isSubmitting = ref(false)
 const isLoading = ref(false)
 const actionUserId = ref<string | null>(null)
+
+// ── Delete confirm ────────────────────────────────────────────────────────────
+const deleteTarget = ref<UserRecord | null>(null)
+const isDeleting = ref(false)
 const editingUser = ref<UserRecord | null>(null)
 const balanceUser = ref<UserRecord | null>(null)
 const transactions = ref<UserTransaction[]>([])
@@ -85,12 +92,18 @@ const form = reactive<UserFormValues>({
   email: '',
   role: 'user',
   notes: '',
+  password: '',
 })
 
 const balanceForm = reactive({
   amount: '',
   description: '',
 })
+
+// Reset-password dialog state. ``resetUser`` doubles as both the open flag
+// and the target — null means closed, populated means show dialog for user.
+const resetUser = ref<UserRecord | null>(null)
+const resetPasswordValue = ref('')
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -129,6 +142,7 @@ function resetForm() {
   form.email = ''
   form.role = 'user'
   form.notes = ''
+  form.password = ''
   editingUser.value = null
 }
 
@@ -144,7 +158,33 @@ function openEditDialog(user: UserRecord) {
   form.email = user.email ?? ''
   form.role = user.role
   form.notes = user.notes ?? ''
+  // We never edit existing passwords through the standard form — admins use
+  // the dedicated reset dialog so the input never round-trips the old hash.
+  form.password = ''
   dialogOpen.value = true
+}
+
+function openResetPasswordDialog(user: UserRecord) {
+  resetUser.value = user
+  resetPasswordValue.value = ''
+}
+
+async function submitResetPassword() {
+  if (!resetUser.value) return
+  if (resetPasswordValue.value.length < 4) {
+    setFeedback('error', t('users.passwordTooShort'))
+    return
+  }
+  isSubmitting.value = true
+  try {
+    await adminResetUserPassword(connection.value, resetUser.value.id, resetPasswordValue.value)
+    setFeedback('success', t('users.passwordReset', { name: resetUser.value.display_name }))
+    resetUser.value = null
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('users.passwordResetFailed'))
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
 function openBalanceDialog(user: UserRecord) {
@@ -197,12 +237,18 @@ async function submitForm() {
       })
       setFeedback('success', t('users.updated', { name: form.display_name }))
     } else {
+      if (!form.password || form.password.length < 4) {
+        setFeedback('error', t('users.passwordTooShort'))
+        isSubmitting.value = false
+        return
+      }
       await createUser(connection.value, {
         username: form.username,
         display_name: form.display_name,
         email: form.email,
         role: form.role,
         notes: form.notes,
+        password: form.password,
       })
       setFeedback('success', t('users.created', { name: form.display_name }))
     }
@@ -217,18 +263,24 @@ async function submitForm() {
 }
 
 async function handleDelete(user: UserRecord) {
-  const confirmed = window.confirm(t('users.deleteConfirm', { name: user.display_name }))
-  if (!confirmed) return
+  deleteTarget.value = user
+}
 
+async function confirmDelete() {
+  if (!deleteTarget.value) return
+  const user = deleteTarget.value
+  isDeleting.value = true
   actionUserId.value = user.id
   feedback.value = null
   try {
     await deleteUser(connection.value, user.id)
     users.value = users.value.filter((item) => item.id !== user.id)
     setFeedback('success', t('users.deleted', { name: user.display_name }))
+    deleteTarget.value = null
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('users.deleteFailed'))
   } finally {
+    isDeleting.value = false
     actionUserId.value = null
   }
 }
@@ -345,8 +397,8 @@ fetchUsers()
             :class="[
               'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
               feedback.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900',
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800',
             ]"
           >
             <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
@@ -387,8 +439,8 @@ fetchUsers()
                       :class="[
                         'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors',
                         user.status === 'active'
-                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                          : 'bg-rose-50 text-rose-700 hover:bg-rose-100',
+                          ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                          : 'bg-rose-100 text-rose-700 hover:bg-rose-200',
                       ]"
                       :disabled="actionUserId === user.id"
                       @click="handleToggleStatus(user)"
@@ -413,6 +465,9 @@ fetchUsers()
                       </Button>
                       <Button variant="secondary" size="sm" @click="openEditDialog(user)">
                         <PencilLine class="mr-2 size-4" /> {{ t('common.edit') }}
+                      </Button>
+                      <Button variant="secondary" size="sm" @click="openResetPasswordDialog(user)">
+                        <KeyRound class="mr-2 size-4" /> {{ t('users.resetPasswordButton') }}
                       </Button>
                       <Button
                         variant="outline"
@@ -483,6 +538,18 @@ fetchUsers()
             </Select>
           </div>
 
+          <div v-if="!editingUser" class="space-y-2">
+            <Label for="password">{{ t('users.passwordLabel') }}</Label>
+            <Input
+              id="password"
+              v-model="form.password"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="t('users.passwordPlaceholder')"
+            />
+            <p class="text-xs text-muted-foreground">{{ t('users.passwordHint') }}</p>
+          </div>
+
           <div class="space-y-2">
             <Label for="notes">{{ t('users.notes') }}</Label>
             <Textarea id="notes" v-model="form.notes" rows="3" :placeholder="t('users.notesPlaceholder')" />
@@ -494,6 +561,39 @@ fetchUsers()
           <Button :disabled="isSubmitting" @click="submitForm">
             <LoaderCircle v-if="isSubmitting" class="mr-2 size-4 animate-spin" />
             {{ editingUser ? t('common.saveChanges') : t('users.createButton') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- Reset Password Dialog -->
+    <Dialog :open="!!resetUser" @update:open="(v) => !v && (resetUser = null)">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ t('users.resetPasswordTitle', { name: resetUser?.display_name }) }}</DialogTitle>
+          <DialogDescription>{{ t('users.resetPasswordDescription') }}</DialogDescription>
+        </DialogHeader>
+
+        <div class="grid gap-4 py-2">
+          <div class="space-y-2">
+            <Label for="reset-password">{{ t('users.passwordLabel') }}</Label>
+            <Input
+              id="reset-password"
+              v-model="resetPasswordValue"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="t('users.passwordPlaceholder')"
+              @keydown.enter="submitResetPassword"
+            />
+            <p class="text-xs text-muted-foreground">{{ t('users.passwordHint') }}</p>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="secondary" @click="resetUser = null">{{ t('common.cancel') }}</Button>
+          <Button :disabled="isSubmitting" @click="submitResetPassword">
+            <LoaderCircle v-if="isSubmitting" class="mr-2 size-4 animate-spin" />
+            {{ t('users.resetPasswordSubmit') }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -594,5 +694,18 @@ fetchUsers()
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <!-- Delete Confirm Dialog -->
+    <ConfirmDialog
+      :open="!!deleteTarget"
+      :title="t('users.deleteConfirmTitle')"
+      :description="t('users.deleteConfirm', { name: deleteTarget?.display_name })"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      variant="destructive"
+      :loading="isDeleting"
+      @confirm="confirmDelete"
+      @cancel="deleteTarget = null"
+    />
   </div>
 </template>

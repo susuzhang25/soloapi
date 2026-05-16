@@ -207,12 +207,38 @@ soloapi-gateway:local
 
 ## Development / 开发
 
+**One command (recommended) / 一键启动（推荐）:**
+
+```bash
+# Install all dependencies first (only needed once)
+npm run install:all
+
+# Start backend + frontend in parallel
+npm run dev
+```
+
+- Backend hot-reload: http://localhost:8000
+- Frontend HMR: http://localhost:5173
+- Admin UI: http://localhost:5173/admin/login
+- API docs: http://localhost:5173/docs
+
+**Windows users / Windows 用户:** double-click `dev.bat` or run it from cmd.
+
+**Make users / Make 用户:**
+
+```bash
+make install   # first time only
+make dev       # start both services
+```
+
+**Manual / 手动分别启动:**
+
 Backend:
 
 ```bash
 cd backend
 uv sync --locked
-uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 Frontend:
@@ -222,6 +248,17 @@ cd frontend
 npm install
 npm run dev
 ```
+
+## Local production preview / 本地生产预览
+
+Build the frontend and serve everything from the backend on port 8000:
+
+```bash
+npm run preview
+# or: make preview
+```
+
+Open http://localhost:8000/admin/login
 
 ## CI And Images / CI 与镜像
 

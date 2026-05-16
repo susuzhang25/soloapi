@@ -1,30 +1,6 @@
-import axios from 'axios'
+import { apiClient, normalizeAxiosError, type AdminConnectionConfig } from './http'
 
-export interface AdminConnectionConfig {
-  baseUrl: string
-  token: string
-}
-
-function client(config: AdminConnectionConfig) {
-  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '') || '/api'
-  return axios.create({
-    baseURL: baseUrl,
-    timeout: 30000,
-    headers: config.token
-      ? { Authorization: config.token.startsWith('Bearer ') ? config.token : `Bearer ${config.token}` }
-      : undefined,
-  })
-}
-
-function normalizeError(error: unknown): Error {
-  if (axios.isAxiosError(error)) {
-    const detail =
-      (typeof error.response?.data?.detail === 'string' && error.response.data.detail) ||
-      error.message
-    return new Error(detail)
-  }
-  return error instanceof Error ? error : new Error('Request failed')
-}
+export type { AdminConnectionConfig }
 
 export interface PeriodStats {
   requests: number
@@ -47,7 +23,7 @@ export interface AdminDashboardStats {
 
 export async function getAdminDashboard(config: AdminConnectionConfig): Promise<AdminDashboardStats> {
   try {
-    const r = await client(config).get<AdminDashboardStats>('/admin/dashboard')
+    const r = await apiClient(config).get<AdminDashboardStats>('/admin/dashboard')
     return r.data
-  } catch (e) { throw normalizeError(e) }
+  } catch (e) { throw normalizeAxiosError(e) }
 }

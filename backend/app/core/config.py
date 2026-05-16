@@ -65,6 +65,19 @@ class Settings(BaseSettings):
     request_timeout: int = 120
     stream_timeout: int = 300
 
+    # Granular timeouts (seconds) — see :mod:`app.core.timeouts`.
+    upstream_connect_timeout: int = 10
+    stream_idle_timeout: int = 300
+
+    # Per-request retry budget — bounds the failover loop.
+    max_provider_attempts: int = 4
+    max_key_attempts_per_provider: int = 3
+
+    # Connection pool reuse for upstream HTTP/1.1 / HTTP/2 calls.
+    upstream_pool_max_connections: int = 200
+    upstream_pool_max_keepalive: int = 50
+    upstream_keepalive_expiry: int = 30
+
     # Application configuration helpers.
     log_level: str = "INFO"
     log_format: str = "json"

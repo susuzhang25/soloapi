@@ -1,7 +1,6 @@
 """Admin login & session management (no gateway auth required)."""
 from __future__ import annotations
 
-import hashlib
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -10,15 +9,12 @@ from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core.security import hash_password, verify_password
 from app.db.engine import db_session
 from app.models.user import User
 from app.services.session_service import get_session_service
 
 router = APIRouter(tags=["Auth"])
-
-
-def _hash_password(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
 class LoginRequest(BaseModel):
@@ -62,7 +58,7 @@ async def login(data: LoginRequest, session: AsyncSession = Depends(db_session))
     if not user.password_hash:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Password is not set for this account")
 
-    if _hash_password(data.password) != user.password_hash:
+    if not verify_password(data.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
 
     if user.status != "active":
@@ -105,7 +101,7 @@ async def register_admin(data: LoginRequest, session: AsyncSession = Depends(db_
     user = User(
         username=data.username,
         display_name=data.username,
-        password_hash=_hash_password(data.password),
+        password_hash=hash_password(data.password),
         role="admin",
     )
     session.add(user)
@@ -122,15 +118,33 @@ async def register_admin(data: LoginRequest, session: AsyncSession = Depends(db_
 
 
 async def verify_admin_session(request: Request):
-    """Admin session auth dependency. Verifies the session token in Authorization header."""
+    """Verify the bearer session token belongs to an *admin* user.
+
+    Intended as a FastAPI ``Depends`` for endpoints under ``/api/admin/*``.
+    """
+    session_data = await _verify_session(request)
+    if session_data.metadata.get("role") != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
+    return session_data
+
+
+async def verify_user_session(request: Request):
+    """Verify the bearer session token belongs to *any* authenticated user.
+
+    Used by ``/api/user/*`` endpoints — every logged-in user can manage
+    their own keys / view their own logs regardless of role.
+    """
+    return await _verify_session(request)
+
+
+async def _verify_session(request: Request):
     auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        token = auth[7:].strip()
-    else:
+    if not auth.lower().startswith("bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing token",
         )
+    token = auth[7:].strip()
 
     svc = get_session_service()
     session_data = await svc.get(token)
@@ -139,7 +153,6 @@ async def verify_admin_session(request: Request):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session",
         )
-
     return session_data
 
 

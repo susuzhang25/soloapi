@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import AdminLayout from '@/layouts/AdminLayout.vue'
 import UserLayout from '@/layouts/UserLayout.vue'
+import AccountView from '@/views/AccountView.vue'
 import LoginView from '@/views/LoginView.vue'
 import ProviderManagementView from '@/views/ProviderManagementView.vue'
 import ModelPricingView from '@/views/ModelPricingView.vue'
@@ -37,6 +38,7 @@ const router = createRouter({
         { path: '/admin/request-logs', name: 'request-logs', component: RequestLogView },
         { path: '/admin/model-pricing', name: 'model-pricing', component: ModelPricingView },
         { path: '/admin/settings', name: 'settings', component: SettingsView },
+        { path: '/admin/account', name: 'admin-account', component: AccountView },
       ],
     },
     {
@@ -47,6 +49,7 @@ const router = createRouter({
         { path: '/user/keys', name: 'user-keys', component: UserKeyManagementView },
         { path: '/user/models', name: 'user-models', component: UserModelListView },
         { path: '/user/request-logs', name: 'user-logs', component: UserRequestLogView },
+        { path: '/user/account', name: 'user-account', component: AccountView },
       ],
     },
     {

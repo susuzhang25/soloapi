@@ -21,6 +21,7 @@ import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import {
   Dialog,
   DialogContent,
@@ -63,7 +64,6 @@ import {
   toggleProvider,
   toggleProviderKey,
   updateProvider,
-  type AppType,
   type ProviderCategory,
   type ProviderFormValues,
   type ProviderKeyRecord,
@@ -77,13 +77,18 @@ const adminToken = useStorage('soloapi.admin.token', '')
 const { t } = useI18n()
 
 const query = ref('')
-const appTypeFilter = ref<'all' | AppType>('all')
 const enabledFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 const dialogOpen = ref(false)
 const dialogTab = ref<'info' | 'keys'>('info')
 const isSubmitting = ref(false)
 const isLoading = ref(false)
 const actionProviderId = ref<string | null>(null)
+
+// ── Delete confirm dialogs ────────────────────────────────────────────────────
+const deleteProviderTarget = ref<ProviderRecord | null>(null)
+const isDeletingProvider = ref(false)
+const deleteKeyTarget = ref<string | null>(null)
+const isDeletingKey = ref(false)
 const editingProvider = ref<ProviderRecord | null>(null)
 const providers = ref<ProviderRecord[]>([])
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -100,7 +105,7 @@ const newKeyAdding = ref(false)
 const revealedKeys = ref<Record<string, string>>({})
 
 // Test state
-const testResults = ref<Record<string, { loading: boolean; result: TestProviderResult | null }>>({})
+const testResults = ref<Record<string, { loading: boolean; results: TestProviderResult[] | null }>>({})
 
 const form = reactive<ProviderFormValues>(createDefaultProviderForm())
 
@@ -112,13 +117,6 @@ const providerTypeOptions: Array<{ label: string; value: ProviderType }> = [
   { label: 'Azure', value: 'azure' },
   { label: 'Custom', value: 'custom' },
 ]
-
-const appTypeOptions = computed<Array<{ label: string; value: AppType }>>(() => [
-  { label: t('providers.options.generic'), value: 'generic' },
-  { label: 'Claude', value: 'claude' },
-  { label: 'Codex', value: 'codex' },
-  { label: 'Gemini', value: 'gemini' },
-])
 
 const categoryOptions = computed<Array<{ label: string; value: ProviderCategory }>>(() => [
   { label: t('providers.options.official'), value: 'official' },
@@ -138,13 +136,11 @@ const filteredProviders = computed(() => {
   return providers.value.filter((provider) => {
     if (enabledFilter.value === 'enabled' && !provider.is_enabled) return false
     if (enabledFilter.value === 'disabled' && provider.is_enabled) return false
-    if (appTypeFilter.value !== 'all' && provider.app_type !== appTypeFilter.value) return false
     if (!keyword) return true
 
     const haystack = [
       provider.name,
       provider.provider_type,
-      provider.app_type,
       provider.base_url,
       provider.default_model,
       ...(provider.supported_models ?? []),
@@ -271,13 +267,22 @@ async function handleAddKey() {
 }
 
 async function handleDeleteKey(keyId: string) {
-  if (!window.confirm(t('providers.keys.deleteConfirm'))) return
+  deleteKeyTarget.value = keyId
+}
+
+async function confirmDeleteKey() {
+  if (!deleteKeyTarget.value) return
+  const keyId = deleteKeyTarget.value
+  isDeletingKey.value = true
   try {
     await deleteProviderKey(connection.value, keyId)
     providerKeys.value = providerKeys.value.filter((k) => k.id !== keyId)
     delete revealedKeys.value[keyId]
+    deleteKeyTarget.value = null
   } catch (e) {
     setFeedback('error', e instanceof Error ? e.message : t('providers.keys.deleteFailed'))
+  } finally {
+    isDeletingKey.value = false
   }
 }
 
@@ -292,14 +297,15 @@ async function handleToggleKey(key: ProviderKeyRecord) {
 }
 
 async function handleTest(provider: ProviderRecord) {
-  testResults.value[provider.id] = { loading: true, result: null }
+  testResults.value[provider.id] = { loading: true, results: null }
   try {
-    const result = await testProvider(connection.value, provider.id)
-    testResults.value[provider.id] = { loading: false, result }
+    const data = await testProvider(connection.value, provider.id)
+    const results: TestProviderResult[] = 'results' in data ? data.results : [data]
+    testResults.value[provider.id] = { loading: false, results }
   } catch (e) {
     testResults.value[provider.id] = {
       loading: false,
-      result: { success: false, status_code: 0, latency_ms: 0, model: '', message: e instanceof Error ? e.message : 'Error' },
+      results: [{ success: false, status_code: 0, latency_ms: 0, model: '', message: e instanceof Error ? e.message : 'Error' }],
     }
   }
 }
@@ -405,19 +411,24 @@ async function handleToggle(provider: ProviderRecord, nextValue: boolean) {
 }
 
 async function handleDelete(provider: ProviderRecord) {
-  const confirmed = window.confirm(t('providers.deleteConfirm', { name: provider.name }))
-  if (!confirmed) return
+  deleteProviderTarget.value = provider
+}
 
+async function confirmDeleteProvider() {
+  if (!deleteProviderTarget.value) return
+  const provider = deleteProviderTarget.value
+  isDeletingProvider.value = true
   actionProviderId.value = provider.id
   feedback.value = null
-
   try {
     await deleteProvider(connection.value, provider.id)
     providers.value = providers.value.filter((item) => item.id !== provider.id)
     setFeedback('success', t('providers.deleted', { name: provider.name }))
+    deleteProviderTarget.value = null
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('providers.deleteFailed'))
   } finally {
+    isDeletingProvider.value = false
     actionProviderId.value = null
   }
 }
@@ -473,23 +484,11 @@ fetchProviders()
             </div>
           </div>
 
-          <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_180px_180px]">
+          <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_180px]">
             <div class="relative">
               <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input v-model="query" class="pl-9" :placeholder="t('providers.searchPlaceholder')" />
             </div>
-
-            <Select v-model="appTypeFilter">
-              <SelectTrigger>
-                <SelectValue :placeholder="t('common.appType')" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{{ t('providers.allAppTypes') }}</SelectItem>
-                <SelectItem v-for="option in appTypeOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
 
             <Select v-model="enabledFilter">
               <SelectTrigger>
@@ -508,8 +507,8 @@ fetchProviders()
             :class="[
               'flex items-start gap-3 rounded-md border px-4 py-3 text-sm',
               feedback.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900',
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800',
             ]"
           >
             <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
@@ -538,14 +537,13 @@ fetchProviders()
                   <TableCell class="min-w-[200px] align-top">
                     <div class="space-y-1">
                       <div class="font-medium">{{ provider.name }}</div>
-                      <div class="text-xs text-muted-foreground">{{ provider.app_type }}</div>
                     </div>
                   </TableCell>
                   <TableCell class="min-w-[180px] align-top">
                     <div class="space-y-2">
                       <Badge variant="secondary">{{ provider.provider_type || t('common.unknown') }}</Badge>
                       <div class="text-xs text-muted-foreground">
-                        {{ provider.category || t('providers.uncategorized') }} / {{ provider.app_type }}
+                        {{ provider.category || t('providers.uncategorized') }}
                       </div>
                     </div>
                   </TableCell>
@@ -612,18 +610,24 @@ fetchProviders()
                         </Button>
                       </div>
                       <div
-                        v-if="testResults[provider.id]?.result"
-                        :class="[
-                          'text-xs rounded px-2 py-1',
-                          testResults[provider.id].result!.success ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                        ]"
+                        v-if="testResults[provider.id]?.results?.length"
+                        class="flex flex-col gap-1"
                       >
-                        {{ testResults[provider.id].result!.success ? '✓' : '✗' }}
-                        {{ testResults[provider.id].result!.model }}
-                        {{ testResults[provider.id].result!.latency_ms }}ms
-                        <span v-if="!testResults[provider.id].result!.success" class="block truncate max-w-[200px]">
-                          {{ testResults[provider.id].result!.message }}
-                        </span>
+                        <div
+                          v-for="(r, idx) in testResults[provider.id]!.results"
+                          :key="idx"
+                          :class="[
+                            'text-xs rounded px-2 py-1',
+                            r.success ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+                          ]"
+                        >
+                          {{ r.success ? '✓' : '✗' }}
+                          {{ r.model }}
+                          {{ r.latency_ms }}ms
+                          <span v-if="!r.success" class="block truncate max-w-[200px]">
+                            {{ r.message }}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </TableCell>
@@ -659,7 +663,7 @@ fetchProviders()
         </DialogHeader>
 
         <!-- Tabs -->
-        <div class="flex gap-1 border-b mb-4">
+        <div class="flex gap-1 border-b border-border mb-4">
           <button
             :class="['px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors', dialogTab === 'info' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground']"
             @click="dialogTab = 'info'"
@@ -693,16 +697,6 @@ fetchProviders()
           </div>
 
           <div class="space-y-2">
-            <Label>{{ t('common.appType') }}</Label>
-            <Select v-model="form.app_type">
-              <SelectTrigger><SelectValue :placeholder="t('providers.selectAppType')" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="option in appTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div class="space-y-2">
             <Label>{{ t('common.category') }}</Label>
             <Select v-model="form.category">
               <SelectTrigger><SelectValue :placeholder="t('providers.optionalCategory')" /></SelectTrigger>
@@ -722,6 +716,19 @@ fetchProviders()
           <div class="space-y-2 sm:col-span-2">
             <Label for="base-url-field">{{ t('providers.baseUrl') }}</Label>
             <Input id="base-url-field" v-model="form.base_url" placeholder="https://api.openai.com/v1" />
+            <p class="text-xs text-muted-foreground">默认 API 地址，如同时填写下方 OpenAI / Anthropic 地址则优先使用</p>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="openai-url-field">OpenAI 兼容 URL</Label>
+            <Input id="openai-url-field" v-model="form.openai_url" placeholder="https://api.openai.com/v1" />
+            <p class="text-xs text-muted-foreground">留空则使用默认地址</p>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="anthropic-url-field">Anthropic 兼容 URL</Label>
+            <Input id="anthropic-url-field" v-model="form.anthropic_url" placeholder="https://api.anthropic.com" />
+            <p class="text-xs text-muted-foreground">留空则使用默认地址</p>
           </div>
 
           <div class="space-y-2 sm:col-span-2">
@@ -911,5 +918,31 @@ fetchProviders()
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <!-- Delete Provider Confirm -->
+    <ConfirmDialog
+      :open="!!deleteProviderTarget"
+      :title="t('providers.deleteConfirmTitle')"
+      :description="t('providers.deleteConfirm', { name: deleteProviderTarget?.name })"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      variant="destructive"
+      :loading="isDeletingProvider"
+      @confirm="confirmDeleteProvider"
+      @cancel="deleteProviderTarget = null"
+    />
+
+    <!-- Delete Key Confirm -->
+    <ConfirmDialog
+      :open="!!deleteKeyTarget"
+      :title="t('providers.keys.deleteConfirmTitle')"
+      :description="t('providers.keys.deleteConfirm')"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      variant="destructive"
+      :loading="isDeletingKey"
+      @confirm="confirmDeleteKey"
+      @cancel="deleteKeyTarget = null"
+    />
   </div>
 </template>

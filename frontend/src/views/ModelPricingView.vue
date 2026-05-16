@@ -17,6 +17,7 @@ import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import UseModelDialog from '@/components/UseModelDialog.vue'
 import {
   Dialog,
@@ -60,6 +61,10 @@ const searchQuery = ref('')
 const editingItem = ref<ModelPricingRecord | null>(null)
 const dialogOpen = ref(false)
 const isSubmitting = ref(false)
+
+// ── Delete confirm ────────────────────────────────────────────────────────────
+const deleteTarget = ref<ModelPricingRecord | null>(null)
+const isDeleting = ref(false)
 
 const useModelId = ref('')
 const useDialogOpen = ref(false)
@@ -204,15 +209,22 @@ async function submitEdit() {
 }
 
 async function handleDelete(item: ModelPricingRecord) {
-  const confirmed = window.confirm(t('pricing.deleteConfirm', { model: item.model_id }))
-  if (!confirmed) return
+  deleteTarget.value = item
+}
+
+async function confirmDelete() {
+  if (!deleteTarget.value) return
+  isDeleting.value = true
   feedback.value = null
   try {
-    await deleteModelPricing(connection.value, item.model_id)
-    setFeedback('success', t('pricing.deleted', { model: item.model_id }))
+    await deleteModelPricing(connection.value, deleteTarget.value.model_id)
+    setFeedback('success', t('pricing.deleted', { model: deleteTarget.value.model_id }))
+    deleteTarget.value = null
     await fetchPricing()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('pricing.deleteFailed'))
+  } finally {
+    isDeleting.value = false
   }
 }
 
@@ -269,8 +281,8 @@ onMounted(fetchPricing)
             :class="[
               'flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm',
               feedback.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900',
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800',
             ]"
           >
             <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
@@ -345,8 +357,8 @@ onMounted(fetchPricing)
                       :class="[
                         'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
                         item.is_active
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-rose-50 text-rose-700',
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-rose-100 text-rose-700',
                       ]"
                     >
                       {{ item.is_active ? t('common.enabled') : t('common.disabled') }}
@@ -487,6 +499,19 @@ onMounted(fetchPricing)
       :model-id="useModelId"
       :keys="useKeys"
       @update:open="useDialogOpen = $event"
+    />
+
+    <!-- Delete Confirm Dialog -->
+    <ConfirmDialog
+      :open="!!deleteTarget"
+      :title="t('pricing.deleteConfirmTitle')"
+      :description="t('pricing.deleteConfirm', { model: deleteTarget?.model_id })"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      variant="destructive"
+      :loading="isDeleting"
+      @confirm="confirmDelete"
+      @cancel="deleteTarget = null"
     />
   </div>
 </template>
