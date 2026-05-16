@@ -31,6 +31,7 @@ async def apply_migrations() -> None:
         await _add_column_if_missing(conn, "api_keys", "key_value", "TEXT")
         await _add_column_if_missing(conn, "providers", "weight", "INTEGER")
         await _backfill_weight_from_priority(conn)
+        await _fix_priority_not_null(conn)
         await _add_column_if_missing(conn, "provider_model_health", "updated_at", "INTEGER")
         await _maybe_rebuild_model_pricing(conn)
         await _rebuild_usage_daily_rollups_if_legacy(conn)
@@ -75,6 +76,75 @@ async def _backfill_weight_from_priority(conn) -> None:
     ))
     if result.rowcount:
         logger.info("schema_migration", action="backfill_weight_from_priority", rows=result.rowcount)
+
+
+async def _fix_priority_not_null(conn) -> None:
+    """The legacy ``providers.priority`` column has a NOT NULL constraint but
+    the ORM no longer writes it. We give it a DEFAULT 100 so new INSERTs
+    that omit it don't fail.
+
+    SQLite doesn't support ALTER COLUMN, so we use a direct sqlite3 connection
+    (bypassing SQLAlchemy's transaction management) to rebuild the table.
+    """
+    if not await _column_exists(conn, "providers", "priority"):
+        return
+
+    rows = (await conn.execute(text("PRAGMA table_info(providers)"))).fetchall()
+    priority_row = next((r for r in rows if r[1] == "priority"), None)
+    if priority_row is None:
+        return
+    notnull = priority_row[3]
+    has_default = priority_row[4] is not None
+    if not notnull or has_default:
+        return  # Already nullable or has a default — nothing to do.
+
+    logger.info("schema_migration", action="fix_priority_not_null", table="providers")
+
+    # Use raw sqlite3 (synchronous) to avoid SQLAlchemy transaction/FK issues.
+    import sqlite3 as _sqlite3
+    from app.core.config import get_settings
+
+    db_path = str(get_settings().db_abs_path)
+
+    def _do_fix():
+        c = _sqlite3.connect(db_path)
+        try:
+            c.execute("PRAGMA foreign_keys=OFF")
+            c.execute("BEGIN")
+            # Get column info
+            col_rows = c.execute("PRAGMA table_info(providers)").fetchall()
+            col_defs = []
+            for r in col_rows:
+                name, typ, nn, dflt, pk = r[1], r[2], r[3], r[4], r[5]
+                if name == "priority":
+                    col_defs.append(f"  {name} {typ} DEFAULT 100")
+                elif pk:
+                    col_defs.append(f"  {name} {typ} PRIMARY KEY")
+                elif nn and dflt is None:
+                    col_defs.append(f"  {name} {typ} NOT NULL")
+                elif nn and dflt is not None:
+                    col_defs.append(f"  {name} {typ} NOT NULL DEFAULT {dflt}")
+                elif dflt is not None:
+                    col_defs.append(f"  {name} {typ} DEFAULT {dflt}")
+                else:
+                    col_defs.append(f"  {name} {typ}")
+            col_names = ", ".join(r[1] for r in col_rows)
+            col_defs_sql = ",\n".join(col_defs)
+            c.execute(f"CREATE TABLE _providers_new (\n{col_defs_sql}\n)")
+            c.execute(f"INSERT INTO _providers_new ({col_names}) SELECT {col_names} FROM providers")
+            c.execute("DROP TABLE providers")
+            c.execute("ALTER TABLE _providers_new RENAME TO providers")
+            c.execute("COMMIT")
+            c.execute("PRAGMA foreign_keys=ON")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
+        finally:
+            c.close()
+
+    import asyncio
+    await asyncio.to_thread(_do_fix)
+    logger.info("schema_migration", action="fix_priority_not_null_done", table="providers")
 
 
 async def _maybe_rebuild_model_pricing(conn) -> None:

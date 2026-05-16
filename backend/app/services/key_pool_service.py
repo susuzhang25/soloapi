@@ -144,22 +144,30 @@ class KeyPoolService:
                     break
 
         # Only persist to DB for real provider_keys rows.
+        # Use asyncio.shield so the DB write isn't cancelled when the HTTP
+        # request scope closes (Starlette BaseHTTPMiddleware cancel scope).
+        async def _persist():
+            try:
+                async with get_session() as session:
+                    stmt = select(ProviderKey).where(
+                        ProviderKey.provider_id == provider_id,
+                        ProviderKey.api_key == api_key,
+                    )
+                    result = await session.exec(stmt)
+                    pk = result.first()
+                    if pk:
+                        pk.total_requests += 1
+                        pk.last_used_at = now_ts
+                        pk.in_cooldown = False
+                        pk.cooldown_until = None
+                        session.add(pk)
+                        await session.commit()
+            except Exception:
+                pass
+
         try:
-            async with get_session() as session:
-                stmt = select(ProviderKey).where(
-                    ProviderKey.provider_id == provider_id,
-                    ProviderKey.api_key == api_key,
-                )
-                result = await session.exec(stmt)
-                pk = result.first()
-                if pk:
-                    pk.total_requests += 1
-                    pk.last_used_at = now_ts
-                    pk.in_cooldown = False
-                    pk.cooldown_until = None
-                    session.add(pk)
-                    await session.commit()
-        except Exception:
+            await asyncio.shield(_persist())
+        except asyncio.CancelledError:
             pass
 
     async def mark_error(
@@ -189,23 +197,31 @@ class KeyPoolService:
         )
 
         # Only persist to DB for real provider_keys rows (not synthetic slots).
+        # Use asyncio.shield so the DB write isn't cancelled when the HTTP
+        # request scope closes.
+        async def _persist():
+            try:
+                async with get_session() as session:
+                    stmt = select(ProviderKey).where(
+                        ProviderKey.provider_id == provider_id,
+                        ProviderKey.api_key == api_key,
+                    )
+                    result = await session.exec(stmt)
+                    pk = result.first()
+                    if pk:
+                        pk.total_errors += 1
+                        pk.last_error_at = now_ts
+                        pk.last_error = error[:200]
+                        pk.in_cooldown = True
+                        pk.cooldown_until = cooldown_until_ts
+                        session.add(pk)
+                        await session.commit()
+            except Exception:
+                pass
+
         try:
-            async with get_session() as session:
-                stmt = select(ProviderKey).where(
-                    ProviderKey.provider_id == provider_id,
-                    ProviderKey.api_key == api_key,
-                )
-                result = await session.exec(stmt)
-                pk = result.first()
-                if pk:
-                    pk.total_errors += 1
-                    pk.last_error_at = now_ts
-                    pk.last_error = error[:200]
-                    pk.in_cooldown = True
-                    pk.cooldown_until = cooldown_until_ts
-                    session.add(pk)
-                    await session.commit()
-        except Exception:
+            await asyncio.shield(_persist())
+        except asyncio.CancelledError:
             pass
 
     # Internal implementation note.
