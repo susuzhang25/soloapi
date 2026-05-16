@@ -358,13 +358,13 @@ async def test_provider(
     config_openai_url = cfg.get("openai_url")
     config_anthropic_url = cfg.get("anthropic_url")
 
-    has_openai = bool(config_openai_url or base_url)
-    has_anthropic = bool(config_anthropic_url)
+    # Determine which protocols to test.
+    # Priority: explicit config URLs > provider_type > URL heuristics.
+    is_anthropic_type = ptype == "anthropic" or "anthropic" in (base_url or "").lower()
+    is_openai_type = ptype in ("openai", "openai_compatible", "azure") or not is_anthropic_type
 
-    if not has_openai and not has_anthropic:
-        is_anthropic = ptype == "anthropic" or "/anthropic/" in base_url.lower()
-        has_openai = not is_anthropic
-        has_anthropic = is_anthropic
+    has_anthropic = bool(config_anthropic_url or (is_anthropic_type and base_url))
+    has_openai = bool(config_openai_url or (is_openai_type and base_url))
 
     if model:
         models_to_test = [model]
@@ -391,7 +391,11 @@ async def test_provider(
                 payload = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
             else:
                 test_url = openai_chat_completions_url(config_openai_url or base_url)
-                test_headers = {provider.api_key_header or "Authorization": f"Bearer {api_key}"}
+                key_header = provider.api_key_header or "Authorization"
+                # Only wrap with "Bearer " for Authorization header; custom headers
+                # like x-api-key take the raw key value.
+                key_value = f"Bearer {api_key}" if key_header.lower() == "authorization" else api_key
+                test_headers = {key_header: key_value, "content-type": "application/json"}
                 payload = {"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16, "stream": False}
 
             try:
