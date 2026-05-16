@@ -98,8 +98,9 @@ async function fetchHealth() {
     const map: Record<string, ProviderHealthEntry> = {}
     for (const entry of resp.providers) map[entry.id] = entry
     healthMap.value = map
-  } catch {
-    // Health is best-effort; don't surface errors here
+  } catch (e) {
+    // Health is best-effort; log but don't surface to user
+    console.warn('[health] fetchHealth failed:', e)
   }
 }
 
@@ -634,45 +635,67 @@ onUnmounted(stopHealthPolling)
                   <TableCell class="align-top">
                     <!-- Health status badge -->
                     <template v-if="healthMap[provider.id]">
-                      <span
-                        :class="[
-                          'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium',
-                          healthMap[provider.id].status === 'ok'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : healthMap[provider.id].status === 'degraded'
-                              ? 'bg-amber-100 text-amber-700'
-                              : healthMap[provider.id].status === 'open'
-                                ? 'bg-rose-100 text-rose-700'
-                                : healthMap[provider.id].status === 'no_keys'
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : 'bg-slate-100 text-slate-500',
-                        ]"
-                        :title="healthMap[provider.id].status === 'open'
-                          ? `熔断中，${healthMap[provider.id].circuit_breaker.recovery_remaining_s ?? '?'}s 后自动探测`
-                          : healthMap[provider.id].status === 'no_keys'
-                            ? `所有 Key 冷却中 (${healthMap[provider.id].keys.in_cooldown}/${healthMap[provider.id].keys.total})`
-                            : healthMap[provider.id].status === 'degraded'
-                              ? `${healthMap[provider.id].keys.in_cooldown} 个 Key 冷却中`
-                              : ''"
-                      >
+                      <div class="flex flex-col gap-1">
                         <span
                           :class="[
-                            'size-1.5 rounded-full',
-                            healthMap[provider.id].status === 'ok' ? 'bg-emerald-500' :
-                            healthMap[provider.id].status === 'degraded' ? 'bg-amber-500' :
-                            'bg-rose-500',
+                            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium w-fit',
+                            healthMap[provider.id].status === 'ok'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : healthMap[provider.id].status === 'degraded'
+                                ? 'bg-amber-100 text-amber-700'
+                                : healthMap[provider.id].status === 'open'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : healthMap[provider.id].status === 'no_keys'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-slate-100 text-slate-500',
                           ]"
-                        />
-                        {{
-                          healthMap[provider.id].status === 'ok' ? t('common.active') :
-                          healthMap[provider.id].status === 'degraded' ? t('providers.healthDegraded') :
-                          healthMap[provider.id].status === 'open' ? t('providers.healthOpen') :
-                          healthMap[provider.id].status === 'no_keys' ? t('providers.healthNoKeys') :
-                          t('common.unknown')
-                        }}
-                      </span>
+                          :title="healthMap[provider.id].status === 'open'
+                            ? `熔断中，${healthMap[provider.id].circuit_breaker.recovery_remaining_s ?? '?'}s 后自动探测恢复`
+                            : healthMap[provider.id].status === 'no_keys'
+                              ? `所有 Key 冷却中 (${healthMap[provider.id].keys.in_cooldown}/${healthMap[provider.id].keys.total})`
+                              : healthMap[provider.id].status === 'degraded'
+                                ? `${healthMap[provider.id].keys.in_cooldown} 个 Key 冷却中`
+                                : ''"
+                        >
+                          <span
+                            :class="[
+                              'size-1.5 rounded-full',
+                              healthMap[provider.id].status === 'ok' ? 'bg-emerald-500' :
+                              healthMap[provider.id].status === 'degraded' ? 'bg-amber-500' :
+                              'bg-rose-500',
+                            ]"
+                          />
+                          {{
+                            healthMap[provider.id].status === 'ok' ? '正常' :
+                            healthMap[provider.id].status === 'degraded' ? '部分Key冷却' :
+                            healthMap[provider.id].status === 'open' ? '熔断中' :
+                            healthMap[provider.id].status === 'no_keys' ? 'Key全冷却' :
+                            '未知'
+                          }}
+                        </span>
+                        <!-- Key stats -->
+                        <span
+                          v-if="healthMap[provider.id].keys.total > 0"
+                          class="text-[10px] text-muted-foreground"
+                          :class="healthMap[provider.id].keys.in_cooldown > 0 ? 'text-amber-600' : ''"
+                        >
+                          Key: {{ healthMap[provider.id].keys.available }}/{{ healthMap[provider.id].keys.total }} 可用
+                          <span v-if="healthMap[provider.id].keys.in_cooldown > 0">
+                            ({{ healthMap[provider.id].keys.in_cooldown }} 冷却中)
+                          </span>
+                        </span>
+                        <!-- Circuit breaker detail when open -->
+                        <span
+                          v-if="healthMap[provider.id].circuit_breaker.state === 'open'"
+                          class="text-[10px] text-rose-600"
+                        >
+                          {{ healthMap[provider.id].circuit_breaker.recovery_remaining_s ?? '?' }}s 后探测
+                        </span>
+                      </div>
                     </template>
-                    <span v-else class="text-xs text-muted-foreground">—</span>
+                    <span v-else class="text-xs text-muted-foreground">
+                      <LoaderCircle class="inline size-3 animate-spin mr-1" />
+                    </span>
                   </TableCell>
                   <TableCell class="align-top">
                     <Switch
