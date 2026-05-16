@@ -9,8 +9,8 @@ SoloAPI 是一个自托管的 LLM API 网关，用于统一管理多供应商、
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/JiugeLi/jiugeapi.git
-cd jiugeapi
+git clone https://github.com/JiugeLi/soloapi.git
+cd soloapi
 ```
 
 ### 2. Log in to GitHub Container Registry if needed
@@ -18,7 +18,7 @@ cd jiugeapi
 The default image is published by GitHub Actions:
 
 ```text
-ghcr.io/jiugeli/jiugeapi:master
+ghcr.io/jiugeli/soloapi:master
 ```
 
 If the package is public, you can skip login. If Docker cannot pull the image, create a GitHub token with `read:packages` permission, then run:
@@ -49,8 +49,8 @@ If deploying on a server, replace `localhost` with your server IP or domain name
 ### 1. 拉取代码
 
 ```bash
-git clone https://github.com/JiugeLi/jiugeapi.git
-cd jiugeapi
+git clone https://github.com/JiugeLi/soloapi.git
+cd soloapi
 ```
 
 ### 2. 按需登录 GitHub Container Registry
@@ -58,7 +58,7 @@ cd jiugeapi
 GitHub Actions 会自动构建并推送镜像：
 
 ```text
-ghcr.io/jiugeli/jiugeapi:master
+ghcr.io/jiugeli/soloapi:master
 ```
 
 如果镜像是公开包，可以跳过登录。如果拉取镜像时报权限错误，请创建一个带 `read:packages` 权限的 GitHub token，然后执行：
@@ -125,23 +125,23 @@ docker compose up -d
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `JIUGEAPI_IMAGE` | `ghcr.io/jiugeli/jiugeapi:master` | Docker image to run |
-| `JIUGEAPI_PULL_POLICY` | `always` | Image pull policy |
-| `JIUGEAPI_PORT` | `8000` | Host port mapped to container port `8000` |
+| `SOLOAPI_IMAGE` | `ghcr.io/jiugeli/soloapi:master` | Docker image to run |
+| `SOLOAPI_PULL_POLICY` | `always` | Image pull policy |
+| `SOLOAPI_PORT` | `8000` | Host port mapped to container port `8000` |
 | `LOG_LEVEL` | `INFO` | Log level |
 | `REQUIRE_AUTH` | `false` | Whether gateway API key auth is required |
 | `RATE_LIMIT_ENABLED` | `true` | Whether rate limiting is enabled |
 
-Note: the Docker Compose environment variable names are kept as `JIUGEAPI_*` for compatibility with existing deployments. They can be renamed in a future breaking release.
+Note: Docker Compose now uses `SOLOAPI_*` variables. The compose file still accepts the old `JIUGEAPI_*` variables as a compatibility fallback.
 
-说明：Docker Compose 环境变量名暂时保留为 `JIUGEAPI_*`，用于兼容已有部署。后续如做破坏性版本升级，可以再统一迁移为 SoloAPI 命名。
+说明：Docker Compose 现在使用 `SOLOAPI_*` 环境变量；compose 文件仍兼容旧的 `JIUGEAPI_*` 变量，方便已有部署平滑迁移。
 
 Example: run on port `18000`.
 
 示例：改用 `18000` 端口启动。
 
 ```bash
-JIUGEAPI_PORT=18000 docker compose up -d
+SOLOAPI_PORT=18000 docker compose up -d
 ```
 
 Then open / 然后访问：
@@ -155,19 +155,19 @@ On Windows PowerShell:
 Windows PowerShell 写法：
 
 ```powershell
-$env:JIUGEAPI_PORT = "18000"
+$env:SOLOAPI_PORT = "18000"
 docker compose up -d
 ```
 
 ## Data Persistence / 数据持久化
 
-The SQLite database is stored in the Docker named volume `jiugeapi_data`:
+The SQLite database is stored in the Docker named volume `soloapi_data`:
 
-SQLite 数据库保存在 Docker named volume `jiugeapi_data` 中：
+SQLite 数据库保存在 Docker named volume `soloapi_data` 中：
 
 ```text
 Container path / 容器路径: /app/data/api_gateway.db
-Volume name / 卷名称:      jiugeapi_data
+Volume name / 卷名称:      soloapi_data
 ```
 
 The admin UI includes database upload, download, backup, and restore tools.
@@ -184,7 +184,7 @@ You can also create a backup from the command line:
 也可以用命令行备份：
 
 ```bash
-docker compose exec jiugeapi-gateway sqlite3 /app/data/api_gateway.db ".backup /app/data/backup.db"
+docker compose exec soloapi-gateway sqlite3 /app/data/api_gateway.db ".backup /app/data/backup.db"
 ```
 
 ## Local Image Build / 本地构建镜像
@@ -202,7 +202,7 @@ This builds and runs:
 这会构建并运行：
 
 ```text
-jiugeapi-gateway:local
+soloapi-gateway:local
 ```
 
 ## Development / 开发
@@ -239,7 +239,7 @@ The default deployment image is:
 默认部署镜像：
 
 ```text
-ghcr.io/jiugeli/jiugeapi:master
+ghcr.io/jiugeli/soloapi:master
 ```
 
 ## License

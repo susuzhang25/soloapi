@@ -1,13 +1,13 @@
-name: jiugeapi
+name: soloapi
 
 services:
-  jiugeapi-gateway:
-    image: ${JIUGEAPI_IMAGE:-ghcr.io/jiugeli/jiugeapi:master}
-    pull_policy: ${JIUGEAPI_PULL_POLICY:-always}
-    container_name: jiugeapi-gateway
+  soloapi-gateway:
+    image: ${SOLOAPI_IMAGE:-${JIUGEAPI_IMAGE:-ghcr.io/jiugeli/soloapi:master}}
+    pull_policy: ${SOLOAPI_PULL_POLICY:-${JIUGEAPI_PULL_POLICY:-always}}
+    container_name: soloapi-gateway
     restart: unless-stopped
     ports:
-      - "${JIUGEAPI_PORT:-8000}:8000"
+      - "${SOLOAPI_PORT:-${JIUGEAPI_PORT:-8000}}:8000"
     environment:
       APP_ENV: production
       DB_PATH: /app/data/api_gateway.db
@@ -15,9 +15,9 @@ services:
       REQUIRE_AUTH: ${REQUIRE_AUTH:-false}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
     volumes:
-      - jiugeapi_data:/app/data
+      - soloapi_data:/app/data
     networks:
-      - jiugeapi-network
+      - soloapi-network
     healthcheck:
       test:
         [
@@ -32,8 +32,8 @@ services:
       start_period: 40s
 
 networks:
-  jiugeapi-network:
+  soloapi-network:
     driver: bridge
 
 volumes:
-  jiugeapi_data:
+  soloapi_data:

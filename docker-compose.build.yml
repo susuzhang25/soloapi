@@ -1,8 +1,8 @@
 services:
-  jiugeapi-gateway:
+  soloapi-gateway:
     build:
       context: .
       dockerfile: Dockerfile
       target: production
-    image: jiugeapi-gateway:local
+    image: soloapi-gateway:local
     pull_policy: never
