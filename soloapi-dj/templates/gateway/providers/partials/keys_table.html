@@ -1,0 +1,33 @@
+<div class="table-card">
+    <table class="tbl">
+        <thead><tr><th>Name</th><th>Key</th><th>Requests</th><th>Errors</th><th>Active</th><th class="text-right">Actions</th></tr></thead>
+        <tbody>
+        {% for key in keys %}
+        <tr id="pkey-{{ key.pk }}">
+            <td>{{ key.name|default:"-" }}</td>
+            <td class="font-mono text-xs text-gray-500">{{ key.api_key|truncatechars:20 }}</td>
+            <td>{{ key.total_requests }}</td>
+            <td class="{% if key.total_errors > 0 %}text-red-600 font-medium{% endif %}">{{ key.total_errors }}</td>
+            <td>
+                <form method="post" action="{% url 'gateway:provider_key_toggle' provider.pk key.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" hx-post="{% url 'gateway:provider_key_toggle' provider.pk key.pk %}" hx-target="#keys-table"
+                            class="relative inline-flex h-4 w-7 items-center rounded-full transition-colors text-[10px] {% if key.is_active %}bg-green-500{% else %}bg-gray-300{% endif %}">
+                        <span class="inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform {% if key.is_active %}translate-x-3.5{% else %}translate-x-0.5{% endif %}"></span>
+                    </button>
+                </form>
+            </td>
+            <td class="text-right">
+                <form method="post" action="{% url 'gateway:provider_key_delete' provider.pk key.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" hx-post="{% url 'gateway:provider_key_delete' provider.pk key.pk %}" hx-target="#keys-table" hx-confirm="Delete this key?"
+                            class="btn btn-danger btn-xs">Delete</button>
+                </form>
+            </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-gray-400 py-8">No keys configured</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

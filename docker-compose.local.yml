@@ -1,0 +1,22 @@
+services:
+  web:
+    build: .
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - soloapi_data:/app/data
+    env_file:
+      - ./soloapi-dj/.env
+    environment:
+      - DEBUG=false
+      - DJANGO_SETTINGS_MODULE=soloapi.settings
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  soloapi_data:

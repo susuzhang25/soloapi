@@ -1,39 +1,24 @@
-name: soloapi
-
 services:
-  soloapi-gateway:
-    image: ${SOLOAPI_IMAGE:-${JIUGEAPI_IMAGE:-ghcr.io/jiugeli/soloapi:master}}
-    pull_policy: ${SOLOAPI_PULL_POLICY:-${JIUGEAPI_PULL_POLICY:-always}}
-    container_name: soloapi-gateway
-    restart: unless-stopped
+  web:
+    # 使用 GitHub Actions 推送到 GHCR 的镜像
+    # 部署时: IMAGE=ghcr.io/jiugeli/soloapi:latest docker compose up -d
+    image: ${IMAGE:-ghcr.io/jiugeli/soloapi:latest}
     ports:
-      - "${SOLOAPI_PORT:-${JIUGEAPI_PORT:-8000}}:8000"
-    environment:
-      APP_ENV: production
-      DB_PATH: /app/data/api_gateway.db
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      REQUIRE_AUTH: ${REQUIRE_AUTH:-false}
-      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      - "${PORT:-8000}:8000"
     volumes:
       - soloapi_data:/app/data
-    networks:
-      - soloapi-network
+    env_file:
+      - ./soloapi-dj/.env
+    environment:
+      - DEBUG=false
+      - DJANGO_SETTINGS_MODULE=soloapi.settings
+    restart: unless-stopped
     healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import httpx; httpx.get('http://localhost:8000/health', timeout=5)",
-        ]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
-
-networks:
-  soloapi-network:
-    driver: bridge
 
 volumes:
   soloapi_data:

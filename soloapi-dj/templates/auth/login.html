@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}SoloAPI — Sign In{% endblock %}
+{% block body %}
+<div class="min-h-screen flex">
+
+  <!-- Left hero panel -->
+  <div class="hidden lg:flex lg:w-[520px] flex-col justify-between p-10 flex-shrink-0 bg-surface-950 relative overflow-hidden">
+    <!-- Decorative gradient orbs -->
+    <div class="absolute -top-32 -left-32 w-64 h-64 bg-brand-500/10 rounded-full blur-3xl"></div>
+    <div class="absolute -bottom-32 -right-32 w-64 h-64 bg-brand-700/10 rounded-full blur-3xl"></div>
+
+    <div class="relative z-10">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center shadow-lg shadow-brand-500/25">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+          </svg>
+        </div>
+        <span class="text-white font-semibold text-lg tracking-tight">SoloAPI</span>
+      </div>
+    </div>
+
+    <div class="relative z-10 space-y-8">
+      <div>
+        <h1 class="text-[32px] font-bold text-white leading-[1.15] tracking-tight">
+          Unified AI<br>Provider Gateway
+        </h1>
+        <p class="text-[15px] text-surface-400 mt-3 leading-relaxed">
+          Route, manage and monitor all your AI provider calls from one place.
+        </p>
+      </div>
+      <div class="space-y-3">
+        <div class="flex items-center gap-3">
+          <div class="w-6 h-6 rounded-full bg-brand-500/15 flex items-center justify-center flex-shrink-0">
+            <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
+            </svg>
+          </div>
+          <span class="text-sm text-surface-300">OpenAI, Anthropic, Gemini Compatible</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <div class="w-6 h-6 rounded-full bg-brand-500/15 flex items-center justify-center flex-shrink-0">
+            <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
+            </svg>
+          </div>
+          <span class="text-sm text-surface-300">Multi-provider Failover & Key Rotation</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <div class="w-6 h-6 rounded-full bg-brand-500/15 flex items-center justify-center flex-shrink-0">
+            <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
+            </svg>
+          </div>
+          <span class="text-sm text-surface-300">Usage Tracking & Cost Analytics</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="relative z-10 text-xs text-surface-600">&copy; 2025 SoloAPI</div>
+  </div>
+
+  <!-- Right form panel -->
+  <div class="flex-1 flex items-center justify-center px-6 bg-white">
+    <div class="w-full max-w-[400px]">
+
+      {% if messages %}
+        {% for msg in messages %}
+        <div class="mb-5 px-4 py-3 rounded-lg text-sm font-medium
+          {% if msg.tags == 'error' %}bg-red-50 text-red-700 border border-red-100
+          {% elif msg.tags == 'success' %}bg-emerald-50 text-emerald-700 border border-emerald-100
+          {% else %}bg-blue-50 text-blue-700 border border-blue-100{% endif %}">
+          {{ msg }}
+        </div>
+        {% endfor %}
+      {% endif %}
+
+      {% if needs_setup %}
+      <!-- Setup form -->
+      <div class="mb-8">
+        <h2 class="text-xl font-semibold text-surface-900 tracking-tight">Create admin account</h2>
+        <p class="text-sm text-surface-400 mt-1.5">First-time setup — this account will have full access.</p>
+      </div>
+      <form method="post" class="space-y-4">
+        {% csrf_token %}
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Username</label>
+          <input type="text" name="username" required autocomplete="username" class="field" placeholder="admin">
+        </div>
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Display Name</label>
+          <input type="text" name="display_name" class="field" placeholder="Administrator">
+        </div>
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Email <span class="text-surface-300 font-normal">(optional)</span></label>
+          <input type="email" name="email" class="field" placeholder="admin@example.com">
+        </div>
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Password</label>
+          <input type="password" name="password" required autocomplete="new-password" class="field">
+        </div>
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Confirm Password</label>
+          <input type="password" name="confirm_password" required autocomplete="new-password" class="field">
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg transition-colors mt-1">
+          Create Account
+        </button>
+      </form>
+
+      {% else %}
+      <!-- Login form -->
+      <div class="mb-8">
+        <h2 class="text-xl font-semibold text-surface-900 tracking-tight">Welcome back</h2>
+        <p class="text-sm text-surface-400 mt-1.5">Sign in to your SoloAPI account.</p>
+      </div>
+      <form method="post" class="space-y-4">
+        {% csrf_token %}
+        {% if form.errors %}
+        <div class="px-4 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-100">
+          Invalid username or password.
+        </div>
+        {% endif %}
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Username</label>
+          <input type="text" name="username" required autocomplete="username" class="field">
+        </div>
+        <div>
+          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Password</label>
+          <input type="password" name="password" required autocomplete="current-password" class="field">
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg transition-colors mt-1">
+          Sign In
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

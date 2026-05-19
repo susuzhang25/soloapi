@@ -1,0 +1,38 @@
+[project]
+name = "soloapi-dj"
+version = "0.1.0"
+description = "SoloAPI - Unified AI Provider Gateway (Django Edition)"
+requires-python = ">=3.12"
+dependencies = [
+    "django>=5.2",
+    "django-htmx>=1.23",
+    "django-allauth>=65.0",
+    "django-extensions>=4.1",
+    "httpx[http2]>=0.28",
+    "structlog>=25.0",
+    "python-dotenv>=1.1",
+    "uvicorn[standard]>=0.34",
+]
+
+[project.optional-dependencies]
+dev = [
+    "django-browser-reload>=1.18",
+    "watchdog>=6.0",
+    "pytest>=8.0",
+    "pytest-django>=4.10",
+    "pytest-asyncio>=0.24",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["soloapi*", "gateway*"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "soloapi.settings"
+asyncio_mode = "auto"
+python_files = "tests/*.py"
+python_classes = "Test*"
+python_functions = "test_*"

@@ -1,0 +1,56 @@
+{% extends "admin_layout.html" %}
+{% block title %}My Account - SoloAPI{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto space-y-5">
+    <div class="page-header">
+        <div class="page-title">My Account</div>
+    </div>
+
+    <div class="card">
+        <h2 class="text-base font-semibold mb-4">Profile</h2>
+        <div class="grid grid-cols-2 gap-4 text-sm">
+            <div><span class="text-gray-500">Username:</span> <span class="font-medium">{{ user_obj.username }}</span></div>
+            <div><span class="text-gray-500">Display Name:</span> <span class="font-medium">{{ user_obj.display_name }}</span></div>
+            <div><span class="text-gray-500">Role:</span> <span class="badge {% if user_obj.role == 'admin' %}badge-purple{% else %}badge-gray{% endif %}">{{ user_obj.role }}</span></div>
+            <div><span class="text-gray-500">Status:</span> <span class="badge badge-green">{{ user_obj.status }}</span></div>
+            <div><span class="text-gray-500">Email:</span> {{ user_obj.email|default:"-" }}</div>
+            <div><span class="text-gray-500">Balance:</span> <span class="font-mono font-bold">${{ user_obj.balance|floatformat:2 }}</span></div>
+            <div><span class="text-gray-500">Last Login:</span> {{ user_obj.last_login_at|default:"-" }}</div>
+            <div><span class="text-gray-500">Joined:</span> {{ user_obj.date_joined|date:"Y-m-d" }}</div>
+        </div>
+    </div>
+
+    {% if success %}
+    <div class="card" style="background:#f0fdf4;border-color:#bbf7d0">
+        <p class="text-sm text-green-700">{{ success }}</p>
+    </div>
+    {% endif %}
+
+    <div class="card">
+        <h2 class="text-base font-semibold mb-4">Change Password</h2>
+        <form method="post" class="space-y-4 max-w-sm">
+            {% csrf_token %}
+            {% if form.errors %}
+            <div class="card" style="background:#fef2f2;border-color:#fecaca">
+                <p class="text-sm text-red-700">
+                    {% for field, errors in form.errors.items %}{% for e in errors %}{{ e }}{% endfor %}{% endfor %}
+                </p>
+            </div>
+            {% endif %}
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Current Password</label>
+                <input type="password" name="old_password" required class="field">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">New Password</label>
+                <input type="password" name="new_password" required class="field">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Confirm New Password</label>
+                <input type="password" name="confirm_password" required class="field">
+            </div>
+            <button type="submit" class="btn btn-primary">Change Password</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,89 @@
+from django.contrib import admin
+from django.utils.html import format_html
+from .models import (
+    User, Provider, ProviderKey, ProviderEndpoint,
+    ModelMapping, ModelPricing, ApiKey, RequestLog,
+    UsageDailyRollup, ProviderHealth, Transaction,
+)
+
+
+@admin.register(User)
+class UserAdmin(admin.ModelAdmin):
+    list_display = ["username", "display_name", "role", "status", "balance", "date_joined"]
+    list_filter = ["role", "status"]
+    search_fields = ["username", "display_name", "email"]
+    readonly_fields = ["id", "date_joined", "last_login", "last_login_at"]
+
+
+@admin.register(Provider)
+class ProviderAdmin(admin.ModelAdmin):
+    list_display = ["name", "provider_type", "app_type", "is_enabled", "weight", "created_at"]
+    list_filter = ["provider_type", "app_type", "is_enabled", "category"]
+    search_fields = ["name", "base_url"]
+    readonly_fields = ["id", "created_at", "updated_at"]
+
+
+@admin.register(ProviderKey)
+class ProviderKeyAdmin(admin.ModelAdmin):
+    list_display = ["name", "provider", "is_active", "total_requests", "total_errors", "created_at"]
+    list_filter = ["is_active", "in_cooldown"]
+    raw_id_fields = ["provider"]
+
+
+@admin.register(ProviderEndpoint)
+class ProviderEndpointAdmin(admin.ModelAdmin):
+    list_display = ["name", "provider", "app_type", "region", "is_enabled"]
+    list_filter = ["app_type", "is_enabled"]
+    raw_id_fields = ["provider"]
+
+
+@admin.register(ModelMapping)
+class ModelMappingAdmin(admin.ModelAdmin):
+    list_display = ["platform_model", "provider", "provider_model", "is_active"]
+    list_filter = ["is_active"]
+    search_fields = ["platform_model", "provider_model"]
+    raw_id_fields = ["provider"]
+
+
+@admin.register(ModelPricing)
+class ModelPricingAdmin(admin.ModelAdmin):
+    list_display = ["model_id", "display_name", "input_cost_per_million", "output_cost_per_million", "is_active"]
+    list_filter = ["is_active", "supports_vision", "supports_function_calling"]
+    search_fields = ["model_id", "display_name"]
+
+
+@admin.register(ApiKey)
+class ApiKeyAdmin(admin.ModelAdmin):
+    list_display = ["name", "key_prefix", "user", "is_active", "total_requests", "total_cost_usd", "created_at"]
+    list_filter = ["is_active"]
+    search_fields = ["name", "key_prefix"]
+    raw_id_fields = ["user", "provider"]
+
+
+@admin.register(RequestLog)
+class RequestLogAdmin(admin.ModelAdmin):
+    list_display = ["request_id", "model", "provider", "status_code", "total_cost_usd", "latency_ms", "created_at"]
+    list_filter = ["status_code", "app_type", "is_streaming"]
+    search_fields = ["request_id", "model"]
+    raw_id_fields = ["provider", "api_key", "user"]
+    readonly_fields = ["created_at"]
+
+
+@admin.register(Transaction)
+class TransactionAdmin(admin.ModelAdmin):
+    list_display = ["user", "type", "amount", "balance_before", "balance_after", "created_at"]
+    list_filter = ["type"]
+    raw_id_fields = ["user", "operator"]
+
+
+@admin.register(UsageDailyRollup)
+class UsageDailyRollupAdmin(admin.ModelAdmin):
+    list_display = ["date", "hour", "model", "request_count", "success_count", "total_cost_usd"]
+    list_filter = ["date"]
+
+
+@admin.register(ProviderHealth)
+class ProviderHealthAdmin(admin.ModelAdmin):
+    list_display = ["provider", "status", "is_healthy", "consecutive_failures", "avg_response_time_ms"]
+    list_filter = ["status", "is_healthy"]
+    raw_id_fields = ["provider"]

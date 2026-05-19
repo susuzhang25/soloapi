@@ -1,0 +1,46 @@
+{% extends "admin_layout.html" %}
+{% block title %}{% if user_obj %}Edit User{% else %}New User{% endif %} - SoloAPI{% endblock %}
+{% block content %}
+<div class="max-w-xl mx-auto space-y-6">
+    <div class="page-header">
+      <div class="page-title">{% if user_obj %}Edit User: {{ user_obj.username }}{% else %}New User{% endif %}</div>
+    </div>
+    <form method="post" class="card space-y-4">
+        {% csrf_token %}
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Username</label>
+            {{ form.username }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
+            {{ form.display_name }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            {{ form.email }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Password {% if user_obj %}(leave blank to keep){% endif %}</label>
+            <input type="password" name="password" class="field" {% if not user_obj %}required{% endif %}>
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Role</label>
+            {{ form.role }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            {{ form.status }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Notes</label>
+            {{ form.notes }}
+        </div>
+        <div class="flex gap-3 pt-2">
+            <button type="submit" class="btn-primary">
+                {% if user_obj %}Update{% else %}Create{% endif %}
+            </button>
+            <a href="{% url 'gateway:user_list' %}" class="btn-secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

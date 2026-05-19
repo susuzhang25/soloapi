@@ -1,8 +1,0 @@
-services:
-  soloapi-gateway:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
-    image: soloapi-gateway:local
-    pull_policy: never

@@ -1,0 +1,70 @@
+{% extends "admin_layout.html" %}
+{% block title %}My API Keys - SoloAPI{% endblock %}
+{% block content %}
+<div class="space-y-5 max-w-4xl">
+    <div class="page-header">
+        <div class="page-title">My API Keys</div>
+    </div>
+
+    <div class="card">
+        <h2 class="text-base font-semibold mb-4">Create New Key</h2>
+        <form method="post" id="key-form">
+            {% csrf_token %}
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Name</label>
+                    <input type="text" name="name" placeholder="My API Key" class="field">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Daily Limit (USD)</label>
+                    <input type="number" name="daily_limit_usd" step="0.01" class="field">
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary mt-3">Create Key</button>
+        </form>
+    </div>
+
+    <div class="table-card">
+        <table class="tbl">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Key</th>
+                    <th>Status</th>
+                    <th>Requests</th>
+                    <th>Created</th>
+                    <th class="text-right">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for key in keys %}
+            <tr id="ukey-{{ key.pk }}">
+                <td>{{ key.name|default:"-" }}</td>
+                <td class="font-mono text-xs text-gray-500" x-data="{ show: false }">
+                    <span x-text="show ? '{{ key.key_value|default:key.key_prefix }}...' : '{{ key.key_prefix }}...'"></span>
+                    <button @click="show = !show" class="btn btn-xs btn-ghost ml-1">toggle</button>
+                    <button @click="navigator.clipboard.writeText('{{ key.key_prefix }}...')" class="btn btn-xs btn-ghost ml-1">copy</button>
+                </td>
+                <td>
+                    <span class="badge {% if key.is_active %}badge-green{% else %}badge-red{% endif %}">
+                        {% if key.is_active %}Active{% else %}Inactive{% endif %}
+                    </span>
+                </td>
+                <td>{{ key.total_requests }}</td>
+                <td class="text-xs text-gray-500">{{ key.created_at|date:"Y-m-d" }}</td>
+                <td class="text-right">
+                    <form method="post" action="{% url 'gateway:user_key_delete' key.pk %}">
+                        {% csrf_token %}
+                        <button type="submit" hx-post="{% url 'gateway:user_key_delete' key.pk %}" hx-target="#ukey-{{ key.pk }}" hx-swap="outerHTML" hx-confirm="Delete this key?"
+                                class="btn btn-xs btn-danger">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-gray-400 py-8">No API keys yet. Create one above.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

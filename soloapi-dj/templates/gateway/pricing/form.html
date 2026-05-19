@@ -1,0 +1,54 @@
+{% extends "admin_layout.html" %}
+{% block title %}Edit Pricing - {{ pricing.model_id }} - SoloAPI{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto space-y-5">
+    <div class="page-header">
+        <div class="page-title">Edit: {{ pricing.model_id }}</div>
+        <a href="{% url 'gateway:model_pricing_list' %}" class="btn btn-ghost btn-sm">Back</a>
+    </div>
+    <form method="post" class="card space-y-4">
+        {% csrf_token %}
+        <div class="grid grid-cols-2 gap-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
+                {{ form.display_name }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Context Length</label>
+                {{ form.context_length }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Input Cost $/M tokens</label>
+                {{ form.input_cost_per_million }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Output Cost $/M tokens</label>
+                {{ form.output_cost_per_million }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Cache Read Cost $/M</label>
+                {{ form.cache_read_cost_per_million }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Cache Creation Cost $/M</label>
+                {{ form.cache_creation_cost_per_million }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Max Output Tokens</label>
+                {{ form.max_output_tokens }}
+            </div>
+        </div>
+        <div class="flex items-center gap-6 pt-2">
+            <label class="flex items-center gap-2 text-sm">{{ form.supports_streaming }} Streaming</label>
+            <label class="flex items-center gap-2 text-sm">{{ form.supports_vision }} Vision</label>
+            <label class="flex items-center gap-2 text-sm">{{ form.supports_function_calling }} Function Calling</label>
+            <label class="flex items-center gap-2 text-sm">{{ form.supports_json_mode }} JSON Mode</label>
+            <label class="flex items-center gap-2 text-sm">{{ form.is_active }} Active</label>
+        </div>
+        <div class="flex gap-3 pt-2">
+            <button type="submit" class="btn btn-primary">Update</button>
+            <a href="{% url 'gateway:model_pricing_list' %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

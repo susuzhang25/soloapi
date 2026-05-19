@@ -1,0 +1,54 @@
+<tr id="provider-{{ provider.pk }}">
+    <td>
+        <div class="font-medium text-sm">{{ provider.name }}</div>
+        <div class="text-xs text-gray-400">{{ provider.base_url|truncatechars:40 }}</div>
+    </td>
+    <td>
+        <span class="badge
+            {% if provider.provider_type == 'openai' %}badge-green
+            {% elif provider.provider_type == 'anthropic' %}badge-yellow
+            {% elif provider.provider_type == 'gemini' %}badge-blue
+            {% elif provider.provider_type == 'azure' %}badge-purple
+            {% else %}badge-gray{% endif %}">
+            {{ provider.get_provider_type_display }}
+        </span>
+    </td>
+    <td class="text-gray-600">{{ provider.default_model|default:"-" }}</td>
+    <td>
+        {% if provider.supported_models %}
+        <div class="flex flex-wrap gap-1">
+            {% for model in provider.supported_models|slice:":3" %}
+            <span class="badge badge-gray">{{ model|truncatechars:20 }}</span>
+            {% endfor %}
+            {% if provider.supported_models|length > 3 %}
+            <span class="badge badge-gray">+{{ provider.supported_models|length|add:"-3" }}</span>
+            {% endif %}
+        </div>
+        {% else %}
+        <span class="text-gray-400 text-sm">-</span>
+        {% endif %}
+    </td>
+    <td>{{ provider.weight }}</td>
+    <td>
+        <form method="post" action="{% url 'gateway:provider_toggle' provider.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors
+                {% if provider.is_enabled %}bg-indigo-600{% else %}bg-gray-300{% endif %}"
+                hx-post="{% url 'gateway:provider_toggle' provider.pk %}" hx-target="#provider-{{ provider.pk }}" hx-swap="outerHTML">
+                <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
+                    {% if provider.is_enabled %}translate-x-4{% else %}translate-x-1{% endif %}"></span>
+            </button>
+        </form>
+    </td>
+    <td class="text-right">
+        <div class="flex items-center justify-end gap-2">
+            <a href="{% url 'gateway:provider_edit' provider.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+            <form method="post" action="{% url 'gateway:provider_delete' provider.pk %}"
+                  hx-confirm="Delete provider '{{ provider.name }}'? This will also remove all associated keys and mappings."
+                  hx-delete="" hx-target="#provider-{{ provider.pk }}" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger btn-xs">Delete</button>
+            </form>
+        </div>
+    </td>
+</tr>

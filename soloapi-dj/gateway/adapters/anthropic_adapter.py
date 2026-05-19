@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any, AsyncGenerator
+
+
+class AnthropicAdapter:
+    @staticmethod
+    def normalize_request(body: dict) -> dict:
+        messages = body.get("messages", [])
+        system_parts = []
+        cleaned = []
+        for msg in messages:
+            if msg.get("role") == "system":
+                content = msg.get("content", "")
+                if isinstance(content, list):
+                    system_parts.extend(c.get("text", "") for c in content if c.get("type") == "text")
+                else:
+                    system_parts.append(str(content))
+            else:
+                cleaned.append(msg)
+        if system_parts and "system" not in body:
+            body["system"] = "\n".join(system_parts)
+        body["messages"] = cleaned
+        return body
+
+    @staticmethod
+    def to_openai(body: dict) -> dict:
+        messages = []
+        if "system" in body:
+            sys = body["system"]
+            if isinstance(sys, list):
+                text = " ".join(s.get("text", "") for s in sys if s.get("type") == "text")
+            else:
+                text = str(sys)
+            messages.append({"role": "system", "content": text})
+
+        for msg in body.get("messages", []):
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                parts = []
+                for c in content:
+                    if c.get("type") == "text":
+                        parts.append({"type": "text", "text": c.get("text", "")})
+                    elif c.get("type") == "image" and c.get("source", {}).get("type") == "base64":
+                        parts.append({
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{c['source'].get('media_type', 'image/png')};base64,{c['source']['data']}"},
+                        })
+                messages.append({"role": role, "content": parts})
+            else:
+                messages.append({"role": role, "content": str(content)})
+
+        result = {"messages": messages, "model": body.get("model", "")}
+        if "max_tokens" in body:
+            result["max_tokens"] = body["max_tokens"]
+        if "temperature" in body:
+            result["temperature"] = body["temperature"]
+        if "top_p" in body:
+            result["top_p"] = body["top_p"]
+        if "stop_sequences" in body:
+            result["stop"] = body["stop_sequences"]
+        return result
+
+    @staticmethod
+    def from_openai(resp: dict) -> dict:
+        choice = resp.get("choices", [{}])[0]
+        msg = choice.get("message", {})
+        content = msg.get("content", "")
+
+        stop_reason_map = {"stop": "end_turn", "length": "max_tokens", "tool_calls": "tool_use"}
+        stop_reason = stop_reason_map.get(choice.get("finish_reason", "stop"), "end_turn")
+
+        usage = resp.get("usage", {})
+        result = {
+            "id": resp.get("id", ""),
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "text", "text": content}],
+            "model": resp.get("model", ""),
+            "stop_reason": stop_reason,
+            "usage": {
+                "input_tokens": usage.get("prompt_tokens", 0),
+                "output_tokens": usage.get("completion_tokens", 0),
+            },
+        }
+        if msg.get("tool_calls"):
+            for tc in msg["tool_calls"]:
+                result["content"].append({
+                    "type": "tool_use",
+                    "id": tc["id"],
+                    "name": tc["function"]["name"],
+                    "input": tc["function"].get("arguments", {}),
+                })
+        return result
+
+    @staticmethod
+    async def stream_from_openai(
+        stream: AsyncGenerator[str, None],
+        model: str,
+        message_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """Convert an OpenAI streaming chat completion SSE to Anthropic SSE events.
+
+        Consumes raw SSE *lines* (e.g. ``data: {...}``) from *stream* and yields
+        Anthropic-format SSE event strings (each includes ``event:`` + ``data:``
+        lines and a trailing blank line).
+        """
+        input_tokens = 0
+        output_tokens = 0
+        block_index = 0
+        started = False
+        finished = False
+
+        try:
+            async for line in stream:
+                line = line.strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+
+                try:
+                    data = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+
+                if not started:
+                    started = True
+                    yield (
+                        "event: message_start\n"
+                        f"data: {json.dumps({'type':'message_start','message':{'id':message_id,'type':'message','role':'assistant','model':model,'content':[],'stop_reason':None,'usage':{'input_tokens':input_tokens,'output_tokens':0}}})}\n\n"
+                    )
+                    yield (
+                        "event: content_block_start\n"
+                        f"data: {json.dumps({'type':'content_block_start','index':block_index,'content_block':{'type':'text','text':''}})}\n\n"
+                    )
+                    yield 'event: ping\ndata: {"type":"ping"}\n\n'
+
+                choices = data.get("choices", [])
+                if not choices:
+                    usage = data.get("usage", {})
+                    if usage:
+                        input_tokens = usage.get("prompt_tokens", input_tokens)
+                        output_tokens = usage.get("completion_tokens", output_tokens)
+                    continue
+
+                choice = choices[0]
+                delta = choice.get("delta", {})
+                content = delta.get("content", "")
+                tool_calls = delta.get("tool_calls", []) or []
+
+                if content:
+                    output_tokens += 1
+                    yield (
+                        "event: content_block_delta\n"
+                        f"data: {json.dumps({'type':'content_block_delta','index':block_index,'delta':{'type':'text_delta','text':content}})}\n\n"
+                    )
+
+                for tc in tool_calls:
+                    fn = tc.get("function", {})
+                    args_chunk = fn.get("arguments", "")
+                    if args_chunk:
+                        yield (
+                            "event: content_block_delta\n"
+                            f"data: {json.dumps({'type':'content_block_delta','index':block_index,'delta':{'type':'input_json_delta','partial_json':args_chunk}})}\n\n"
+                        )
+
+                finish = choice.get("finish_reason")
+                if finish:
+                    finished = True
+                    yield (
+                        "event: content_block_stop\n"
+                        f"data: {json.dumps({'type':'content_block_stop','index':block_index})}\n\n"
+                    )
+                    stop_reason = (
+                        "end_turn"
+                        if finish == "stop"
+                        else ("max_tokens" if finish == "length" else "tool_use")
+                    )
+                    yield (
+                        "event: message_delta\n"
+                        f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':stop_reason,'stop_sequence':None},'usage':{'output_tokens':output_tokens}})}\n\n"
+                    )
+                    yield (
+                        "event: message_stop\n"
+                        f"data: {json.dumps({'type':'message_stop'})}\n\n"
+                    )
+                    return
+
+        finally:
+            if started and not finished:
+                yield (
+                    "event: content_block_stop\n"
+                    f"data: {json.dumps({'type':'content_block_stop','index':block_index})}\n\n"
+                )
+                yield (
+                    "event: message_delta\n"
+                    f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':'end_turn','stop_sequence':None},'usage':{'output_tokens':output_tokens}})}\n\n"
+                )
+                yield (
+                    "event: message_stop\n"
+                    f"data: {json.dumps({'type':'message_stop'})}\n\n"
+                )

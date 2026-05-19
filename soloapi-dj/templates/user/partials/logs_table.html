@@ -1,0 +1,47 @@
+<div>
+    <div class="table-card">
+        <table class="tbl">
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Provider</th>
+                    <th>Model</th>
+                    <th>In</th>
+                    <th>Out</th>
+                    <th>Cost</th>
+                    <th>Latency</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for log in logs %}
+            <tr>
+                <td class="text-xs text-gray-400">{{ log.created_at|date:"m-d H:i" }}</td>
+                <td class="text-xs">{{ log.provider.name|default:"-" }}</td>
+                <td class="font-mono text-xs">{{ log.model }}</td>
+                <td class="text-xs">{{ log.input_tokens }}</td>
+                <td class="text-xs">{{ log.output_tokens }}</td>
+                <td class="font-mono text-xs">${{ log.total_cost_usd|floatformat:6 }}</td>
+                <td class="text-xs">{{ log.latency_ms|default:"-" }}ms</td>
+                <td>
+                    <span class="badge {% if log.status_code >= 200 and log.status_code < 300 %}badge-green{% else %}badge-red{% endif %}">{{ log.status_code }}</span>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="8" class="text-center text-gray-400 py-8">No request logs</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="flex items-center justify-between mt-3 text-sm">
+        <span class="text-gray-500">Page {{ page }}</span>
+        <div class="flex gap-2">
+            {% if has_prev %}
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"-1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">Previous</button>
+            {% endif %}
+            {% if has_next %}
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">Next</button>
+            {% endif %}
+        </div>
+    </div>
+</div>

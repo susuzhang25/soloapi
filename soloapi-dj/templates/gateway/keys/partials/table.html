@@ -1,0 +1,22 @@
+<div class="table-card">
+    <table class="tbl">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Key</th>
+                <th>User</th>
+                <th>Status</th>
+                <th>Requests</th>
+                <th>Cost</th>
+                <th class="text-right">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for key in keys %}
+            {% include "gateway/keys/partials/row.html" %}
+            {% empty %}
+            <tr><td colspan="7" class="text-center text-gray-400 py-8">No API keys found</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

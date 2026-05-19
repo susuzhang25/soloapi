@@ -1,0 +1,40 @@
+<tr id="user-{{ user_obj.pk }}">
+    <td class="font-medium">{{ user_obj.username }}</td>
+    <td>{{ user_obj.display_name }}</td>
+    <td class="text-gray-500">{{ user_obj.email|default:"-" }}</td>
+    <td>
+        <span class="badge {% if user_obj.role == 'admin' %}badge-purple{% else %}badge-gray{% endif %}">
+            {{ user_obj.role }}
+        </span>
+    </td>
+    <td>
+        <form method="post" action="{% url 'gateway:user_toggle_status' user_obj.pk %}">
+            {% csrf_token %}
+            <button type="submit" hx-post="{% url 'gateway:user_toggle_status' user_obj.pk %}" hx-target="#user-{{ user_obj.pk }}" hx-swap="outerHTML"
+                    class="badge cursor-pointer {% if user_obj.status == 'active' %}badge-green hover:brightness-95{% else %}badge-red hover:brightness-95{% endif %}">
+                {{ user_obj.status }}
+            </button>
+        </form>
+    </td>
+    <td class="font-mono">${{ user_obj.balance|floatformat:2 }}</td>
+    <td class="text-gray-500">{{ user_obj.date_joined|date:"Y-m-d" }}</td>
+    <td class="text-right">
+        <div class="flex items-center justify-end gap-1 text-xs" x-data="{ showActions: false }">
+            <button @click="showActions = !showActions" class="btn-ghost btn-xs">...</button>
+            <div x-show="showActions" x-cloak @click.away="showActions = false"
+                 class="absolute right-4 mt-20 bg-white border rounded-lg shadow-lg py-1 z-10 w-40">
+                <a href="{% url 'gateway:user_transactions' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">Transactions</a>
+                <a href="{% url 'gateway:user_balance' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">Adjust Balance</a>
+                <a href="{% url 'gateway:user_edit' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">Edit</a>
+                <form method="post" action="{% url 'gateway:user_reset_password' user_obj.pk %}" class="block">
+                    {% csrf_token %}
+                    <button type="submit" class="w-full text-left px-3 py-1.5 hover:bg-gray-50">Reset Password</button>
+                </form>
+                <form method="post" action="{% url 'gateway:user_delete' user_obj.pk %}" hx-confirm="Delete user '{{ user_obj.username }}'?" hx-target="#user-{{ user_obj.pk }}" hx-swap="outerHTML" class="block">
+                    {% csrf_token %}
+                    <button type="submit" class="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50">Delete</button>
+                </form>
+            </div>
+        </div>
+    </td>
+</tr>

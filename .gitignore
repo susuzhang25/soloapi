@@ -1,42 +1,20 @@
-# SoloAPI
+# SoloAPI — Django Gateway
 
-# Databases and sensitive runtime data
+# ── Databases ────────────────────────────────────────────────
 *.db
 *.sqlite
 *.sqlite3
 *.db-journal
 *.db-wal
 *.db-shm
-api_gateway*.db
-backend/api_gateway*.db
-frontend/api_gateway*.db
-cc_switch_providers_backup.db
 
-# Environment variables and secrets
+# ── Environment / secrets ─────────────────────────────────────
 .env
 .env.*
 !.env.example
-.env.local
-.env.production
-.env.*.local
 .encryption_key
-backend/.env
-backend/.env.*
-!backend/.env.example
 
-# Local debug and migration scratch files
-_debug_*.py
-_test_*.py
-test_sync_debug.py
-backend/_debug_*.py
-backend/test_debug.py
-backend/plain_write_venv.txt
-# Root-level scratch test files only (backend/tests/ is the real test suite)
-/tests/
-tests/debug_*.py
-tests/dump_*.py
-
-# Python
+# ── Python ────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
@@ -47,17 +25,18 @@ __pycache__/
 dist/
 build/
 
-# Virtual environments
+# ── Virtual environments ──────────────────────────────────────
 .venv/
 venv/
 ENV/
 
-# Node / frontend
-node_modules/
-frontend/node_modules/
-frontend/dist/
+# ── Django runtime artifacts ──────────────────────────────────
+soloapi-dj/data/
+soloapi-dj/collected_static/
+soloapi-dj/.pytest_cache/
+soloapi-dj/soloapi_dj.egg-info/
 
-# IDE / editor
+# ── IDE / editor ──────────────────────────────────────────────
 .vscode/
 .idea/
 *.swp
@@ -65,47 +44,34 @@ frontend/dist/
 *~
 .history/
 
-# Logs
+# ── Logs ──────────────────────────────────────────────────────
 *.log
 logs/
-request_capture.ndjson
-request_capture*.ndjson
-backend/request_capture.ndjson
 *.ndjson
 
-# Temporary and local analysis scripts
-analyze_cc_providers.py
-check_mapping.py
-compare_providers.py
-dump_cc.py
-dump_main.py
-dump_cc_out.txt
-dump_cc_utf8.txt
-dump_main_out.txt
-
-# AI tool local state
-.claude/
-.claude/commands/
-.claude/settings.local.json
-
-# OS files
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# Backups
-backups/
-backup/
-backend/backup/
-*.bak
-*.backup
-
-# Static build artifacts (served from frontend/dist in production)
-backend/static/
-
-# Tests and coverage
+# ── Tests / coverage ──────────────────────────────────────────
 .pytest_cache/
 .coverage
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+
+# ── Temporary files ───────────────────────────────────────────
+/tmp/
+_debug_*.py
+
+# ── AI tool local state ───────────────────────────────────────
+.claude/
+
+# ── Archived old projects (not tracked) ──────────────────────
+old/
+
+# ── OS ────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Backups ───────────────────────────────────────────────────
+*.bak
+*.backup
+soloapi-dj/data/backups/

@@ -1,0 +1,39 @@
+<div class="table-card">
+    <table class="tbl">
+        <thead>
+            <tr>
+                <th>Model</th>
+                <th>Input $/M</th>
+                <th>Output $/M</th>
+                <th>Context</th>
+                <th>Capabilities</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for p in pricing %}
+        <tr>
+            <td>
+                <div class="font-mono text-xs">{{ p.model_id }}</div>
+                <div class="text-xs text-gray-400">{{ p.display_name }}</div>
+            </td>
+            <td class="font-mono text-xs">${{ p.input_cost_per_million|floatformat:2 }}</td>
+            <td class="font-mono text-xs">${{ p.output_cost_per_million|floatformat:2 }}</td>
+            <td class="text-xs">{% if p.context_length %}{{ p.context_length|floatformat:0 }}{% else %}-{% endif %}</td>
+            <td>
+                <div class="flex flex-wrap gap-1">
+                    {% if p.supports_vision %}<span class="badge badge-blue">Vision</span>{% endif %}
+                    {% if p.supports_streaming %}<span class="badge badge-green">Stream</span>{% endif %}
+                    {% if p.supports_function_calling %}<span class="badge badge-purple">Func</span>{% endif %}
+                </div>
+            </td>
+            <td>
+                <span class="badge badge-green">Active</span>
+            </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-gray-400 py-8">No models available</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

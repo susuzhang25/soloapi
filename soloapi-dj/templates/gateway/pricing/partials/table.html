@@ -1,0 +1,53 @@
+<div class="table-card">
+    <table class="tbl">
+        <thead>
+            <tr>
+                <th>Model ID</th>
+                <th>Display Name</th>
+                <th>Input $/M</th>
+                <th>Output $/M</th>
+                <th>Cache Read $/M</th>
+                <th>Context</th>
+                <th>Capabilities</th>
+                <th>Active</th>
+                <th class="text-right">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for p in pricing %}
+            <tr>
+                <td class="font-mono text-xs">{{ p.model_id }}</td>
+                <td>{{ p.display_name }}</td>
+                <td class="font-mono text-xs">${{ p.input_cost_per_million|floatformat:2 }}</td>
+                <td class="font-mono text-xs">${{ p.output_cost_per_million|floatformat:2 }}</td>
+                <td class="font-mono text-xs">${{ p.cache_read_cost_per_million|floatformat:2 }}</td>
+                <td class="text-xs">{% if p.context_length %}{{ p.context_length|floatformat:0 }}{% else %}-{% endif %}</td>
+                <td>
+                    <div class="flex flex-wrap gap-1">
+                        {% if p.supports_vision %}<span class="badge badge-blue">Vision</span>{% endif %}
+                        {% if p.supports_streaming %}<span class="badge badge-green">Stream</span>{% endif %}
+                        {% if p.supports_function_calling %}<span class="badge badge-purple">Func</span>{% endif %}
+                        {% if p.supports_json_mode %}<span class="badge badge-yellow">JSON</span>{% endif %}
+                    </div>
+                </td>
+                <td>
+                    <span class="badge {% if p.is_active %}badge-green{% else %}badge-gray{% endif %}">
+                        {% if p.is_active %}Yes{% else %}No{% endif %}
+                    </span>
+                </td>
+                <td class="text-right">
+                    <div class="flex items-center justify-end gap-2">
+                        <a href="{% url 'gateway:model_pricing_edit' p.model_id %}" class="btn btn-xs btn-ghost">Edit</a>
+                        <form method="post" action="{% url 'gateway:model_pricing_delete' p.model_id %}">
+                            {% csrf_token %}
+                            <button type="submit" hx-confirm="Delete pricing for {{ p.model_id }}?" class="btn btn-xs btn-danger">Delete</button>
+                        </form>
+                    </div>
+                </td>
+            </tr>
+        {% empty %}
+            <tr><td colspan="9" class="text-center text-gray-400 py-8">No model pricing found. Click "Sync from Providers" to auto-create.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

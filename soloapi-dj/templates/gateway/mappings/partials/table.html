@@ -1,0 +1,59 @@
+<div class="table-card">
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Platform Model</th>
+        <th>Provider</th>
+        <th>Provider Model</th>
+        <th>Active</th>
+        <th>Notes</th>
+        <th class="text-right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for m in mappings %}
+      <tr>
+        <td class="font-mono text-xs">{{ m.platform_model }}</td>
+        <td>
+          {% if m.provider %}
+          <a href="{% url 'gateway:provider_edit' m.provider.id %}" class="text-brand-600 hover:underline text-sm">{{ m.provider.name }}</a>
+          {% else %}
+          <span class="text-gray-400">—</span>
+          {% endif %}
+        </td>
+        <td class="font-mono text-xs">{{ m.provider_model }}</td>
+        <td>
+          <span class="badge {% if m.is_active %}badge-green{% else %}badge-gray{% endif %}">
+            {% if m.is_active %}Active{% else %}Inactive{% endif %}
+          </span>
+        </td>
+        <td class="text-xs text-gray-400 max-w-xs truncate">{{ m.notes|default:"—" }}</td>
+        <td class="text-right">
+          <div class="flex items-center justify-end gap-2">
+            <button hx-post="{% url 'gateway:mapping_toggle' m.pk %}"
+                    hx-target="#mappings-table"
+                    class="btn btn-xs {% if m.is_active %}btn-ghost text-yellow-600{% else %}btn-ghost text-green-600{% endif %}">
+              {% if m.is_active %}Disable{% else %}Enable{% endif %}
+            </button>
+            <button hx-post="{% url 'gateway:mapping_delete' m.pk %}"
+                    hx-target="#mappings-table"
+                    hx-confirm="Delete this mapping?"
+                    class="btn btn-xs btn-ghost text-red-500">
+              Delete
+            </button>
+          </div>
+        </td>
+      </tr>
+    {% empty %}
+      <tr>
+        <td colspan="6" class="text-center py-8 text-gray-400">No model mappings found.</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if mappings %}
+  <div class="px-4 py-2 text-xs text-gray-400 border-t border-surface-100">
+    {{ mappings|length }} mapping{{ mappings|length|pluralize }}
+  </div>
+  {% endif %}
+</div>

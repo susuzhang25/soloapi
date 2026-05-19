@@ -1,0 +1,38 @@
+{% extends "admin_layout.html" %}
+{% block title %}My Consumption - SoloAPI{% endblock %}
+{% block content %}
+<div class="space-y-4">
+    <div class="page-header">
+        <div class="page-title">Consumption</div>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="card text-center">
+            <div class="text-xs text-gray-500">Balance</div>
+            <div class="text-lg font-bold">${{ stats.balance|floatformat:2 }}</div>
+        </div>
+        <div class="card text-center">
+            <div class="text-xs text-gray-500">Today Cost</div>
+            <div class="text-lg font-bold">${{ stats.today_cost|floatformat:4 }}</div>
+            <div class="text-xs text-gray-400">{{ stats.today_requests }} requests</div>
+        </div>
+        <div class="card text-center">
+            <div class="text-xs text-gray-500">Total Cost</div>
+            <div class="text-lg font-bold">${{ stats.total_cost|floatformat:4 }}</div>
+            <div class="text-xs text-gray-400">{{ stats.total_requests }} requests</div>
+        </div>
+        <div class="card text-center">
+            <div class="text-xs text-gray-500">Active Keys</div>
+            <div class="text-lg font-bold">{{ stats.active_keys }}</div>
+        </div>
+    </div>
+
+    <input type="text" value="{{ search }}" placeholder="Search by model..."
+           hx-get="{% url 'gateway:user_logs' %}" hx-target="#logs-table" hx-trigger="keyup changed delay:300ms" hx-vals="js:{search: this.value}"
+           class="field">
+
+    <div id="logs-table">
+        {% include "user/partials/logs_table.html" %}
+    </div>
+</div>
+{% endblock %}

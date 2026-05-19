@@ -1,0 +1,185 @@
+{% extends "admin_layout.html" %}
+{% block title %}{% if provider %}Edit Provider{% else %}New Provider{% endif %} - SoloAPI{% endblock %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <div class="page-header">
+        <div class="page-title">{% if provider %}Edit Provider: {{ provider.name }}{% else %}New Provider{% endif %}</div>
+        <a href="{% url 'gateway:provider_list' %}" class="btn btn-ghost">Back to list</a>
+    </div>
+
+    <form method="post" class="card space-y-5">
+        {% csrf_token %}
+        <div class="grid grid-cols-2 gap-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+                {{ form.name }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Provider Type</label>
+                {{ form.provider_type }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">App Type</label>
+                {{ form.app_type }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                {{ form.category }}
+            </div>
+            <div class="col-span-2">
+                <label class="block text-sm font-medium text-gray-700 mb-1">Base URL</label>
+                {{ form.base_url }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">API Key</label>
+                {{ form.api_key }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">API Key Header</label>
+                {{ form.api_key_header }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Default Model</label>
+                {{ form.default_model }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Weight</label>
+                {{ form.weight }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Cost Multiplier</label>
+                {{ form.cost_multiplier }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Daily Limit (USD)</label>
+                {{ form.limit_daily_usd }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Monthly Limit (USD)</label>
+                {{ form.limit_monthly_usd }}
+            </div>
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Supported Models (one per line)</label>
+            {{ form.supported_models_text }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Model Mappings (JSON)</label>
+            <textarea name="model_mappings_json" class="field font-mono text-sm h-24"
+                      placeholder='{"gpt-4o": "qwen-plus", "claude-3": "deepseek-v3"}'>{% if provider %}{% for m in provider.model_mappings.all %}"{{ m.platform_model }}": "{{ m.provider_model }}"{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}</textarea>
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Config (JSON)</label>
+            {{ form.config_json }}
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Headers (JSON)</label>
+            {{ form.headers_json }}
+        </div>
+        <div class="flex items-center gap-6">
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                {{ form.is_enabled }}
+                <span>Enabled</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                {{ form.in_failover_queue }}
+                <span>Failover Pool</span>
+            </label>
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Notes</label>
+            {{ form.notes }}
+        </div>
+        <div class="flex gap-3 pt-2 flex-wrap items-center">
+            <button type="submit" class="btn btn-primary">
+                {% if provider %}Update{% else %}Create{% endif %}
+            </button>
+            <a href="{% url 'gateway:provider_list' %}" class="btn btn-secondary">Cancel</a>
+            {% if provider %}
+            <button type="button" id="test-btn"
+                    onclick="testProvider('{% url 'gateway:provider_test' provider.pk %}')"
+                    class="btn btn-secondary ml-auto">
+                ⚡ Test Connection
+            </button>
+            <span id="test-result" class="text-sm hidden"></span>
+            {% endif %}
+        </div>
+    </form>
+    {% if provider %}
+    <script>
+    function testProvider(url) {
+        const btn = document.getElementById('test-btn');
+        const res = document.getElementById('test-result');
+        btn.disabled = true;
+        btn.textContent = 'Testing…';
+        res.className = 'text-sm hidden';
+        fetch(url, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
+            .then(r => r.json())
+            .then(d => {
+                btn.disabled = false;
+                btn.textContent = '⚡ Test Connection';
+                res.classList.remove('hidden');
+                if (d.success) {
+                    res.className = 'text-sm text-green-600';
+                    res.textContent = `✓ ${d.model} — ${d.latency_ms}ms`;
+                } else {
+                    res.className = 'text-sm text-red-500';
+                    res.textContent = `✗ ${d.message || 'Failed'} (${d.status_code})`;
+                }
+            })
+            .catch(e => {
+                btn.disabled = false;
+                btn.textContent = '⚡ Test Connection';
+                res.classList.remove('hidden');
+                res.className = 'text-sm text-red-500';
+                res.textContent = '✗ Network error';
+            });
+    }
+    </script>
+    <div class="card">
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold">Provider Keys</h2>
+            <div x-data="{ open: false }">
+                <button @click="open = true" class="btn btn-primary btn-sm">Add Key</button>
+                <div x-show="open" x-cloak class="fixed inset-0 bg-black/50 flex items-center justify-center z-50" @click.self="open = false">
+                    <div class="card w-96" @click.stop>
+                        <h3 class="font-semibold mb-4">Add Provider Key</h3>
+                        <form method="post" action="{% url 'gateway:provider_key_add' provider.pk %}">
+                            {% csrf_token %}
+                            <div class="space-y-3">
+                                <input type="text" name="name" placeholder="Key name" class="field">
+                                <input type="text" name="api_key" placeholder="sk-..." required class="field font-mono">
+                                <input type="number" name="weight" value="100" class="field">
+                            </div>
+                            <div class="flex gap-2 mt-4">
+                                <button type="submit" class="btn btn-primary btn-sm" hx-post="{% url 'gateway:provider_key_add' provider.pk %}" hx-target="#keys-table">Add</button>
+                                <button type="button" @click="open = false" class="btn btn-secondary btn-sm">Cancel</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="keys-table">
+            {% include "gateway/providers/partials/keys_table.html" %}
+        </div>
+    </div>
+
+    {% if provider.model_mappings.exists %}
+    <div class="card">
+        <h2 class="text-lg font-semibold mb-4">Model Mappings</h2>
+        <div class="table-card">
+            <table class="tbl">
+                <thead><tr><th>Platform Model</th><th>Provider Model</th><th>Active</th></tr></thead>
+                <tbody>
+                {% for mapping in provider.model_mappings.all %}
+                    <tr><td class="font-mono">{{ mapping.platform_model }}</td><td class="font-mono">{{ mapping.provider_model }}</td><td>{{ mapping.is_active|yesno:"Yes,No" }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+    {% endif %}
+</div>
+{% endblock %}

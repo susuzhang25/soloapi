@@ -1,0 +1,70 @@
+{% extends "admin_layout.html" %}
+{% block title %}Settings - SoloAPI{% endblock %}
+{% block content %}
+<div class="space-y-5 max-w-4xl">
+    <div class="page-header">
+        <div class="page-title">Settings</div>
+    </div>
+
+    <div class="card space-y-4">
+        <h2 class="text-base font-semibold">Database Backup</h2>
+        <div class="flex items-center gap-4">
+            <div>
+                <div class="text-sm text-gray-500">Frequency</div>
+                <span class="badge badge-blue">{{ frequency|title }}</span>
+            </div>
+            <div>
+                <div class="text-sm text-gray-500">Database exists</div>
+                <span class="badge {% if db_exists %}badge-green{% else %}badge-red{% endif %}">
+                    {% if db_exists %}Yes{% else %}No{% endif %}
+                </span>
+            </div>
+        </div>
+        <div class="flex gap-3">
+            <form method="post" action="{% url 'gateway:backup_now' %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-primary">Backup Now</button>
+            </form>
+            <a href="{% url 'gateway:backup_download' %}" class="btn btn-secondary">Download Database</a>
+            <label class="btn btn-secondary cursor-pointer">
+                Upload Database
+                <input type="file" name="database" accept=".db,.sqlite,.sqlite3" class="hidden"
+                       hx-post="{% url 'gateway:backup_upload' %}" hx-encoding="multipart/form-data" hx-target="#backup-list">
+            </label>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2 class="text-base font-semibold mb-4">Backup History</h2>
+        <div id="backup-list">
+            <table class="tbl">
+                <thead><tr><th>Filename</th><th>Size</th><th>Created</th><th class="text-right">Actions</th></tr></thead>
+                <tbody>
+                {% for b in backups %}
+                <tr>
+                    <td class="font-mono text-xs">{{ b.filename }}</td>
+                    <td class="text-xs">{{ b.size|filesizeformat }}</td>
+                    <td class="text-xs text-gray-500">{{ b.created_at|date:"Y-m-d H:i" }}</td>
+                    <td class="text-right">
+                        <div class="flex items-center justify-end gap-2">
+                            <a href="{% url 'gateway:backup_file_download' b.filename %}" class="btn btn-xs btn-ghost">Download</a>
+                            <form method="post" action="{% url 'gateway:backup_restore' b.filename %}" hx-confirm="Restore from {{ b.filename }}? Current database will be replaced.">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-xs btn-ghost" style="color:#d97706">Restore</button>
+                            </form>
+                            <form method="post" action="{% url 'gateway:backup_delete' b.filename %}" hx-confirm="Delete backup {{ b.filename }}?">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-xs btn-danger">Delete</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" class="text-center text-gray-400 py-4">No backups yet</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,125 @@
+"""Django 6.0 background tasks for the gateway app.
+
+Uses the new ``django.tasks`` framework introduced in Django 6.0.
+Tasks are registered with ``@task()`` and enqueued via ``.enqueue()``.
+
+Backend is configured in settings.TASKS. For development/test the
+ImmediateBackend is used (runs synchronously). In production replace with a
+queue-backed backend such as django-tasks-scheduler.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from django.tasks import task  # type: ignore[import-untyped]
+
+from gateway.models import ApiKey, Provider
+from gateway.services.cost import CostService
+from gateway.services.metrics import MetricsService
+
+
+@task()
+def record_and_bill(
+    *,
+    request_id: str,
+    provider_id: str,
+    api_key_id: str | None,
+    model: str,
+    provider_model: str,
+    app_type: str,
+    input_tokens: int,
+    output_tokens: int,
+    latency_ms: int,
+    status_code: int,
+    is_streaming: bool,
+    client_ip: str,
+    error_message: str = "",
+) -> None:
+    """Compute cost, persist a RequestLog row, and deduct user balance.
+
+    Arguments are plain serialisable values (IDs instead of ORM objects) so
+    the task is safe to re-enqueue after process restarts if the backend
+    supports persistence.
+    """
+    try:
+        provider = Provider.objects.get(pk=provider_id)
+    except Provider.DoesNotExist:
+        return
+
+    api_key: ApiKey | None = None
+    if api_key_id:
+        try:
+            api_key = ApiKey.objects.select_related("user").get(pk=api_key_id)
+        except ApiKey.DoesNotExist:
+            pass
+
+    costs = CostService.calculate(
+        model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        multiplier=provider.cost_multiplier,
+    )
+    total_cost = costs["total_cost_usd"]
+
+    MetricsService.record(
+        request_id=request_id,
+        provider=provider,
+        api_key=api_key,
+        user=api_key.user if api_key else None,
+        app_type=app_type,
+        model=model,
+        request_model=provider_model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        input_cost_usd=costs["input_cost_usd"],
+        output_cost_usd=costs["output_cost_usd"],
+        cache_read_cost_usd=costs["cache_read_cost_usd"],
+        cache_creation_cost_usd=costs["cache_creation_cost_usd"],
+        total_cost_usd=total_cost,
+        cost_multiplier=provider.cost_multiplier,
+        latency_ms=latency_ms,
+        status_code=status_code,
+        is_streaming=is_streaming,
+        client_ip=client_ip,
+        error_message=error_message[:500] if error_message else "",
+    )
+
+    if api_key and total_cost > 0:
+        _deduct_balance(api_key, total_cost, request_id, model)
+
+
+def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str) -> None:
+    """Deduct cost from the owner's balance inside an atomic transaction."""
+    import sys
+
+    from django.db import transaction as db_transaction
+
+    from gateway.models import Transaction as TxModel
+
+    user = api_key.user
+    if not user:
+        return
+
+    try:
+        with db_transaction.atomic():
+            # Lock the user row to prevent concurrent over-spend.
+            from gateway.models import User
+            locked_user = User.objects.select_for_update().get(pk=user.pk)
+            balance_before = locked_user.balance
+            balance_after = balance_before - cost
+            locked_user.balance = balance_after
+            locked_user.save(update_fields=["balance", "updated_at"])
+
+            TxModel.objects.create(
+                user=locked_user,
+                type="usage_deduction",
+                amount=-cost,
+                balance_before=balance_before,
+                balance_after=balance_after,
+                description=f"API usage: {model}",
+                reference_type="request_log",
+                reference_id=request_id,
+            )
+    except Exception as exc:
+        import sys
+        print(f"[billing] deduct_balance failed: {exc}", file=sys.stderr)

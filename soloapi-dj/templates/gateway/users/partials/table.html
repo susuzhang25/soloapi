@@ -1,0 +1,23 @@
+<div class="table-card">
+<table class="tbl">
+    <thead>
+        <tr>
+            <th>Username</th>
+            <th>Display Name</th>
+            <th>Email</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th>Balance</th>
+            <th>Created</th>
+            <th class="text-right">Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for u in users %}
+        {% include "gateway/users/partials/row.html" with user_obj=u %}
+        {% empty %}
+        <tr><td colspan="8" class="text-center text-gray-400 py-8">No users found</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+</div>
