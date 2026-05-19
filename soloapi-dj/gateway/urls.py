@@ -17,6 +17,7 @@ urlpatterns = [
 
     # Providers
     path("admin/providers/", providers.provider_list, name="provider_list"),
+    path("admin/providers/tab/<str:tab>/", providers.provider_list, name="provider_list_tab"),
     path("admin/providers/create/", providers.provider_create, name="provider_create"),
     path("admin/providers/<uuid:pk>/", providers.provider_edit, name="provider_edit"),
     path("admin/providers/<uuid:pk>/toggle/", providers.provider_toggle, name="provider_toggle"),
@@ -26,6 +27,13 @@ urlpatterns = [
     path("admin/providers/<uuid:provider_pk>/keys/<uuid:key_pk>/delete/", providers.provider_key_delete, name="provider_key_delete"),
     path("admin/providers/<uuid:provider_pk>/keys/<uuid:key_pk>/toggle/", providers.provider_key_toggle, name="provider_key_toggle"),
     path("admin/providers/<uuid:provider_pk>/keys/<uuid:key_pk>/reveal/", providers.provider_key_reveal, name="provider_key_reveal"),
+    path("admin/providers/<uuid:provider_pk>/save-as-template/", providers.template_save_from_provider, name="template_save_from_provider"),
+
+    # Provider Templates
+    path("admin/templates/", providers.template_list, name="template_list"),
+    path("admin/templates/create/", providers.template_create, name="template_create"),
+    path("admin/templates/<uuid:pk>/edit/", providers.template_edit, name="template_edit"),
+    path("admin/templates/<uuid:pk>/delete/", providers.template_delete, name="template_delete"),
 
     # Model mappings
     path("admin/mappings/", model_mappings.mapping_list, name="mapping_list"),

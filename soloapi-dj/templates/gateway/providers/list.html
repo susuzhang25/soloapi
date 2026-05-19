@@ -9,12 +9,20 @@
       <div class="page-title">Providers</div>
       <div class="text-xs text-gray-400 mt-0.5">Manage upstream AI provider connections</div>
     </div>
+    {% if active_tab == 'templates' %}
+    <a href="{% url 'gateway:template_create' %}" class="btn btn-primary">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+      New Template
+    </a>
+    {% else %}
     <a href="{% url 'gateway:provider_create' %}" class="btn btn-primary">
       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
       New Provider
     </a>
+    {% endif %}
   </div>
 
+  {% if active_tab == 'providers' %}
   <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
     <div class="card">
       <div class="flex items-center gap-3">
@@ -61,7 +69,26 @@
       </div>
     </div>
   </div>
+  {% endif %}
 
+  {# ── Tab bar ── #}
+  <div class="flex border-b border-gray-200 gap-1">
+    <a href="{% url 'gateway:provider_list' %}"
+       class="px-4 py-2 text-sm font-medium rounded-t transition-colors
+              {% if active_tab == 'providers' %}bg-white border border-b-white border-gray-200 text-indigo-600 -mb-px{% else %}text-gray-500 hover:text-gray-700{% endif %}">
+      Providers
+      <span class="ml-1 text-xs {% if active_tab == 'providers' %}text-indigo-400{% else %}text-gray-400{% endif %}">{{ stats.total }}</span>
+    </a>
+    <a href="{% url 'gateway:provider_list_tab' tab='templates' %}"
+       class="px-4 py-2 text-sm font-medium rounded-t transition-colors
+              {% if active_tab == 'templates' %}bg-white border border-b-white border-gray-200 text-indigo-600 -mb-px{% else %}text-gray-500 hover:text-gray-700{% endif %}">
+      Templates
+      <span class="ml-1 text-xs {% if active_tab == 'templates' %}text-indigo-400{% else %}text-gray-400{% endif %}">{{ templates|length }}</span>
+    </a>
+  </div>
+
+  {# ── Providers tab ── #}
+  {% if active_tab == 'providers' %}
   <div class="flex gap-2">
     <input type="text" name="search" value="{{ search }}" placeholder="Search providers..."
            hx-get="{% url 'gateway:provider_list' %}" hx-target="#provider-table" hx-trigger="keyup changed delay:300ms"
@@ -77,5 +104,12 @@
   <div id="provider-table">
     {% include "gateway/providers/partials/table.html" %}
   </div>
+  {% endif %}
+
+  {# ── Templates tab ── #}
+  {% if active_tab == 'templates' %}
+  {% include "gateway/providers/partials/templates_tab.html" %}
+  {% endif %}
+
 </div>
 {% endblock %}

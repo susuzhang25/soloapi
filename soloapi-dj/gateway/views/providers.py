@@ -5,8 +5,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from django.db.models import Q
 
-from gateway.models import Provider, ProviderKey, ModelMapping, ModelPricing, ProviderHealth
-from gateway.forms import ProviderForm, ProviderKeyForm, ModelMappingForm
+from gateway.models import Provider, ProviderKey, ModelMapping, ModelPricing, ProviderHealth, ProviderTemplate
+from gateway.forms import ProviderForm, ProviderKeyForm, ModelMappingForm, ProviderTemplateForm
 
 
 def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
@@ -48,9 +48,12 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
 
 
 @login_required
-def provider_list(request):
+def provider_list(request, tab="providers"):
     if request.user.role != "admin":
         return redirect("gateway:user_keys")
+
+    # Tab can also come from GET param for HTMX filter updates
+    active_tab = request.GET.get("tab", tab)
 
     providers = Provider.objects.all()
     search = request.GET.get("search", "")
@@ -69,13 +72,17 @@ def provider_list(request):
     failover = providers.filter(in_failover_queue=True).count()
     official = providers.filter(category="official").count()
 
-    if request.htmx:
+    if request.htmx and active_tab == "providers":
         return render(request, "gateway/providers/partials/table.html", {
             "providers": providers,
         })
 
+    templates = ProviderTemplate.objects.all()
+
     return render(request, "gateway/providers/list.html", {
         "providers": providers,
+        "templates": templates,
+        "active_tab": active_tab,
         "stats": {"total": total, "enabled": enabled, "failover": failover, "official": official},
         "search": search,
         "enabled_filter": enabled_filter,
@@ -98,12 +105,20 @@ def provider_toggle(request, pk):
 
 @login_required
 def provider_create(request):
+    import json
+    # Load template if provided
+    template_obj = None
+    template_id = request.GET.get("template") or request.POST.get("_template_id")
+    if template_id:
+        try:
+            template_obj = ProviderTemplate.objects.get(pk=template_id)
+        except (ProviderTemplate.DoesNotExist, Exception):
+            pass
+
     if request.method == "POST":
         form = ProviderForm(request.POST)
         if form.is_valid():
             provider = form.save()
-            # Parse custom model mappings from JSON textarea
-            import json
             custom_mappings = None
             mappings_json = request.POST.get("model_mappings_json", "")
             if mappings_json:
@@ -111,13 +126,32 @@ def provider_create(request):
                     custom_mappings = json.loads(mappings_json)
                 except (json.JSONDecodeError, AttributeError):
                     pass
-            # Auto-sync supported_models -> ModelMapping + ModelPricing
             _sync_model_artifacts(provider, provider.supported_models, custom_mappings)
             return redirect("gateway:provider_list")
     else:
-        form = ProviderForm()
+        initial = {}
+        if template_obj:
+            initial = {
+                "name": template_obj.name,
+                "provider_type": template_obj.provider_type,
+                "app_type": template_obj.app_type,
+                "category": template_obj.category,
+                "base_url": template_obj.base_url,
+                "openai_url": template_obj.openai_url,
+                "anthropic_url": template_obj.anthropic_url,
+                "api_key_header": template_obj.api_key_header,
+                "default_model": template_obj.default_model,
+            }
+            # Pre-fill supported_models_text in form initial
+            if template_obj.supported_models:
+                initial["supported_models_text"] = "\n".join(template_obj.supported_models)
+        form = ProviderForm(initial=initial)
 
-    return render(request, "gateway/providers/form.html", {"form": form, "provider": None})
+    return render(request, "gateway/providers/form.html", {
+        "form": form,
+        "provider": None,
+        "template_obj": template_obj,
+    })
 
 
 @login_required
@@ -276,3 +310,99 @@ def provider_key_toggle(request, provider_pk, key_pk):
         keys = key.provider.keys.all()
         return render(request, "gateway/providers/partials/keys_table.html", {"keys": keys, "provider": key.provider})
     return redirect("gateway:provider_edit", pk=key.provider.pk)
+
+
+# ── Provider Templates ────────────────────────────────────────────────────────
+
+@login_required
+def template_list(request):
+    """Returns the templates partial for HTMX tab, or full page."""
+    if request.user.role != "admin":
+        return redirect("gateway:user_keys")
+    templates = ProviderTemplate.objects.all()
+    ctx = {"templates": templates}
+    if request.htmx:
+        return render(request, "gateway/providers/partials/templates_tab.html", ctx)
+    # Full-page redirect to providers list with tab=templates
+    return redirect("gateway:provider_list_tab", tab="templates")
+
+
+@login_required
+def template_create(request):
+    if request.user.role != "admin":
+        return redirect("gateway:user_keys")
+    if request.method == "POST":
+        form = ProviderTemplateForm(request.POST)
+        if form.is_valid():
+            form.save()
+            return redirect("gateway:provider_list_tab", tab="templates")
+    else:
+        form = ProviderTemplateForm()
+    return render(request, "gateway/providers/template_form.html", {"form": form, "template_obj": None})
+
+
+@login_required
+def template_edit(request, pk):
+    if request.user.role != "admin":
+        return redirect("gateway:user_keys")
+    tmpl = get_object_or_404(ProviderTemplate, pk=pk)
+    if request.method == "POST":
+        form = ProviderTemplateForm(request.POST, instance=tmpl)
+        if form.is_valid():
+            form.save()
+            return redirect("gateway:provider_list_tab", tab="templates")
+    else:
+        form = ProviderTemplateForm(instance=tmpl)
+    return render(request, "gateway/providers/template_form.html", {"form": form, "template_obj": tmpl})
+
+
+@login_required
+@require_POST
+def template_delete(request, pk):
+    if request.user.role != "admin":
+        return JsonResponse({"error": "Forbidden"}, status=403)
+    tmpl = get_object_or_404(ProviderTemplate, pk=pk)
+    if tmpl.is_builtin:
+        return JsonResponse({"error": "Cannot delete built-in template"}, status=400)
+    tmpl.delete()
+    if request.htmx:
+        return HttpResponse("", status=200)
+    return redirect("gateway:provider_list_tab", tab="templates")
+
+
+@login_required
+@require_POST
+def template_save_from_provider(request, provider_pk):
+    """Save an existing provider's configuration as a new template."""
+    import re
+    if request.user.role != "admin":
+        return JsonResponse({"error": "Forbidden"}, status=403)
+    provider = get_object_or_404(Provider, pk=provider_pk)
+    base_slug = re.sub(r"[^a-z0-9-]", "-", provider.name.lower()).strip("-")
+    slug = base_slug
+    counter = 1
+    while ProviderTemplate.objects.filter(slug=slug).exists():
+        slug = f"{base_slug}-{counter}"
+        counter += 1
+    ProviderTemplate.objects.create(
+        name=provider.name,
+        slug=slug,
+        description=f"Saved from provider '{provider.name}'",
+        provider_type=provider.provider_type,
+        app_type=provider.app_type,
+        category=provider.category,
+        base_url=provider.base_url,
+        openai_url=provider.openai_url,
+        anthropic_url=provider.anthropic_url,
+        api_key_header=provider.api_key_header,
+        default_model=provider.default_model,
+        supported_models=list(provider.supported_models or []),
+        website_url=provider.website_url,
+        is_builtin=False,
+    )
+    if request.htmx:
+        return HttpResponse(
+            '<span class="text-emerald-600 text-xs font-medium">✓ Saved as template</span>',
+            status=200,
+        )
+    return redirect("gateway:provider_list_tab", tab="templates")

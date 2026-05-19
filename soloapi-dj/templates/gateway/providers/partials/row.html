@@ -43,6 +43,14 @@
     <td class="text-right">
         <div class="flex items-center justify-end gap-2">
             <a href="{% url 'gateway:provider_edit' provider.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+            <form method="post" action="{% url 'gateway:template_save_from_provider' provider.pk %}"
+                  hx-post="{% url 'gateway:template_save_from_provider' provider.pk %}"
+                  hx-target="#save-tmpl-{{ provider.pk }}" hx-swap="innerHTML">
+                {% csrf_token %}
+                <span id="save-tmpl-{{ provider.pk }}">
+                  <button type="submit" class="btn btn-ghost btn-xs" title="Save as template">⬆ Template</button>
+                </span>
+            </form>
             <form method="post" action="{% url 'gateway:provider_delete' provider.pk %}"
                   hx-confirm="Delete provider '{{ provider.name }}'? This will also remove all associated keys and mappings."
                   hx-delete="" hx-target="#provider-{{ provider.pk }}" hx-swap="outerHTML">

@@ -1,0 +1,92 @@
+{% load i18n %}
+{# ── Template grid ──────────────────────────────────────────────────────────── #}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" id="templates-grid">
+  {% for tmpl in templates %}
+  <div class="card relative flex flex-col gap-3 group" id="tmpl-{{ tmpl.pk }}">
+
+    {# Header row: name + badges #}
+    <div class="flex items-start justify-between gap-2">
+      <div class="flex flex-col gap-1 min-w-0">
+        <div class="font-semibold text-sm text-gray-900 truncate">{{ tmpl.name }}</div>
+        {% if tmpl.description %}
+        <div class="text-xs text-gray-400 line-clamp-2">{{ tmpl.description }}</div>
+        {% endif %}
+      </div>
+      <div class="flex flex-col items-end gap-1 shrink-0">
+        {% if tmpl.is_builtin %}
+        <span class="badge badge-indigo text-[10px]">Built-in</span>
+        {% else %}
+        <span class="badge badge-gray text-[10px]">Custom</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {# Protocol chips #}
+    <div class="flex flex-wrap gap-1.5">
+      {% if tmpl.openai_url %}
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>OpenAI
+      </span>
+      {% endif %}
+      {% if tmpl.anthropic_url %}
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"></span>Anthropic
+      </span>
+      {% endif %}
+      {% if tmpl.base_url and not tmpl.openai_url and not tmpl.anthropic_url %}
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+        <span class="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block"></span>{{ tmpl.get_provider_type_display|default:"Custom" }}
+      </span>
+      {% endif %}
+      {% if tmpl.default_model %}
+      <span class="badge badge-gray text-[11px] truncate max-w-[120px]">{{ tmpl.default_model }}</span>
+      {% endif %}
+    </div>
+
+    {# Model count #}
+    {% if tmpl.supported_models %}
+    <div class="text-xs text-gray-400">
+      {{ tmpl.supported_models|length }} model{{ tmpl.supported_models|length|pluralize }}
+      {% if tmpl.supported_models|length <= 4 %}
+      <span class="text-gray-300 mx-1">·</span>
+      {% for m in tmpl.supported_models %}
+      <span class="font-mono">{{ m|truncatechars:18 }}</span>{% if not forloop.last %}<span class="text-gray-300">, </span>{% endif %}
+      {% endfor %}
+      {% else %}
+      <span class="text-gray-300 mx-1">·</span>
+      {% for m in tmpl.supported_models|slice:":3" %}
+      <span class="font-mono">{{ m|truncatechars:18 }}</span><span class="text-gray-300">, </span>
+      {% endfor %}
+      <span class="text-gray-500">+{{ tmpl.supported_models|length|add:"-3" }} more</span>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {# Footer: actions #}
+    <div class="mt-auto pt-2 flex items-center justify-between gap-2">
+      <a href="{% url 'gateway:provider_create' %}?template={{ tmpl.pk }}"
+         class="btn btn-primary btn-sm flex-1 text-center">
+        Use Template
+      </a>
+      {% if not tmpl.is_builtin %}
+      <a href="{% url 'gateway:template_edit' tmpl.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+      <form method="post" action="{% url 'gateway:template_delete' tmpl.pk %}"
+            hx-post="{% url 'gateway:template_delete' tmpl.pk %}"
+            hx-target="#tmpl-{{ tmpl.pk }}" hx-swap="outerHTML"
+            hx-confirm="Delete template '{{ tmpl.name }}'?">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger btn-xs">Del</button>
+      </form>
+      {% else %}
+      <a href="{% url 'gateway:template_edit' tmpl.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+      {% endif %}
+    </div>
+  </div>
+  {% empty %}
+  <div class="col-span-4 text-center text-gray-400 py-12">
+    No templates yet.
+    <a href="{% url 'gateway:template_create' %}" class="text-indigo-500 hover:underline">Create one</a>
+    or add a provider and save it as a template.
+  </div>
+  {% endfor %}
+</div>

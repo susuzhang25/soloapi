@@ -121,6 +121,43 @@ class Provider(models.Model):
         return self.name
 
 
+class ProviderTemplate(models.Model):
+    """Pre-configured provider blueprints. Users only need to fill in the API key."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=200)
+    slug = models.SlugField(max_length=100, unique=True, blank=True, default="")
+    description = models.TextField(blank=True, default="")
+    provider_type = models.CharField(
+        max_length=30, choices=Provider.PROVIDER_TYPE_CHOICES, blank=True, default=""
+    )
+    app_type = models.CharField(
+        max_length=20, choices=Provider.APP_TYPE_CHOICES, default="generic"
+    )
+    category = models.CharField(
+        max_length=20, choices=Provider.CATEGORY_CHOICES, blank=True, default=""
+    )
+    base_url = models.URLField(max_length=500, blank=True, default="")
+    openai_url = models.URLField(max_length=500, blank=True, default="")
+    anthropic_url = models.URLField(max_length=500, blank=True, default="")
+    api_key_header = models.CharField(max_length=100, default="Authorization")
+    default_model = models.CharField(max_length=200, blank=True, default="")
+    supported_models = models.JSONField(default=list, blank=True)
+    website_url = models.URLField(max_length=500, blank=True, default="")
+    icon = models.CharField(max_length=100, blank=True, default="")
+    is_builtin = models.BooleanField(default=False)
+    sort_index = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "provider_templates"
+        ordering = ["sort_index", "name"]
+
+    def __str__(self):
+        return self.name
+
+
 class ProviderEndpoint(models.Model):
     provider = models.ForeignKey(Provider, on_delete=models.CASCADE, related_name="endpoints")
     app_type = models.CharField(max_length=20, default="generic")

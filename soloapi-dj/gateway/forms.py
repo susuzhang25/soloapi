@@ -5,7 +5,7 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 from .models import (
     User, Provider, ProviderKey, ModelMapping,
-    ModelPricing, ApiKey, Transaction,
+    ModelPricing, ApiKey, Transaction, ProviderTemplate,
 )
 
 # Shared Tailwind CSS class strings
@@ -141,6 +141,50 @@ class ProviderKeyForm(forms.ModelForm):
             "weight": forms.NumberInput(attrs={"class": _INPUT}),
             "notes": forms.Textarea(attrs={"class": _TEXTAREA}),
         }
+
+
+class ProviderTemplateForm(forms.ModelForm):
+    supported_models_text = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"class": _TEXTAREA, "rows": "5", "placeholder": "One model per line"}),
+    )
+
+    class Meta:
+        model = ProviderTemplate
+        fields = [
+            "name", "slug", "description", "provider_type", "app_type", "category",
+            "base_url", "openai_url", "anthropic_url",
+            "api_key_header", "default_model", "website_url", "sort_index",
+        ]
+        widgets = {
+            "name": forms.TextInput(attrs={"class": _INPUT}),
+            "slug": forms.TextInput(attrs={"class": _INPUT, "placeholder": "e.g. my-provider"}),
+            "description": forms.Textarea(attrs={"class": _TEXTAREA, "rows": "2"}),
+            "provider_type": forms.Select(attrs={"class": _SELECT}),
+            "app_type": forms.Select(attrs={"class": _SELECT}),
+            "category": forms.Select(attrs={"class": _SELECT}),
+            "base_url": forms.URLInput(attrs={"class": _INPUT}),
+            "openai_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
+            "anthropic_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
+            "api_key_header": forms.TextInput(attrs={"class": _INPUT}),
+            "default_model": forms.TextInput(attrs={"class": _INPUT}),
+            "website_url": forms.URLInput(attrs={"class": _INPUT}),
+            "sort_index": forms.NumberInput(attrs={"class": _INPUT}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            if self.instance.supported_models:
+                self.fields["supported_models_text"].initial = "\n".join(self.instance.supported_models)
+
+    def save(self, commit=True):
+        tmpl = super().save(commit=False)
+        models_text = self.cleaned_data.get("supported_models_text", "")
+        tmpl.supported_models = [m.strip() for m in models_text.split("\n") if m.strip()] if models_text else []
+        if commit:
+            tmpl.save()
+        return tmpl
 
 
 class ModelMappingForm(forms.ModelForm):

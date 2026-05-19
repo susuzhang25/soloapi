@@ -1,0 +1,78 @@
+{% extends "admin_layout.html" %}
+{% block title %}{% if template_obj %}Edit Template{% else %}New Template{% endif %} — SoloAPI{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-6">
+    <div class="page-header">
+        <div class="page-title">{% if template_obj %}Edit Template: {{ template_obj.name }}{% else %}New Provider Template{% endif %}</div>
+        <a href="{% url 'gateway:provider_list_tab' tab='templates' %}" class="btn btn-ghost">← Back to templates</a>
+    </div>
+
+    <form method="post" class="card space-y-5">
+        {% csrf_token %}
+        <div class="grid grid-cols-2 gap-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+                {{ form.name }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Slug <span class="text-gray-400 font-normal">(unique identifier)</span></label>
+                {{ form.slug }}
+            </div>
+            <div class="col-span-2">
+                <label class="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                {{ form.description }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Provider Type</label>
+                {{ form.provider_type }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">App Type</label>
+                {{ form.app_type }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                {{ form.category }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">API Key Header</label>
+                {{ form.api_key_header }}
+            </div>
+            <div class="col-span-2">
+                <label class="block text-sm font-medium text-gray-700 mb-1">Base URL <span class="text-gray-400 font-normal">(fallback / Gemini)</span></label>
+                {{ form.base_url }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">OpenAI URL</label>
+                {{ form.openai_url }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Anthropic URL</label>
+                {{ form.anthropic_url }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Default Model</label>
+                {{ form.default_model }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Sort Index</label>
+                {{ form.sort_index }}
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Website URL</label>
+                {{ form.website_url }}
+            </div>
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Supported Models <span class="text-gray-400 font-normal">(one per line)</span></label>
+            {{ form.supported_models_text }}
+        </div>
+        <div class="flex gap-3 pt-2">
+            <button type="submit" class="btn btn-primary">
+                {% if template_obj %}Update{% else %}Create{% endif %}
+            </button>
+            <a href="{% url 'gateway:provider_list_tab' tab='templates' %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}
