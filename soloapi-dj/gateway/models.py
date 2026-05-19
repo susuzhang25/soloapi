@@ -88,6 +88,8 @@ class Provider(models.Model):
     api_key = models.TextField(blank=True, default="")
     api_key_header = models.CharField(max_length=100, default="Authorization")
     base_url = models.URLField(max_length=500, blank=True, default="")
+    openai_url = models.URLField(max_length=500, blank=True, default="")
+    anthropic_url = models.URLField(max_length=500, blank=True, default="")
     default_model = models.CharField(max_length=200, blank=True, default="")
     supported_models = models.JSONField(default=list, blank=True)
     category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, blank=True, default="")

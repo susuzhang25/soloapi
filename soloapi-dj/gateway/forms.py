@@ -68,7 +68,8 @@ class ProviderForm(forms.ModelForm):
         model = Provider
         fields = [
             "name", "provider_type", "app_type", "category",
-            "base_url", "api_key", "api_key_header", "default_model",
+            "base_url", "openai_url", "anthropic_url",
+            "api_key", "api_key_header", "default_model",
             "weight", "cost_multiplier",
             "limit_daily_usd", "limit_monthly_usd",
             "limit_requests_per_minute", "limit_tokens_per_minute",
@@ -80,6 +81,8 @@ class ProviderForm(forms.ModelForm):
             "app_type": forms.Select(attrs={"class": _SELECT}),
             "category": forms.Select(attrs={"class": _SELECT}),
             "base_url": forms.URLInput(attrs={"class": _INPUT}),
+            "openai_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
+            "anthropic_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
             "api_key": forms.TextInput(attrs={"class": _INPUT}),
             "api_key_header": forms.TextInput(attrs={"class": _INPUT}),
             "default_model": forms.TextInput(attrs={"class": _INPUT}),

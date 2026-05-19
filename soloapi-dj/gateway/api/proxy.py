@@ -197,6 +197,60 @@ def _select_providers(model: str) -> list[Provider]:
 # ── URL / header helpers ──────────────────────────────────────────────────────
 
 
+def _select_protocol_and_url(provider: Provider, client_protocol: str) -> tuple[str, str]:
+    """Pick (effective_protocol, url) for *provider* given the client's protocol.
+
+    Priority:
+      1. Direct match  – if the provider has a URL for client_protocol, use it (no bridge).
+      2. Cross-protocol – if only the other URL is available, use it (bridge applied by caller).
+      3. base_url fallback – backward-compat: classify + resolve as before.
+
+    Returns ("", "") when no usable URL is found.
+    """
+    oai = (provider.openai_url or "").rstrip("/")
+    ant = (provider.anthropic_url or "").rstrip("/")
+
+    if client_protocol == "openai":
+        if oai:
+            u = oai if "/v1/chat/completions" in oai else f"{oai}/v1/chat/completions"
+            return "openai", u
+        if ant:
+            u = ant if "/v1/messages" in ant else f"{ant}/v1/messages"
+            return "anthropic", u
+
+    elif client_protocol == "anthropic":
+        if ant:
+            u = ant if "/v1/messages" in ant else f"{ant}/v1/messages"
+            return "anthropic", u
+        if oai:
+            u = oai if "/v1/chat/completions" in oai else f"{oai}/v1/chat/completions"
+            return "openai", u
+
+    # Gemini + base_url fallback (covers gemini client and legacy providers with only base_url)
+    base = (provider.base_url or "").rstrip("/")
+    if not base:
+        return "", ""
+    base_lower = base.lower()
+    if client_protocol == "gemini" or "gemini" in base_lower or "/v1beta" in base_lower:
+        u = base if "/v1beta" in base else f"{base}/v1beta/models"
+        return "gemini", u
+    if "anthropic" in base_lower or "/v1/messages" in base_lower:
+        u = base if "/v1/messages" in base else f"{base}/v1/messages"
+        return "anthropic", u
+    u = base if "/v1/chat/completions" in base else f"{base}/v1/chat/completions"
+    return "openai", u
+
+
+# Keep old functions as thin wrappers so any external call sites still work.
+def _classify_provider(provider: Provider) -> str:
+    base = (provider.base_url or "").lower()
+    if "anthropic" in base or "/v1/messages" in base:
+        return "anthropic"
+    if "gemini" in base or "/v1beta" in base:
+        return "gemini"
+    return "openai"
+
+
 def _resolve_url(provider: Provider, protocol: str) -> str:
     base = (provider.base_url or "").rstrip("/")
     if not base:
@@ -205,17 +259,7 @@ def _resolve_url(provider: Provider, protocol: str) -> str:
         return base if "/v1/messages" in base else f"{base}/v1/messages"
     if protocol == "gemini":
         return base if "/v1beta" in base else f"{base}/v1beta/models"
-    # openai
     return base if "/v1/chat/completions" in base else f"{base}/v1/chat/completions"
-
-
-def _classify_provider(provider: Provider) -> str:
-    base = (provider.base_url or "").lower()
-    if "anthropic" in base or "/v1/messages" in base:
-        return "anthropic"
-    if "gemini" in base or "/v1beta" in base:
-        return "gemini"
-    return "openai"
 
 
 def _build_headers(provider: Provider, key: object, protocol: str = "openai") -> dict:
@@ -406,9 +450,8 @@ async def _stream_with_failover(
     last_error = "All providers failed"
 
     for provider in providers[:max_attempts]:
-        effective_protocol = _classify_provider(provider)
+        effective_protocol, url = _select_protocol_and_url(provider, client_protocol)
         needs_bridge = client_protocol != effective_protocol
-        url = _resolve_url(provider, effective_protocol)
         if not url:
             continue
 
@@ -607,9 +650,8 @@ async def _dispatch(
 
     # ── Non-streaming path: two-level failover (provider → key) ──────────────
     for provider in providers[:max_attempts]:
-        effective_protocol = _classify_provider(provider)
+        effective_protocol, url = _select_protocol_and_url(provider, protocol)
         needs_bridge = protocol != effective_protocol
-        url = _resolve_url(provider, effective_protocol)
         if not url:
             continue
 

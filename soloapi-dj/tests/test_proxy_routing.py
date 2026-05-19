@@ -303,3 +303,101 @@ async def test_anthropic_client_openai_upstream_bridge(transactional_db):
     assert "system" in msg_roles, f"Expected system message, got: {upstream_body}"
     system_msg = next(m for m in upstream_body["messages"] if m["role"] == "system")
     assert system_msg["content"] == "You are helpful."
+
+
+# ── Dual-URL routing tests ────────────────────────────────────────────────────
+
+@pytest.mark.django_db(transaction=True)
+async def test_dual_url_openai_client_uses_openai_url_directly(transactional_db):
+    """Provider has both openai_url and anthropic_url; OpenAI client → openai_url, no bridge."""
+    from gateway.models import Provider
+    from gateway.api.proxy import _select_protocol_and_url
+
+    provider = await Provider.objects.acreate(
+        name="Dual URL Provider",
+        base_url="",
+        openai_url="https://oai.test",
+        anthropic_url="https://ant.test",
+        provider_type="openai",
+        api_key="sk-test",
+        is_enabled=True,
+        supported_models=["dual-model"],
+        weight=100,
+    )
+    effective_protocol, url = _select_protocol_and_url(provider, "openai")
+    assert effective_protocol == "openai"
+    assert "oai.test" in url
+    # No bridge needed
+    assert effective_protocol == "openai"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_dual_url_anthropic_client_uses_anthropic_url_directly(transactional_db):
+    """Provider has both openai_url and anthropic_url; Anthropic client → anthropic_url, no bridge."""
+    from gateway.models import Provider
+    from gateway.api.proxy import _select_protocol_and_url
+
+    provider = await Provider.objects.acreate(
+        name="Dual URL Provider 2",
+        base_url="",
+        openai_url="https://oai2.test",
+        anthropic_url="https://ant2.test",
+        provider_type="openai",
+        api_key="sk-test",
+        is_enabled=True,
+        supported_models=["dual-model-2"],
+        weight=100,
+    )
+    effective_protocol, url = _select_protocol_and_url(provider, "anthropic")
+    assert effective_protocol == "anthropic"
+    assert "ant2.test" in url
+    # No bridge needed when client_protocol matches effective_protocol
+    assert effective_protocol == "anthropic"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_dual_url_openai_client_bridges_via_anthropic_url(transactional_db):
+    """Provider has only anthropic_url; OpenAI client → falls back to anthropic_url with bridge."""
+    from gateway.models import Provider
+    from gateway.api.proxy import _select_protocol_and_url
+
+    provider = await Provider.objects.acreate(
+        name="Anthropic Only Provider",
+        base_url="",
+        openai_url="",
+        anthropic_url="https://ant3.test",
+        provider_type="anthropic",
+        api_key="sk-test",
+        is_enabled=True,
+        supported_models=["bridge-model"],
+        weight=100,
+    )
+    effective_protocol, url = _select_protocol_and_url(provider, "openai")
+    assert effective_protocol == "anthropic"
+    assert "ant3.test" in url
+    # Bridge is needed: client=openai, upstream=anthropic
+    assert "openai" != effective_protocol
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_dual_url_anthropic_client_bridges_via_openai_url(transactional_db):
+    """Provider has only openai_url; Anthropic client → falls back to openai_url with bridge."""
+    from gateway.models import Provider
+    from gateway.api.proxy import _select_protocol_and_url
+
+    provider = await Provider.objects.acreate(
+        name="OpenAI Only Provider",
+        base_url="",
+        openai_url="https://oai4.test",
+        anthropic_url="",
+        provider_type="openai",
+        api_key="sk-test",
+        is_enabled=True,
+        supported_models=["bridge-model-2"],
+        weight=100,
+    )
+    effective_protocol, url = _select_protocol_and_url(provider, "anthropic")
+    assert effective_protocol == "openai"
+    assert "oai4.test" in url
+    # Bridge is needed: client=anthropic, upstream=openai
+    assert "anthropic" != effective_protocol
