@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir uv
 COPY soloapi-dj/pyproject.toml soloapi-dj/uv.lock ./
 
 # Install production dependencies only
-RUN uv sync --locked --no-dev
+RUN uv sync --no-dev
 
 # Copy application code
 COPY soloapi-dj/manage.py soloapi-dj/run.py ./

@@ -54,16 +54,6 @@ def _build_postgres_config(parsed_url=None) -> dict:
     }
 
 
-def _build_sqlite_config() -> dict:
-    return {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / os.getenv("DB_PATH", "data/api_gateway.db"),
-        "OPTIONS": {
-            "timeout": _env_int("SQLITE_TIMEOUT", 20),
-        },
-    }
-
-
 def _build_database_config() -> dict:
     database_url = os.getenv("DATABASE_URL", "").strip()
     if database_url:
@@ -71,28 +61,15 @@ def _build_database_config() -> dict:
         scheme = parsed.scheme.split("+", 1)[0].lower()
         if scheme in {"postgres", "postgresql", "psql"}:
             return _build_postgres_config(parsed)
-        if scheme == "sqlite":
-            return {
-                "ENGINE": "django.db.backends.sqlite3",
-                "NAME": BASE_DIR / unquote(parsed.path.lstrip("/")),
-                "OPTIONS": {
-                    "timeout": _env_int("SQLITE_TIMEOUT", 20),
-                },
-            }
+        raise ValueError("DATABASE_URL must use a PostgreSQL scheme: postgres:// or postgresql://")
 
-    db_engine = os.getenv("DB_ENGINE", "sqlite").strip().lower()
-    if db_engine in {"postgres", "postgresql"}:
-        return _build_postgres_config()
-    return _build_sqlite_config()
+    return _build_postgres_config()
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-soloapi-change-me-in-production")
 
 DEBUG = _env_bool("DEBUG", True)
 
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "*").split(",")
-
-SQLITE_ENABLE_WAL = _env_bool("SQLITE_ENABLE_WAL", True)
-SQLITE_BUSY_TIMEOUT_MS = _env_int("SQLITE_BUSY_TIMEOUT_MS", 5000)
 
 HTTPX_MAX_CONNECTIONS = _env_int("HTTPX_MAX_CONNECTIONS", 200)
 HTTPX_MAX_KEEPALIVE_CONNECTIONS = _env_int("HTTPX_MAX_KEEPALIVE_CONNECTIONS", 100)

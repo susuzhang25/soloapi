@@ -1,17 +1,64 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: soloapi-postgres
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-soloapi}
+      - POSTGRES_USER=${POSTGRES_USER:-soloapi}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - soloapi-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-soloapi} -d ${POSTGRES_DB:-soloapi}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: soloapi-redis
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-change-me}"]
+    volumes:
+      - soloapi-redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-change-me} ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   web:
-    # 使用 GitHub Actions 推送到 GHCR 的镜像
-    # 部署时: IMAGE=ghcr.io/jiugeli/soloapi:latest docker compose up -d
     image: ${IMAGE:-ghcr.io/jiugeli/soloapi:latest}
+    container_name: soloapi-web
     ports:
       - "${PORT:-8000}:8000"
     volumes:
-      - soloapi_data:/app/data
+      - soloapi-app-data:/app/data
     env_file:
       - ./soloapi-dj/.env
     environment:
       - DEBUG=false
       - DJANGO_SETTINGS_MODULE=soloapi.settings
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-soloapi}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-soloapi}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-change-me}@redis:6379/0
+      - TASK_BACKEND=django_tasks_redis.RedisTaskBackend
+      - DJANGO_SUPERUSER_USERNAME=${DJANGO_SUPERUSER_USERNAME:-admin}
+      - DJANGO_SUPERUSER_EMAIL=${DJANGO_SUPERUSER_EMAIL:-admin@example.com}
+      - DJANGO_SUPERUSER_PASSWORD=${DJANGO_SUPERUSER_PASSWORD:-change-me-admin}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        uv run python manage.py migrate --run-syncdb
+        uv run python manage.py shell -c "import os; from django.contrib.auth import get_user_model; U=get_user_model(); username=os.getenv('DJANGO_SUPERUSER_USERNAME','admin'); email=os.getenv('DJANGO_SUPERUSER_EMAIL','admin@example.com'); password=os.getenv('DJANGO_SUPERUSER_PASSWORD','change-me-admin'); user=U.objects.filter(username=username).first(); changed=False; user = user or U.objects.create_superuser(username=username, email=email, password=password, role='admin'); changed = (not user.is_superuser) or (not user.is_staff) or (getattr(user,'role',None) != 'admin'); user.is_superuser=True; user.is_staff=True; user.role='admin'; user.save(update_fields=['is_superuser','is_staff','role']) if changed else None"
+        exec uv run uvicorn soloapi.asgi:application --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
@@ -21,4 +68,6 @@ services:
       start_period: 40s
 
 volumes:
-  soloapi_data:
+  soloapi-app-data:
+  soloapi-postgres-data:
+  soloapi-redis-data:

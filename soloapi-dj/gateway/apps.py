@@ -1,18 +1,5 @@
 from django.apps import AppConfig
-from django.conf import settings
 from django.db.models.signals import post_delete, post_save
-from django.db.backends.signals import connection_created
-
-
-def _configure_sqlite_connection(sender, connection, **kwargs) -> None:
-    if connection.vendor != "sqlite":
-        return
-
-    with connection.cursor() as cursor:
-        cursor.execute(f"PRAGMA busy_timeout={settings.SQLITE_BUSY_TIMEOUT_MS};")
-        cursor.execute("PRAGMA synchronous=NORMAL;")
-        if settings.SQLITE_ENABLE_WAL:
-            cursor.execute("PRAGMA journal_mode=WAL;")
 
 
 def _invalidate_provider_runtime_state(sender, instance, **kwargs) -> None:
@@ -61,10 +48,6 @@ class GatewayConfig(AppConfig):
     verbose_name = "SoloAPI Gateway"
 
     def ready(self) -> None:
-        connection_created.connect(
-            _configure_sqlite_connection,
-            dispatch_uid="gateway.configure_sqlite_connection",
-        )
         from gateway.models import ApiKey, ModelMapping, ModelPricing, Provider, ProviderKey
 
         post_save.connect(
