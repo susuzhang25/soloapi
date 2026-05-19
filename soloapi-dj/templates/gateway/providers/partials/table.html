@@ -1,21 +1,22 @@
+{% load i18n %}
 <div class="table-card">
     <table class="tbl">
         <thead>
             <tr>
-                <th>Provider</th>
-                <th>Type</th>
-                <th>Default Model</th>
-                <th>Models</th>
-                <th>Weight</th>
-                <th>Enabled</th>
-                <th class="text-right">Actions</th>
+                <th>{% trans "Provider" %}</th>
+                <th>{% trans "Type" %}</th>
+                <th>{% trans "Default Model" %}</th>
+                <th>{% trans "Models" %}</th>
+                <th>{% trans "Weight" %}</th>
+                <th>{% trans "Enabled" %}</th>
+                <th class="text-right">{% trans "Actions" %}</th>
             </tr>
         </thead>
         <tbody>
             {% for provider in providers %}
             {% include "gateway/providers/partials/row.html" %}
             {% empty %}
-            <tr><td colspan="7" class="text-center text-gray-400 py-8">No providers found</td></tr>
+            <tr><td colspan="7" class="text-center text-gray-400 py-8">{% trans "No providers found" %}</td></tr>
             {% endfor %}
         </tbody>
     </table>

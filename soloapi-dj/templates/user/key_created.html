@@ -1,19 +1,20 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}Key Created - SoloAPI{% endblock %}
 {% block content %}
 <div class="max-w-md mx-auto space-y-5">
     <div class="page-header">
-        <div class="page-title text-green-600">API Key Created!</div>
+        <div class="page-title text-green-600">{% trans "API Key Created!" %}</div>
     </div>
     <div class="card" style="background:#f0fdf4;border-color:#bbf7d0">
-        <p class="text-sm text-green-700 mb-3">Copy your key now - you won't see it again!</p>
+        <p class="text-sm text-green-700 mb-3">{% trans "Copy your key now - you won't see it again!" %}</p>
         <div class="flex items-center gap-2" x-data="{ copied: false }">
             <code class="flex-1 bg-white px-3 py-2 rounded-lg text-sm font-mono border border-green-200 select-all break-all">{{ raw_key }}</code>
             <button @click="navigator.clipboard.writeText('{{ raw_key }}'); copied = true; setTimeout(() => copied = false, 2000)"
                     class="btn btn-primary btn-sm"
-                    x-text="copied ? 'Copied!' : 'Copy'">Copy</button>
+                    x-text="copied ? '{% trans "Copied!" %}' : '{% trans "Copy" %}'">Copy</button>
         </div>
     </div>
-    <a href="{% url 'gateway:user_keys' %}" class="block text-center text-sm text-primary-600 hover:text-primary-800">Back to My Keys</a>
+    <a href="{% url 'gateway:user_keys' %}" class="block text-center text-sm text-primary-600 hover:text-primary-800">{% trans "Back to My Keys" %}</a>
 </div>
 {% endblock %}

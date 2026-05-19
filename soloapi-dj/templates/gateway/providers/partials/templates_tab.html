@@ -16,7 +16,7 @@
         {% if tmpl.is_builtin %}
         <span class="badge badge-indigo text-[10px]">Built-in</span>
         {% else %}
-        <span class="badge badge-gray text-[10px]">Custom</span>
+        <span class="badge badge-gray text-[10px]">{% trans "Custom" %}</span>
         {% endif %}
       </div>
     </div>
@@ -57,7 +57,7 @@
       {% for m in tmpl.supported_models|slice:":3" %}
       <span class="font-mono">{{ m|truncatechars:18 }}</span><span class="text-gray-300">, </span>
       {% endfor %}
-      <span class="text-gray-500">+{{ tmpl.supported_models|length|add:"-3" }} more</span>
+      <span class="text-gray-500">+{{ tmpl.supported_models|length|add:"-3" }} {% trans "more" %}</span>
       {% endif %}
     </div>
     {% endif %}
@@ -69,13 +69,13 @@
         Use Template
       </a>
       {% if not tmpl.is_builtin %}
-      <a href="{% url 'gateway:template_edit' tmpl.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+      <a href="{% url 'gateway:template_edit' tmpl.pk %}" class="btn btn-ghost btn-xs">{% trans "Edit" %}</a>
       <form method="post" action="{% url 'gateway:template_delete' tmpl.pk %}"
             hx-post="{% url 'gateway:template_delete' tmpl.pk %}"
             hx-target="#tmpl-{{ tmpl.pk }}" hx-swap="outerHTML"
             hx-confirm="Delete template '{{ tmpl.name }}'?">
         {% csrf_token %}
-        <button type="submit" class="btn btn-danger btn-xs">Del</button>
+        <button type="submit" class="btn btn-danger btn-xs">{% trans "Del" %}</button>
       </form>
       {% else %}
       <a href="{% url 'gateway:template_edit' tmpl.pk %}" class="btn btn-ghost btn-xs">Edit</a>
@@ -84,9 +84,9 @@
   </div>
   {% empty %}
   <div class="col-span-4 text-center text-gray-400 py-12">
-    No templates yet.
-    <a href="{% url 'gateway:template_create' %}" class="text-indigo-500 hover:underline">Create one</a>
-    or add a provider and save it as a template.
+    {% trans "No templates yet." %}
+    <a href="{% url 'gateway:template_create' %}" class="text-indigo-500 hover:underline">{% trans "Create one" %}</a>
+    {% trans "or add a provider and save it as a template." %}
   </div>
   {% endfor %}
 </div>

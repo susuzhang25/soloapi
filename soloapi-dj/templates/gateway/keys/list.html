@@ -1,13 +1,14 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}API Keys - SoloAPI{% endblock %}
 {% block content %}
 <div class="space-y-4">
     <div class="page-header">
-        <div class="page-title">Virtual API Keys</div>
-        <a href="{% url 'gateway:admin_key_create' %}" class="btn btn-primary">New Key</a>
+        <div class="page-title">{% trans "Virtual API Keys" %}</div>
+        <a href="{% url 'gateway:admin_key_create' %}" class="btn btn-primary">{% trans "New Key" %}</a>
     </div>
 
-    <input type="text" value="{{ search }}" placeholder="Search keys..."
+    <input type="text" value="{{ search }}" placeholder="{% trans "Search keys..." %}"
            hx-get="{% url 'gateway:admin_key_list' %}" hx-target="#key-table" hx-trigger="keyup changed delay:300ms" hx-vals="js:{search: this.value}"
            class="field">
 

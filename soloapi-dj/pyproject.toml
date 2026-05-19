@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "SoloAPI - Unified AI Provider Gateway (Django Edition)"
 requires-python = ">=3.12"
 dependencies = [
-    "django>=5.2",
+    "django>=6.0",
     "django-htmx>=1.23",
     "django-allauth>=65.0",
     "django-extensions>=4.1",
@@ -12,6 +12,7 @@ dependencies = [
     "structlog>=25.0",
     "python-dotenv>=1.1",
     "uvicorn[standard]>=0.34",
+    "polib>=1.2.0",
 ]
 
 [project.optional-dependencies]

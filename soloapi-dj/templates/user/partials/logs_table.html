@@ -1,16 +1,17 @@
+{% load i18n %}
 <div>
     <div class="table-card">
         <table class="tbl">
             <thead>
                 <tr>
-                    <th>Time</th>
-                    <th>Provider</th>
-                    <th>Model</th>
-                    <th>In</th>
-                    <th>Out</th>
-                    <th>Cost</th>
-                    <th>Latency</th>
-                    <th>Status</th>
+                    <th>{% trans "Time" %}</th>
+                    <th>{% trans "Provider" %}</th>
+                    <th>{% trans "Model" %}</th>
+                    <th>{% trans "In" %}</th>
+                    <th>{% trans "Out" %}</th>
+                    <th>{% trans "Cost" %}</th>
+                    <th>{% trans "Latency" %}</th>
+                    <th>{% trans "Status" %}</th>
                 </tr>
             </thead>
             <tbody>
@@ -28,19 +29,19 @@
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="8" class="text-center text-gray-400 py-8">No request logs</td></tr>
+            <tr><td colspan="8" class="text-center text-gray-400 py-8">{% trans "No request logs" %}</td></tr>
             {% endfor %}
             </tbody>
         </table>
     </div>
     <div class="flex items-center justify-between mt-3 text-sm">
-        <span class="text-gray-500">Page {{ page }}</span>
+        <span class="text-gray-500">{% trans "Page" %} {{ page }}</span>
         <div class="flex gap-2">
             {% if has_prev %}
-            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"-1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">Previous</button>
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"-1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">{% trans "Previous" %}</button>
             {% endif %}
             {% if has_next %}
-            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">Next</button>
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">{% trans "Next" %}</button>
             {% endif %}
         </div>
     </div>

@@ -1,3 +1,4 @@
+{% load i18n %}
 <tr id="provider-{{ provider.pk }}">
     <td>
         <div class="font-medium text-sm">{{ provider.name }}</div>
@@ -42,20 +43,20 @@
     </td>
     <td class="text-right">
         <div class="flex items-center justify-end gap-2">
-            <a href="{% url 'gateway:provider_edit' provider.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+            <a href="{% url 'gateway:provider_edit' provider.pk %}" class="btn btn-ghost btn-xs">{% trans "Edit" %}</a>
             <form method="post" action="{% url 'gateway:template_save_from_provider' provider.pk %}"
                   hx-post="{% url 'gateway:template_save_from_provider' provider.pk %}"
                   hx-target="#save-tmpl-{{ provider.pk }}" hx-swap="innerHTML">
                 {% csrf_token %}
                 <span id="save-tmpl-{{ provider.pk }}">
-                  <button type="submit" class="btn btn-ghost btn-xs" title="Save as template">⬆ Template</button>
+                  <button type="submit" class="btn btn-ghost btn-xs" title="{% trans "Save as template" %}">⬆ Template</button>
                 </span>
             </form>
             <form method="post" action="{% url 'gateway:provider_delete' provider.pk %}"
-                  hx-confirm="Delete provider '{{ provider.name }}'? This will also remove all associated keys and mappings."
+                  {% trans "Delete provider" %} '{{ provider.name }}'? This will also remove all associated keys and mappings."
                   hx-delete="" hx-target="#provider-{{ provider.pk }}" hx-swap="outerHTML">
                 {% csrf_token %}
-                <button type="submit" class="btn btn-danger btn-xs">Delete</button>
+                <button type="submit" class="btn btn-danger btn-xs">{% trans "Delete" %}</button>
             </form>
         </div>
     </td>

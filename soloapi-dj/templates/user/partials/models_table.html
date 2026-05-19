@@ -1,13 +1,14 @@
+{% load i18n %}
 <div class="table-card">
     <table class="tbl">
         <thead>
             <tr>
-                <th>Model</th>
-                <th>Input $/M</th>
-                <th>Output $/M</th>
-                <th>Context</th>
-                <th>Capabilities</th>
-                <th>Status</th>
+                <th>{% trans "Model" %}</th>
+                <th>{% trans "Input $/M" %}</th>
+                <th>{% trans "Output $/M" %}</th>
+                <th>{% trans "Context" %}</th>
+                <th>{% trans "Capabilities" %}</th>
+                <th>{% trans "Status" %}</th>
             </tr>
         </thead>
         <tbody>
@@ -22,17 +23,17 @@
             <td class="text-xs">{% if p.context_length %}{{ p.context_length|floatformat:0 }}{% else %}-{% endif %}</td>
             <td>
                 <div class="flex flex-wrap gap-1">
-                    {% if p.supports_vision %}<span class="badge badge-blue">Vision</span>{% endif %}
-                    {% if p.supports_streaming %}<span class="badge badge-green">Stream</span>{% endif %}
-                    {% if p.supports_function_calling %}<span class="badge badge-purple">Func</span>{% endif %}
+                    {% if p.supports_vision %}<span class="badge badge-blue">{% trans "Vision" %}</span>{% endif %}
+                    {% if p.supports_streaming %}<span class="badge badge-green">{% trans "Stream" %}</span>{% endif %}
+                    {% if p.supports_function_calling %}<span class="badge badge-purple">{% trans "Func" %}</span>{% endif %}
                 </div>
             </td>
             <td>
-                <span class="badge badge-green">Active</span>
+                <span class="badge badge-green">{% trans "Active" %}</span>
             </td>
         </tr>
         {% empty %}
-        <tr><td colspan="6" class="text-center text-gray-400 py-8">No models available</td></tr>
+        <tr><td colspan="6" class="text-center text-gray-400 py-8">{% trans "No models available" %}</td></tr>
         {% endfor %}
         </tbody>
     </table>

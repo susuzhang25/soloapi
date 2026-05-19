@@ -1,26 +1,27 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}My API Keys - SoloAPI{% endblock %}
 {% block content %}
 <div class="space-y-5 max-w-4xl">
     <div class="page-header">
-        <div class="page-title">My API Keys</div>
+        <div class="page-title">{% trans "My API Keys" %}</div>
     </div>
 
     <div class="card">
-        <h2 class="text-base font-semibold mb-4">Create New Key</h2>
+        <h2 class="text-base font-semibold mb-4">{% trans "Create New Key" %}</h2>
         <form method="post" id="key-form">
             {% csrf_token %}
             <div class="grid grid-cols-2 gap-4">
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1">Name</label>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Name" %}</label>
                     <input type="text" name="name" placeholder="My API Key" class="field">
                 </div>
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1">Daily Limit (USD)</label>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Daily Limit (USD)" %}</label>
                     <input type="number" name="daily_limit_usd" step="0.01" class="field">
                 </div>
             </div>
-            <button type="submit" class="btn btn-primary mt-3">Create Key</button>
+            <button type="submit" class="btn btn-primary mt-3">{% trans "Create Key" %}</button>
         </form>
     </div>
 
@@ -28,12 +29,12 @@
         <table class="tbl">
             <thead>
                 <tr>
-                    <th>Name</th>
-                    <th>Key</th>
-                    <th>Status</th>
-                    <th>Requests</th>
-                    <th>Created</th>
-                    <th class="text-right">Actions</th>
+                    <th>{% trans "Name" %}</th>
+                    <th>{% trans "Key" %}</th>
+                    <th>{% trans "Status" %}</th>
+                    <th>{% trans "Requests" %}</th>
+                    <th>{% trans "Created" %}</th>
+                    <th class="text-right">{% trans "Actions" %}</th>
                 </tr>
             </thead>
             <tbody>
@@ -47,7 +48,7 @@
                 </td>
                 <td>
                     <span class="badge {% if key.is_active %}badge-green{% else %}badge-red{% endif %}">
-                        {% if key.is_active %}Active{% else %}Inactive{% endif %}
+                        {% if key.is_active %}{% trans "Active" %}{% else %}{% trans "Inactive" %}{% endif %}
                     </span>
                 </td>
                 <td>{{ key.total_requests }}</td>
@@ -55,13 +56,13 @@
                 <td class="text-right">
                     <form method="post" action="{% url 'gateway:user_key_delete' key.pk %}">
                         {% csrf_token %}
-                        <button type="submit" hx-post="{% url 'gateway:user_key_delete' key.pk %}" hx-target="#ukey-{{ key.pk }}" hx-swap="outerHTML" hx-confirm="Delete this key?"
+                        <button type="submit" hx-post="{% url 'gateway:user_key_delete' key.pk %}" hx-target="#ukey-{{ key.pk }}" hx-swap="outerHTML" hx-confirm="{% trans "Delete this key?" %}"
                                 class="btn btn-xs btn-danger">Delete</button>
                     </form>
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="6" class="text-center text-gray-400 py-8">No API keys yet. Create one above.</td></tr>
+            <tr><td colspan="6" class="text-center text-gray-400 py-8">{% trans "No API keys yet. Create one above." %}</td></tr>
             {% endfor %}
             </tbody>
         </table>

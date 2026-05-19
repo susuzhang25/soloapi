@@ -1,0 +1,666 @@
+# French translations for SoloAPI
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+# Navigation sections
+msgid "Overview"
+msgstr "Aperçu"
+
+msgid "Manage"
+msgstr "Gestion"
+
+msgid "Analytics"
+msgstr "Analytique"
+
+msgid "System"
+msgstr "Système"
+
+msgid "My Account"
+msgstr "Mon compte"
+
+# Nav items
+msgid "Dashboard"
+msgstr "Tableau de bord"
+
+msgid "Providers"
+msgstr "Fournisseurs"
+
+msgid "Users"
+msgstr "Utilisateurs"
+
+msgid "API Keys"
+msgstr "Clés API"
+
+msgid "Request Logs"
+msgstr "Journaux de requêtes"
+
+msgid "Model Pricing"
+msgstr "Tarification des modèles"
+
+msgid "Model Mappings"
+msgstr "Mappage des modèles"
+
+msgid "Settings"
+msgstr "Paramètres"
+
+msgid "Models"
+msgstr "Modèles"
+
+msgid "Logs"
+msgstr "Journaux"
+
+msgid "Account"
+msgstr "Compte"
+
+# User role badges
+msgid "Admin"
+msgstr "Admin"
+
+msgid "Portal"
+msgstr "Portail"
+
+# Header / actions
+msgid "Log out"
+msgstr "Se déconnecter"
+
+# Common buttons
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Edit"
+msgstr "Modifier"
+
+msgid "Delete"
+msgstr "Supprimer"
+
+msgid "Create"
+msgstr "Créer"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+msgid "New"
+msgstr "Nouveau"
+
+msgid "Back to list"
+msgstr "Retour à la liste"
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Enabled"
+msgstr "Activé"
+
+msgid "Disabled"
+msgstr "Désactivé"
+
+msgid "Enable"
+msgstr "Activer"
+
+msgid "Disable"
+msgstr "Désactiver"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "Refresh"
+msgstr "Actualiser"
+
+msgid "Search"
+msgstr "Rechercher"
+
+msgid "Filter"
+msgstr "Filtrer"
+
+msgid "Actions"
+msgstr "Actions"
+
+msgid "Confirm"
+msgstr "Confirmer"
+
+msgid "Templates"
+msgstr "Modèles"
+
+msgid "Built-in"
+msgstr "Intégré"
+
+msgid "Use Template"
+msgstr "Utiliser le modèle"
+
+msgid "New Template"
+msgstr "Nouveau modèle"
+
+msgid "New Provider"
+msgstr "Nouveau fournisseur"
+
+# Login page
+msgid "Sign In"
+msgstr "Se connecter"
+
+msgid "Welcome back"
+msgstr "Bon retour"
+
+msgid "Sign in to your SoloAPI account."
+msgstr "Connectez-vous à votre compte SoloAPI."
+
+msgid "Username"
+msgstr "Identifiant"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "Invalid username or password."
+msgstr "Identifiant ou mot de passe invalide."
+
+msgid "Create admin account"
+msgstr "Créer un compte administrateur"
+
+msgid "First-time setup — this account will have full access."
+msgstr "Configuration initiale — ce compte aura un accès complet."
+
+msgid "Display Name"
+msgstr "Nom d'affichage"
+
+msgid "Email"
+msgstr "E-mail"
+
+msgid "(optional)"
+msgstr "(optionnel)"
+
+msgid "Confirm Password"
+msgstr "Confirmer le mot de passe"
+
+msgid "Create Account"
+msgstr "Créer un compte"
+
+# Dashboard
+msgid "System overview"
+msgstr "Aperçu du système"
+
+msgid "Active Providers"
+msgstr "Fournisseurs actifs"
+
+msgid "API Keys"
+msgstr "Clés API"
+
+msgid "Requests Today"
+msgstr "Requêtes aujourd'hui"
+
+msgid "Success Rate"
+msgstr "Taux de succès"
+
+msgid "Language"
+msgstr "Langue"
+
+# Dashboard page
+msgid "System overview and today's activity"
+msgstr "Aperçu du système et activité du jour"
+
+msgid "Total Users"
+msgstr "Utilisateurs totaux"
+
+msgid "API keys in use"
+msgstr "Clés API en cours d'utilisation"
+
+msgid "Active Keys"
+msgstr "Clés actives"
+
+msgid "Enabled providers"
+msgstr "Fournisseurs activés"
+
+msgid "Total Balance"
+msgstr "Solde total"
+
+msgid "Across all users"
+msgstr "Tous utilisateurs confondus"
+
+msgid "Today"
+msgstr "Aujourd'hui"
+
+msgid "Requests"
+msgstr "Requêtes"
+
+msgid "Cost"
+msgstr "Coût"
+
+msgid "Input Tokens"
+msgstr "Tokens d'entrée"
+
+msgid "Output:"
+msgstr "Sortie :"
+
+msgid "All-time Requests"
+msgstr "Requêtes totales"
+
+msgid "Quick Actions"
+msgstr "Actions rapides"
+
+msgid "Manage Users"
+msgstr "Gérer les utilisateurs"
+
+msgid "Manage Providers"
+msgstr "Gérer les fournisseurs"
+
+msgid "View Logs"
+msgstr "Voir les journaux"
+
+# Provider list
+msgid "Manage upstream AI provider connections"
+msgstr "Gérer les connexions aux fournisseurs IA"
+
+msgid "Failover"
+msgstr "Basculement"
+
+msgid "Official"
+msgstr "Officiel"
+
+msgid "Search providers..."
+msgstr "Rechercher des fournisseurs..."
+
+msgid "All Status"
+msgstr "Tous les statuts"
+
+# Provider form
+msgid "Edit Provider"
+msgstr "Modifier le fournisseur"
+
+msgid "Creating from template:"
+msgstr "Création depuis un modèle :"
+
+msgid "Fill in the API Key below — all other fields are pre-filled."
+msgstr "Renseignez la clé API ci-dessous — les autres champs sont pré-remplis."
+
+msgid "Base URL"
+msgstr "URL de base"
+
+msgid "(fallback, single-protocol)"
+msgstr "(secours, protocole unique)"
+
+msgid "OpenAI URL"
+msgstr "URL OpenAI"
+
+msgid "— for OpenAI-protocol requests (direct passthrough)"
+msgstr "— pour les requêtes protocole OpenAI (transfert direct)"
+
+msgid "Anthropic URL"
+msgstr "URL Anthropic"
+
+msgid "— for Anthropic-protocol requests (direct passthrough)"
+msgstr "— pour les requêtes protocole Anthropic (transfert direct)"
+
+msgid "API Key"
+msgstr "Clé API"
+
+msgid "Provider Type"
+msgstr "Type de fournisseur"
+
+msgid "App Type"
+msgstr "Type d'application"
+
+msgid "Category"
+msgstr "Catégorie"
+
+msgid "API Key Header"
+msgstr "En-tête de clé API"
+
+msgid "Default Model"
+msgstr "Modèle par défaut"
+
+msgid "Weight"
+msgstr "Poids"
+
+msgid "Cost Multiplier"
+msgstr "Multiplicateur de coût"
+
+msgid "Daily Limit (USD)"
+msgstr "Limite quotidienne (USD)"
+
+msgid "Monthly Limit (USD)"
+msgstr "Limite mensuelle (USD)"
+
+msgid "Supported Models (one per line)"
+msgstr "Modèles pris en charge (un par ligne)"
+
+msgid "Model Mappings (JSON)"
+msgstr "Correspondances de modèles (JSON)"
+
+msgid "Config (JSON)"
+msgstr "Configuration (JSON)"
+
+msgid "Headers (JSON)"
+msgstr "En-têtes (JSON)"
+
+msgid "Failover Pool"
+msgstr "Pool de basculement"
+
+msgid "Notes"
+msgstr "Notes"
+
+msgid "Test Connection"
+msgstr "Tester la connexion"
+
+msgid "⚡ Test Connection"
+msgstr "⚡ Tester la connexion"
+
+msgid "Testing…"
+msgstr "Test en cours…"
+
+msgid "Provider Keys"
+msgstr "Clés du fournisseur"
+
+msgid "Add Key"
+msgstr "Ajouter une clé"
+
+msgid "Add Provider Key"
+msgstr "Ajouter une clé fournisseur"
+
+msgid "Platform Model"
+msgstr "Modèle plateforme"
+
+msgid "Provider Model"
+msgstr "Modèle fournisseur"
+
+msgid "Save as template"
+msgstr "Enregistrer comme modèle"
+
+msgid "No providers found"
+msgstr "Aucun fournisseur trouvé"
+
+msgid "No keys configured"
+msgstr "Aucune clé configurée"
+
+msgid "Provider"
+msgstr "Fournisseur"
+
+msgid "Type"
+msgstr "Type"
+
+msgid "Models"
+msgstr "Modèles"
+
+msgid "Errors"
+msgstr "Erreurs"
+
+msgid "Active"
+msgstr "Actif"
+
+# Provider template form
+msgid "Edit Template"
+msgstr "Modifier le modèle"
+
+msgid "New Provider Template"
+msgstr "Nouveau modèle de fournisseur"
+
+msgid "← Back to templates"
+msgstr "← Retour aux modèles"
+
+msgid "Slug"
+msgstr "Identifiant"
+
+msgid "(unique identifier)"
+msgstr "(identifiant unique)"
+
+msgid "Description"
+msgstr "Description"
+
+msgid "(fallback / Gemini)"
+msgstr "(secours / Gemini)"
+
+msgid "Sort Index"
+msgstr "Indice de tri"
+
+msgid "Website URL"
+msgstr "URL du site web"
+
+msgid "Supported Models"
+msgstr "Modèles pris en charge"
+
+msgid "(one per line)"
+msgstr "(un par ligne)"
+
+# Templates tab
+msgid "Custom"
+msgstr "Personnalisé"
+
+msgid "Del"
+msgstr "Sup."
+
+msgid "No templates yet."
+msgstr "Aucun modèle pour l'instant."
+
+msgid "Create one"
+msgstr "Créer un"
+
+msgid "or add a provider and save it as a template."
+msgstr "ou ajoutez un fournisseur et enregistrez-le comme modèle."
+
+msgid "more"
+msgstr "de plus"
+
+# User list
+msgid "Manage user accounts and balances"
+msgstr "Gérer les comptes utilisateurs et les soldes"
+
+msgid "New User"
+msgstr "Nouvel utilisateur"
+
+msgid "Admins"
+msgstr "Administrateurs"
+
+msgid "Search by username or email…"
+msgstr "Rechercher par nom d'utilisateur ou email…"
+
+# User form
+msgid "Edit User"
+msgstr "Modifier l'utilisateur"
+
+msgid "Role"
+msgstr "Rôle"
+
+msgid "Status"
+msgstr "Statut"
+
+msgid "(leave blank to keep)"
+msgstr "(laisser vide pour conserver)"
+
+# Keys list (admin)
+msgid "Virtual API Keys"
+msgstr "Clés API virtuelles"
+
+msgid "New Key"
+msgstr "Nouvelle clé"
+
+msgid "Search keys..."
+msgstr "Rechercher des clés..."
+
+# User keys page
+msgid "My API Keys"
+msgstr "Mes clés API"
+
+msgid "Create New Key"
+msgstr "Créer une nouvelle clé"
+
+msgid "Create Key"
+msgstr "Créer la clé"
+
+msgid "Key"
+msgstr "Clé"
+
+msgid "Created"
+msgstr "Créé le"
+
+msgid "Inactive"
+msgstr "Inactif"
+
+msgid "Delete this key?"
+msgstr "Supprimer cette clé ?"
+
+msgid "No API keys yet. Create one above."
+msgstr "Aucune clé API pour l'instant. Créez-en une ci-dessus."
+
+# User account page
+msgid "Profile"
+msgstr "Profil"
+
+msgid "Username:"
+msgstr "Nom d'utilisateur :"
+
+msgid "Display Name:"
+msgstr "Nom affiché :"
+
+msgid "Role:"
+msgstr "Rôle :"
+
+msgid "Status:"
+msgstr "Statut :"
+
+msgid "Email:"
+msgstr "Email :"
+
+msgid "Balance:"
+msgstr "Solde :"
+
+msgid "Last Login:"
+msgstr "Dernière connexion :"
+
+msgid "Joined:"
+msgstr "Inscrit le :"
+
+msgid "Change Password"
+msgstr "Changer le mot de passe"
+
+msgid "Current Password"
+msgstr "Mot de passe actuel"
+
+msgid "New Password"
+msgstr "Nouveau mot de passe"
+
+msgid "Confirm New Password"
+msgstr "Confirmer le nouveau mot de passe"
+
+# Models page
+msgid "Available Models"
+msgstr "Modèles disponibles"
+
+msgid "Search models..."
+msgstr "Rechercher des modèles..."
+
+msgid "Input $/M"
+msgstr "Entrée $/M"
+
+msgid "Output $/M"
+msgstr "Sortie $/M"
+
+msgid "Context"
+msgstr "Contexte"
+
+msgid "Capabilities"
+msgstr "Capacités"
+
+msgid "Vision"
+msgstr "Vision"
+
+msgid "Stream"
+msgstr "Streaming"
+
+msgid "Func"
+msgstr "Fonctions"
+
+msgid "No models available"
+msgstr "Aucun modèle disponible"
+
+# Logs / Consumption page
+msgid "Consumption"
+msgstr "Consommation"
+
+msgid "Today Cost"
+msgstr "Coût du jour"
+
+msgid "Total Cost"
+msgstr "Coût total"
+
+msgid "Balance"
+msgstr "Solde"
+
+msgid "Search by model..."
+msgstr "Rechercher par modèle..."
+
+# Logs table
+msgid "Time"
+msgstr "Heure"
+
+msgid "In"
+msgstr "Entrée"
+
+msgid "Out"
+msgstr "Sortie"
+
+msgid "Latency"
+msgstr "Latence"
+
+msgid "Previous"
+msgstr "Précédent"
+
+msgid "Next"
+msgstr "Suivant"
+
+msgid "Page"
+msgstr "Page"
+
+msgid "No request logs"
+msgstr "Aucun journal de requête"
+
+# Users table
+msgid "No users found"
+msgstr "Aucun utilisateur trouvé"
+
+msgid "Transactions"
+msgstr "Transactions"
+
+msgid "Adjust Balance"
+msgstr "Ajuster le solde"
+
+msgid "Reset Password"
+msgstr "Réinitialiser le mot de passe"
+
+msgid "No API keys found"
+msgstr "Aucune clé API trouvée"
+
+msgid "User"
+msgstr "Utilisateur"
+
+msgid "Name"
+msgstr "Nom"
+
+# Balance page
+msgid "Current Balance"
+msgstr "Solde actuel"
+
+msgid "Amount (positive=add, negative=deduct)"
+msgstr "Montant (positif=ajouter, négatif=déduire)"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+# Key created page
+msgid "API Key Created!"
+msgstr "Clé API créée !"
+
+msgid "Copy your key now - you won't see it again!"
+msgstr "Copiez votre clé maintenant — vous ne pourrez plus la voir !"
+
+msgid "Copied!"
+msgstr "Copié !"
+
+msgid "Copy"
+msgstr "Copier"
+
+msgid "Back to My Keys"
+msgstr "Retour à mes clés"

@@ -1,4 +1,5 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}Users — SoloAPI{% endblock %}
 {% block breadcrumb %}Users{% endblock %}
 {% block content %}
@@ -7,11 +8,11 @@
   <div class="page-header">
     <div>
       <div class="page-title">Users</div>
-      <div class="text-xs text-gray-400 mt-0.5">Manage user accounts and balances</div>
+      <div class="text-xs text-gray-400 mt-0.5">{% trans "Manage user accounts and balances" %}</div>
     </div>
     <a href="{% url 'gateway:user_create' %}" class="btn btn-primary">
       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-      New User
+      {% trans "New User" %}
     </a>
   </div>
 
@@ -33,7 +34,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         </div>
         <div>
-          <p class="text-xs font-medium text-gray-500">Active</p>
+          <p class="text-xs font-medium text-gray-500">{% trans "Active" %}</p>
           <p class="text-2xl font-bold text-gray-900">{{ stats.active }}</p>
         </div>
       </div>
@@ -44,7 +45,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
         </div>
         <div>
-          <p class="text-xs font-medium text-gray-500">Admins</p>
+          <p class="text-xs font-medium text-gray-500">{% trans "Admins" %}</p>
           <p class="text-2xl font-bold text-gray-900">{{ stats.admins }}</p>
         </div>
       </div>
@@ -62,7 +63,7 @@
     </div>
   </div>
 
-  <input type="text" value="{{ search }}" placeholder="Search by username or email…"
+  <input type="text" value="{{ search }}" placeholder="{% trans "Search by username or email…" %}"
          hx-get="{% url 'gateway:user_list' %}" hx-target="#user-table" hx-trigger="keyup changed delay:300ms" hx-vals="js:{search: this.value}"
          class="field max-w-sm">
 

@@ -1,3 +1,4 @@
+{% load i18n %}
 <tr id="user-{{ user_obj.pk }}">
     <td class="font-medium">{{ user_obj.username }}</td>
     <td>{{ user_obj.display_name }}</td>
@@ -23,16 +24,16 @@
             <button @click="showActions = !showActions" class="btn-ghost btn-xs">...</button>
             <div x-show="showActions" x-cloak @click.away="showActions = false"
                  class="absolute right-4 mt-20 bg-white border rounded-lg shadow-lg py-1 z-10 w-40">
-                <a href="{% url 'gateway:user_transactions' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">Transactions</a>
-                <a href="{% url 'gateway:user_balance' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">Adjust Balance</a>
-                <a href="{% url 'gateway:user_edit' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">Edit</a>
+                <a href="{% url 'gateway:user_transactions' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">{% trans "Transactions" %}</a>
+                <a href="{% url 'gateway:user_balance' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">{% trans "Adjust Balance" %}</a>
+                <a href="{% url 'gateway:user_edit' user_obj.pk %}" class="block px-3 py-1.5 hover:bg-gray-50">{% trans "Edit" %}</a>
                 <form method="post" action="{% url 'gateway:user_reset_password' user_obj.pk %}" class="block">
                     {% csrf_token %}
-                    <button type="submit" class="w-full text-left px-3 py-1.5 hover:bg-gray-50">Reset Password</button>
+                    <button type="submit" class="w-full text-left px-3 py-1.5 hover:bg-gray-50">{% trans "Reset Password" %}</button>
                 </form>
                 <form method="post" action="{% url 'gateway:user_delete' user_obj.pk %}" hx-confirm="Delete user '{{ user_obj.username }}'?" hx-target="#user-{{ user_obj.pk }}" hx-swap="outerHTML" class="block">
                     {% csrf_token %}
-                    <button type="submit" class="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50">Delete</button>
+                    <button type="submit" class="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50">{% trans "Delete" %}</button>
                 </form>
             </div>
         </div>

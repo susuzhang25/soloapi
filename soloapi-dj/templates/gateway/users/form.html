@@ -1,38 +1,39 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}{% if user_obj %}Edit User{% else %}New User{% endif %} - SoloAPI{% endblock %}
 {% block content %}
 <div class="max-w-xl mx-auto space-y-6">
     <div class="page-header">
-      <div class="page-title">{% if user_obj %}Edit User: {{ user_obj.username }}{% else %}New User{% endif %}</div>
+      <div class="page-title">{% if user_obj %}{% trans "Edit User" %}: {{ user_obj.username }}{% else %}{% trans "New User" %}{% endif %}</div>
     </div>
     <form method="post" class="card space-y-4">
         {% csrf_token %}
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Username</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Username" %}</label>
             {{ form.username }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Display Name" %}</label>
             {{ form.display_name }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Email" %}</label>
             {{ form.email }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Password {% if user_obj %}(leave blank to keep){% endif %}</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Password" %} {% if user_obj %}{% trans "(leave blank to keep)" %}{% endif %}</label>
             <input type="password" name="password" class="field" {% if not user_obj %}required{% endif %}>
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Role</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Role" %}</label>
             {{ form.role }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Status" %}</label>
             {{ form.status }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Notes</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Notes" %}</label>
             {{ form.notes }}
         </div>
         <div class="flex gap-3 pt-2">

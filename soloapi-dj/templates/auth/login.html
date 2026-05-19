@@ -1,140 +1,259 @@
 {% extends "base.html" %}
-{% block title %}SoloAPI — Sign In{% endblock %}
+{% load i18n %}
+{% block title %}SoloAPI — {% trans "Sign In" %}{% endblock %}
+{% block extra_head %}
+<style>
+  .login-bg {
+    background: linear-gradient(135deg, #0f0c29 0%, #1a1a3e 40%, #13131f 100%);
+    position: relative;
+    overflow: hidden;
+  }
+  .login-bg::before {
+    content: '';
+    position: absolute;
+    top: -40%;
+    left: -20%;
+    width: 70%;
+    height: 70%;
+    background: radial-gradient(ellipse, rgba(99,102,241,0.18) 0%, transparent 70%);
+    pointer-events: none;
+  }
+  .login-bg::after {
+    content: '';
+    position: absolute;
+    bottom: -30%;
+    right: -10%;
+    width: 55%;
+    height: 55%;
+    background: radial-gradient(ellipse, rgba(168,85,247,0.12) 0%, transparent 70%);
+    pointer-events: none;
+  }
+  .login-card {
+    background: rgba(255,255,255,0.04);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,0.10);
+  }
+  .login-input {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: #fff;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 14px;
+    width: 100%;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+  }
+  .login-input:focus {
+    border-color: rgba(99,102,241,0.7);
+    box-shadow: 0 0 0 3px rgba(99,102,241,0.15);
+    background: rgba(255,255,255,0.09);
+  }
+  .login-input::placeholder { color: rgba(255,255,255,0.25); }
+  .login-label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255,255,255,0.55);
+    margin-bottom: 6px;
+  }
+  .login-btn {
+    width: 100%;
+    padding: 11px;
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s, box-shadow 0.2s;
+    box-shadow: 0 4px 15px rgba(99,102,241,0.35);
+    letter-spacing: 0.01em;
+  }
+  .login-btn:hover {
+    opacity: 0.92;
+    box-shadow: 0 6px 20px rgba(99,102,241,0.45);
+  }
+  .login-btn:active { transform: scale(0.98); }
+  .lang-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: rgba(255,255,255,0.45);
+    border: 1px solid rgba(255,255,255,0.1);
+    background: transparent;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+  }
+  .lang-btn:hover {
+    color: rgba(255,255,255,0.8);
+    border-color: rgba(255,255,255,0.2);
+    background: rgba(255,255,255,0.06);
+  }
+  .lang-option {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 8px 14px;
+    font-size: 13px;
+    color: rgba(255,255,255,0.7);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .lang-option:hover { background: rgba(255,255,255,0.08); color: #fff; }
+  .lang-option.active { color: #818cf8; }
+  .lang-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 140px;
+    background: #1e1b4b;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.5);
+    overflow: hidden;
+    z-index: 100;
+  }
+</style>
+{% endblock %}
 {% block body %}
-<div class="min-h-screen flex">
+{% get_current_language as LANGUAGE_CODE %}
+<div class="login-bg min-h-screen flex flex-col items-center justify-center px-4 py-12">
 
-  <!-- Left hero panel -->
-  <div class="hidden lg:flex lg:w-[520px] flex-col justify-between p-10 flex-shrink-0 bg-surface-950 relative overflow-hidden">
-    <!-- Decorative gradient orbs -->
-    <div class="absolute -top-32 -left-32 w-64 h-64 bg-brand-500/10 rounded-full blur-3xl"></div>
-    <div class="absolute -bottom-32 -right-32 w-64 h-64 bg-brand-700/10 rounded-full blur-3xl"></div>
-
-    <div class="relative z-10">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center shadow-lg shadow-brand-500/25">
-          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>
-          </svg>
-        </div>
-        <span class="text-white font-semibold text-lg tracking-tight">SoloAPI</span>
-      </div>
+  <!-- Language switcher top-right -->
+  <div class="absolute top-5 right-5 z-20" x-data="{ open: false }">
+    <button @click="open = !open" class="lang-btn">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"/>
+      </svg>
+      {% if LANGUAGE_CODE == 'zh-hans' %}简体中文
+      {% elif LANGUAGE_CODE == 'ja' %}日本語
+      {% elif LANGUAGE_CODE == 'fr' %}Français
+      {% else %}English{% endif %}
+      <svg class="w-3 h-3 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+      </svg>
+    </button>
+    <div x-show="open" x-cloak @click.away="open = false"
+         x-transition:enter="transition ease-out duration-100"
+         x-transition:enter-start="opacity-0 translate-y-1"
+         x-transition:enter-end="opacity-100 translate-y-0"
+         x-transition:leave="transition ease-in duration-75"
+         x-transition:leave-start="opacity-100 translate-y-0"
+         x-transition:leave-end="opacity-0 translate-y-1"
+         class="lang-dropdown">
+      <form method="post" action="{% url 'set_language' %}">
+        {% csrf_token %}
+        <input name="next" type="hidden" value="{{ request.path }}">
+        <button type="submit" name="language" value="en" class="lang-option {% if LANGUAGE_CODE == 'en' %}active{% endif %}">🇬🇧 English</button>
+        <button type="submit" name="language" value="zh-hans" class="lang-option {% if LANGUAGE_CODE == 'zh-hans' %}active{% endif %}">🇨🇳 简体中文</button>
+        <button type="submit" name="language" value="ja" class="lang-option {% if LANGUAGE_CODE == 'ja' %}active{% endif %}">🇯🇵 日本語</button>
+        <button type="submit" name="language" value="fr" class="lang-option {% if LANGUAGE_CODE == 'fr' %}active{% endif %}">🇫🇷 Français</button>
+      </form>
     </div>
+  </div>
 
-    <div class="relative z-10 space-y-8">
+  <!-- Logo mark -->
+  <div class="flex items-center gap-3 mb-8">
+    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-400 to-brand-700 flex items-center justify-center shadow-lg shadow-brand-500/30">
+      <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+      </svg>
+    </div>
+    <span class="text-white text-xl font-bold tracking-tight">SoloAPI</span>
+  </div>
+
+  <!-- Card -->
+  <div class="login-card rounded-2xl w-full max-w-[400px] p-8 shadow-2xl">
+
+    {% if messages %}
+      {% for msg in messages %}
+      <div class="mb-5 px-4 py-3 rounded-lg text-sm font-medium
+        {% if msg.tags == 'error' %}bg-red-500/15 text-red-300 border border-red-500/25
+        {% elif msg.tags == 'success' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/25
+        {% else %}bg-brand-500/15 text-brand-300 border border-brand-500/25{% endif %}">
+        {{ msg }}
+      </div>
+      {% endfor %}
+    {% endif %}
+
+    {% if needs_setup %}
+    <!-- First-run setup form -->
+    <div class="mb-7">
+      <h1 class="text-[22px] font-bold text-white tracking-tight">{% trans "Create admin account" %}</h1>
+      <p class="text-[13px] text-white/40 mt-1.5">{% trans "First-time setup — this account will have full access." %}</p>
+    </div>
+    <form method="post" class="space-y-4">
+      {% csrf_token %}
       <div>
-        <h1 class="text-[32px] font-bold text-white leading-[1.15] tracking-tight">
-          Unified AI<br>Provider Gateway
-        </h1>
-        <p class="text-[15px] text-surface-400 mt-3 leading-relaxed">
-          Route, manage and monitor all your AI provider calls from one place.
-        </p>
+        <label class="login-label">{% trans "Username" %}</label>
+        <input type="text" name="username" required autocomplete="username"
+               class="login-input" placeholder="admin">
       </div>
-      <div class="space-y-3">
-        <div class="flex items-center gap-3">
-          <div class="w-6 h-6 rounded-full bg-brand-500/15 flex items-center justify-center flex-shrink-0">
-            <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
-            </svg>
-          </div>
-          <span class="text-sm text-surface-300">OpenAI, Anthropic, Gemini Compatible</span>
-        </div>
-        <div class="flex items-center gap-3">
-          <div class="w-6 h-6 rounded-full bg-brand-500/15 flex items-center justify-center flex-shrink-0">
-            <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
-            </svg>
-          </div>
-          <span class="text-sm text-surface-300">Multi-provider Failover & Key Rotation</span>
-        </div>
-        <div class="flex items-center gap-3">
-          <div class="w-6 h-6 rounded-full bg-brand-500/15 flex items-center justify-center flex-shrink-0">
-            <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
-            </svg>
-          </div>
-          <span class="text-sm text-surface-300">Usage Tracking & Cost Analytics</span>
-        </div>
+      <div>
+        <label class="login-label">{% trans "Display Name" %}</label>
+        <input type="text" name="display_name"
+               class="login-input" placeholder="Administrator">
       </div>
-    </div>
+      <div>
+        <label class="login-label">{% trans "Email" %} <span class="opacity-40 font-normal">{% trans "(optional)" %}</span></label>
+        <input type="email" name="email"
+               class="login-input" placeholder="admin@example.com">
+      </div>
+      <div>
+        <label class="login-label">{% trans "Password" %}</label>
+        <input type="password" name="password" required autocomplete="new-password"
+               class="login-input">
+      </div>
+      <div>
+        <label class="login-label">{% trans "Confirm Password" %}</label>
+        <input type="password" name="confirm_password" required autocomplete="new-password"
+               class="login-input">
+      </div>
+      <div class="pt-1">
+        <button type="submit" class="login-btn">{% trans "Create Account" %}</button>
+      </div>
+    </form>
 
-    <div class="relative z-10 text-xs text-surface-600">&copy; 2025 SoloAPI</div>
+    {% else %}
+    <!-- Login form -->
+    <div class="mb-7">
+      <h1 class="text-[22px] font-bold text-white tracking-tight">{% trans "Welcome back" %}</h1>
+      <p class="text-[13px] text-white/40 mt-1.5">{% trans "Sign in to your SoloAPI account." %}</p>
+    </div>
+    <form method="post" class="space-y-4">
+      {% csrf_token %}
+      {% if form.errors %}
+      <div class="px-4 py-3 rounded-lg text-sm font-medium bg-red-500/15 text-red-300 border border-red-500/25">
+        {% trans "Invalid username or password." %}
+      </div>
+      {% endif %}
+      <div>
+        <label class="login-label">{% trans "Username" %}</label>
+        <input type="text" name="username" required autocomplete="username"
+               class="login-input">
+      </div>
+      <div>
+        <label class="login-label">{% trans "Password" %}</label>
+        <input type="password" name="password" required autocomplete="current-password"
+               class="login-input">
+      </div>
+      <div class="pt-1">
+        <button type="submit" class="login-btn">{% trans "Sign In" %}</button>
+      </div>
+    </form>
+    {% endif %}
   </div>
 
-  <!-- Right form panel -->
-  <div class="flex-1 flex items-center justify-center px-6 bg-white">
-    <div class="w-full max-w-[400px]">
-
-      {% if messages %}
-        {% for msg in messages %}
-        <div class="mb-5 px-4 py-3 rounded-lg text-sm font-medium
-          {% if msg.tags == 'error' %}bg-red-50 text-red-700 border border-red-100
-          {% elif msg.tags == 'success' %}bg-emerald-50 text-emerald-700 border border-emerald-100
-          {% else %}bg-blue-50 text-blue-700 border border-blue-100{% endif %}">
-          {{ msg }}
-        </div>
-        {% endfor %}
-      {% endif %}
-
-      {% if needs_setup %}
-      <!-- Setup form -->
-      <div class="mb-8">
-        <h2 class="text-xl font-semibold text-surface-900 tracking-tight">Create admin account</h2>
-        <p class="text-sm text-surface-400 mt-1.5">First-time setup — this account will have full access.</p>
-      </div>
-      <form method="post" class="space-y-4">
-        {% csrf_token %}
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Username</label>
-          <input type="text" name="username" required autocomplete="username" class="field" placeholder="admin">
-        </div>
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Display Name</label>
-          <input type="text" name="display_name" class="field" placeholder="Administrator">
-        </div>
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Email <span class="text-surface-300 font-normal">(optional)</span></label>
-          <input type="email" name="email" class="field" placeholder="admin@example.com">
-        </div>
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Password</label>
-          <input type="password" name="password" required autocomplete="new-password" class="field">
-        </div>
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Confirm Password</label>
-          <input type="password" name="confirm_password" required autocomplete="new-password" class="field">
-        </div>
-        <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg transition-colors mt-1">
-          Create Account
-        </button>
-      </form>
-
-      {% else %}
-      <!-- Login form -->
-      <div class="mb-8">
-        <h2 class="text-xl font-semibold text-surface-900 tracking-tight">Welcome back</h2>
-        <p class="text-sm text-surface-400 mt-1.5">Sign in to your SoloAPI account.</p>
-      </div>
-      <form method="post" class="space-y-4">
-        {% csrf_token %}
-        {% if form.errors %}
-        <div class="px-4 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-100">
-          Invalid username or password.
-        </div>
-        {% endif %}
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Username</label>
-          <input type="text" name="username" required autocomplete="username" class="field">
-        </div>
-        <div>
-          <label class="block text-[13px] font-medium text-surface-600 mb-1.5">Password</label>
-          <input type="password" name="password" required autocomplete="current-password" class="field">
-        </div>
-        <button type="submit" class="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg transition-colors mt-1">
-          Sign In
-        </button>
-      </form>
-      {% endif %}
-    </div>
-  </div>
+  <!-- Footer -->
+  <p class="mt-8 text-[12px] text-white/20">&copy; 2025 SoloAPI</p>
 </div>
 {% endblock %}

@@ -1,9 +1,10 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}{% if provider %}Edit Provider{% else %}New Provider{% endif %} - SoloAPI{% endblock %}
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-6">
     <div class="page-header">
-        <div class="page-title">{% if provider %}Edit Provider: {{ provider.name }}{% else %}New Provider{% endif %}</div>
+        <div class="page-title">{% if provider %}{% trans "Edit Provider" %}: {{ provider.name }}{% else %}{% trans "New Provider" %}{% endif %}</div>
         <a href="{% url 'gateway:provider_list' %}" class="btn btn-ghost">Back to list</a>
     </div>
 
@@ -12,8 +13,8 @@
       <svg class="w-4 h-4 text-indigo-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
       </svg>
-      <span>Creating from template: <strong>{{ template_obj.name }}</strong>.
-        Fill in the <strong>API Key</strong> below — all other fields are pre-filled.</span>
+      <span>{% trans "Creating from template:" %} <strong>{{ template_obj.name }}</strong>.
+        Fill in the <strong>{% trans "API Key" %}</strong> below — all other fields are pre-filled.</span>
       <input type="hidden" name="_template_id" value="{{ template_obj.pk }}">
     </div>
     {% endif %}
@@ -22,97 +23,97 @@
         {% csrf_token %}
         <div class="grid grid-cols-2 gap-4">
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Name" %} *</label>
                 {{ form.name }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Provider Type</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Provider Type" %}</label>
                 {{ form.provider_type }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">App Type</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "App Type" %}</label>
                 {{ form.app_type }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Category" %}</label>
                 {{ form.category }}
             </div>
             <div class="col-span-2">
-                <label class="block text-sm font-medium text-gray-700 mb-1">Base URL <span class="text-gray-400 font-normal">(fallback, single-protocol)</span></label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Base URL" %} <span class="text-gray-400 font-normal">{% trans "(fallback, single-protocol)" %}</span></label>
                 {{ form.base_url }}
             </div>
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">
-                    OpenAI URL
-                    <span class="text-xs text-gray-400 font-normal">— for OpenAI-protocol requests (direct passthrough)</span>
+                    {% trans "OpenAI URL" %}
+                    <span class="text-xs text-gray-400 font-normal">{% trans "— for OpenAI-protocol requests (direct passthrough)" %}</span>
                 </label>
                 {{ form.openai_url }}
             </div>
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">
-                    Anthropic URL
-                    <span class="text-xs text-gray-400 font-normal">— for Anthropic-protocol requests (direct passthrough)</span>
+                    {% trans "Anthropic URL" %}
+                    <span class="text-xs text-gray-400 font-normal">{% trans "— for Anthropic-protocol requests (direct passthrough)" %}</span>
                 </label>
                 {{ form.anthropic_url }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">API Key</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "API Key" %}</label>
                 {{ form.api_key }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">API Key Header</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "API Key Header" %}</label>
                 {{ form.api_key_header }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Default Model</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Default Model" %}</label>
                 {{ form.default_model }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Weight</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Weight" %}</label>
                 {{ form.weight }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Cost Multiplier</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Cost Multiplier" %}</label>
                 {{ form.cost_multiplier }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Daily Limit (USD)</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Daily Limit (USD)" %}</label>
                 {{ form.limit_daily_usd }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Monthly Limit (USD)</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Monthly Limit (USD)" %}</label>
                 {{ form.limit_monthly_usd }}
             </div>
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Supported Models (one per line)</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Supported Models (one per line)" %}</label>
             {{ form.supported_models_text }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Model Mappings (JSON)</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Model Mappings (JSON)" %}</label>
             <textarea name="model_mappings_json" class="field font-mono text-sm h-24"
                       placeholder='{"gpt-4o": "qwen-plus", "claude-3": "deepseek-v3"}'>{% if provider %}{% for m in provider.model_mappings.all %}"{{ m.platform_model }}": "{{ m.provider_model }}"{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}</textarea>
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Config (JSON)</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Config (JSON)" %}</label>
             {{ form.config_json }}
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Headers (JSON)</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Headers (JSON)" %}</label>
             {{ form.headers_json }}
         </div>
         <div class="flex items-center gap-6">
             <label class="flex items-center gap-2 text-sm cursor-pointer">
                 {{ form.is_enabled }}
-                <span>Enabled</span>
+                <span>{% trans "Enabled" %}</span>
             </label>
             <label class="flex items-center gap-2 text-sm cursor-pointer">
                 {{ form.in_failover_queue }}
-                <span>Failover Pool</span>
+                <span>{% trans "Failover Pool" %}</span>
             </label>
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Notes</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Notes" %}</label>
             {{ form.notes }}
         </div>
         <div class="flex gap-3 pt-2 flex-wrap items-center">
@@ -124,7 +125,7 @@
             <button type="button" id="test-btn"
                     onclick="testProvider('{% url 'gateway:provider_test' provider.pk %}')"
                     class="btn btn-secondary ml-auto">
-                ⚡ Test Connection
+                ⚡ {% trans "Test Connection" %}
             </button>
             <span id="test-result" class="text-sm hidden"></span>
             {% endif %}
@@ -132,17 +133,18 @@
     </form>
     {% if provider %}
     <script>
+    {% trans "Testing…" as str_testing %}{% trans "⚡ Test Connection" as str_test_conn %}
     function testProvider(url) {
         const btn = document.getElementById('test-btn');
         const res = document.getElementById('test-result');
         btn.disabled = true;
-        btn.textContent = 'Testing…';
+        btn.textContent = '{{ str_testing }}';
         res.className = 'text-sm hidden';
         fetch(url, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
             .then(r => r.json())
             .then(d => {
                 btn.disabled = false;
-                btn.textContent = '⚡ Test Connection';
+                btn.textContent = '{{ str_test_conn }}';
                 res.classList.remove('hidden');
                 if (d.success) {
                     res.className = 'text-sm text-green-600';
@@ -154,7 +156,7 @@
             })
             .catch(e => {
                 btn.disabled = false;
-                btn.textContent = '⚡ Test Connection';
+                btn.textContent = '{{ str_test_conn }}';
                 res.classList.remove('hidden');
                 res.className = 'text-sm text-red-500';
                 res.textContent = '✗ Network error';
@@ -163,12 +165,12 @@
     </script>
     <div class="card">
         <div class="flex items-center justify-between mb-4">
-            <h2 class="text-lg font-semibold">Provider Keys</h2>
+            <h2 class="text-lg font-semibold">{% trans "Provider Keys" %}</h2>
             <div x-data="{ open: false }">
-                <button @click="open = true" class="btn btn-primary btn-sm">Add Key</button>
+                <button @click="open = true" class="btn btn-primary btn-sm">{% trans "Add Key" %}</button>
                 <div x-show="open" x-cloak class="fixed inset-0 bg-black/50 flex items-center justify-center z-50" @click.self="open = false">
                     <div class="card w-96" @click.stop>
-                        <h3 class="font-semibold mb-4">Add Provider Key</h3>
+                        <h3 class="font-semibold mb-4">{% trans "Add Provider Key" %}</h3>
                         <form method="post" action="{% url 'gateway:provider_key_add' provider.pk %}">
                             {% csrf_token %}
                             <div class="space-y-3">
@@ -192,10 +194,10 @@
 
     {% if provider.model_mappings.exists %}
     <div class="card">
-        <h2 class="text-lg font-semibold mb-4">Model Mappings</h2>
+        <h2 class="text-lg font-semibold mb-4">{% trans "Model Mappings" %}</h2>
         <div class="table-card">
             <table class="tbl">
-                <thead><tr><th>Platform Model</th><th>Provider Model</th><th>Active</th></tr></thead>
+                <thead><tr><th>{% trans "Platform Model" %}</th><th>{% trans "Provider Model" %}</th><th>Active</th></tr></thead>
                 <tbody>
                 {% for mapping in provider.model_mappings.all %}
                     <tr><td class="font-mono">{{ mapping.platform_model }}</td><td class="font-mono">{{ mapping.provider_model }}</td><td>{{ mapping.is_active|yesno:"Yes,No" }}</td></tr>

@@ -1,12 +1,13 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}Available Models - SoloAPI{% endblock %}
 {% block content %}
 <div class="space-y-4">
     <div class="page-header">
-        <div class="page-title">Available Models</div>
+        <div class="page-title">{% trans "Available Models" %}</div>
     </div>
 
-    <input type="text" value="{{ search }}" placeholder="Search models..."
+    <input type="text" value="{{ search }}" placeholder="{% trans "Search models..." %}"
            hx-get="{% url 'gateway:user_models' %}" hx-target="#models-table" hx-trigger="keyup changed delay:300ms" hx-vals="js:{search: this.value}"
            class="field">
 

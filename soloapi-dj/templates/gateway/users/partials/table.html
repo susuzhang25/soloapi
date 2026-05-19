@@ -1,22 +1,23 @@
+{% load i18n %}
 <div class="table-card">
 <table class="tbl">
     <thead>
         <tr>
-            <th>Username</th>
-            <th>Display Name</th>
-            <th>Email</th>
-            <th>Role</th>
-            <th>Status</th>
-            <th>Balance</th>
-            <th>Created</th>
-            <th class="text-right">Actions</th>
+            <th>{% trans "Username" %}</th>
+            <th>{% trans "Display Name" %}</th>
+            <th>{% trans "Email" %}</th>
+            <th>{% trans "Role" %}</th>
+            <th>{% trans "Status" %}</th>
+            <th>{% trans "Balance" %}</th>
+            <th>{% trans "Created" %}</th>
+            <th class="text-right">{% trans "Actions" %}</th>
         </tr>
     </thead>
     <tbody>
         {% for u in users %}
         {% include "gateway/users/partials/row.html" with user_obj=u %}
         {% empty %}
-        <tr><td colspan="8" class="text-center text-gray-400 py-8">No users found</td></tr>
+        <tr><td colspan="8" class="text-center text-gray-400 py-8">{% trans "No users found" %}</td></tr>
         {% endfor %}
     </tbody>
 </table>

@@ -1,6 +1,7 @@
+{% load i18n %}
 <div class="table-card">
     <table class="tbl">
-        <thead><tr><th>Name</th><th>Key</th><th>Requests</th><th>Errors</th><th>Active</th><th class="text-right">Actions</th></tr></thead>
+        <thead><tr><th>{% trans "Name" %}</th><th>{% trans "Key" %}</th><th>{% trans "Requests" %}</th><th>{% trans "Errors" %}</th><th>{% trans "Active" %}</th><th class="text-right">{% trans "Actions" %}</th></tr></thead>
         <tbody>
         {% for key in keys %}
         <tr id="pkey-{{ key.pk }}">
@@ -20,13 +21,13 @@
             <td class="text-right">
                 <form method="post" action="{% url 'gateway:provider_key_delete' provider.pk key.pk %}">
                     {% csrf_token %}
-                    <button type="submit" hx-post="{% url 'gateway:provider_key_delete' provider.pk key.pk %}" hx-target="#keys-table" hx-confirm="Delete this key?"
-                            class="btn btn-danger btn-xs">Delete</button>
+                    <button type="submit" hx-post="{% url 'gateway:provider_key_delete' provider.pk key.pk %}" hx-target="#keys-table" hx-confirm="{% trans "Delete this key?" %}"
+                            class="btn btn-danger btn-xs">{% trans "Delete" %}</button>
                 </form>
             </td>
         </tr>
         {% empty %}
-        <tr><td colspan="6" class="text-center text-gray-400 py-8">No keys configured</td></tr>
+        <tr><td colspan="6" class="text-center text-gray-400 py-8">{% trans "No keys configured" %}</td></tr>
         {% endfor %}
         </tbody>
     </table>

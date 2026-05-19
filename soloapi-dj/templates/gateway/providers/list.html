@@ -1,4 +1,5 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}Providers — SoloAPI{% endblock %}
 {% block breadcrumb %}Providers{% endblock %}
 {% block content %}
@@ -7,7 +8,7 @@
   <div class="page-header">
     <div>
       <div class="page-title">Providers</div>
-      <div class="text-xs text-gray-400 mt-0.5">Manage upstream AI provider connections</div>
+      <div class="text-xs text-gray-400 mt-0.5">{% trans "Manage upstream AI provider connections" %}</div>
     </div>
     {% if active_tab == 'templates' %}
     <a href="{% url 'gateway:template_create' %}" class="btn btn-primary">
@@ -41,7 +42,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         </div>
         <div>
-          <p class="text-xs font-medium text-gray-500">Enabled</p>
+          <p class="text-xs font-medium text-gray-500">{% trans "Enabled" %}</p>
           <p class="text-2xl font-bold text-gray-900">{{ stats.enabled }}</p>
         </div>
       </div>
@@ -52,7 +53,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
         </div>
         <div>
-          <p class="text-xs font-medium text-gray-500">Failover</p>
+          <p class="text-xs font-medium text-gray-500">{% trans "Failover" %}</p>
           <p class="text-2xl font-bold text-gray-900">{{ stats.failover }}</p>
         </div>
       </div>
@@ -63,7 +64,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
         </div>
         <div>
-          <p class="text-xs font-medium text-gray-500">Official</p>
+          <p class="text-xs font-medium text-gray-500">{% trans "Official" %}</p>
           <p class="text-2xl font-bold text-gray-900">{{ stats.official }}</p>
         </div>
       </div>
@@ -90,12 +91,12 @@
   {# ── Providers tab ── #}
   {% if active_tab == 'providers' %}
   <div class="flex gap-2">
-    <input type="text" name="search" value="{{ search }}" placeholder="Search providers..."
+    <input type="text" name="search" value="{{ search }}" placeholder="{% trans "Search providers..." %}"
            hx-get="{% url 'gateway:provider_list' %}" hx-target="#provider-table" hx-trigger="keyup changed delay:300ms"
            class="field max-w-xs">
     <select name="enabled" hx-get="{% url 'gateway:provider_list' %}" hx-target="#provider-table" hx-trigger="change"
             class="field max-w-[140px]">
-      <option value="">All Status</option>
+      <option value="">{% trans "All Status" %}</option>
       <option value="true" {% if enabled_filter == 'true' %}selected{% endif %}>Enabled</option>
       <option value="false" {% if enabled_filter == 'false' %}selected{% endif %}>Disabled</option>
     </select>

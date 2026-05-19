@@ -7,6 +7,8 @@ from gateway.api import proxy
 from django.http import JsonResponse
 
 urlpatterns = [
+    path("i18n/", include("django.conf.urls.i18n")),
+
     path("", RedirectView.as_view(url="/admin/dashboard/", permanent=False), name="root"),
     path("admin/django/", admin.site.urls),
     path("health", lambda r: JsonResponse({"status": "ok"}), name="health"),

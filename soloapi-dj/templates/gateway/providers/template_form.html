@@ -1,70 +1,71 @@
 {% extends "admin_layout.html" %}
+{% load i18n %}
 {% block title %}{% if template_obj %}Edit Template{% else %}New Template{% endif %} — SoloAPI{% endblock %}
 {% block content %}
 <div class="max-w-3xl mx-auto space-y-6">
     <div class="page-header">
-        <div class="page-title">{% if template_obj %}Edit Template: {{ template_obj.name }}{% else %}New Provider Template{% endif %}</div>
-        <a href="{% url 'gateway:provider_list_tab' tab='templates' %}" class="btn btn-ghost">← Back to templates</a>
+        <div class="page-title">{% if template_obj %}{% trans "Edit Template" %}: {{ template_obj.name }}{% else %}{% trans "New Provider Template" %}{% endif %}</div>
+        <a href="{% url 'gateway:provider_list_tab' tab='templates' %}" class="btn btn-ghost">{% trans "← Back to templates" %}</a>
     </div>
 
     <form method="post" class="card space-y-5">
         {% csrf_token %}
         <div class="grid grid-cols-2 gap-4">
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Name" %} *</label>
                 {{ form.name }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Slug <span class="text-gray-400 font-normal">(unique identifier)</span></label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Slug" %} <span class="text-gray-400 font-normal">{% trans "(unique identifier)" %}</span></label>
                 {{ form.slug }}
             </div>
             <div class="col-span-2">
-                <label class="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Description" %}</label>
                 {{ form.description }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Provider Type</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Provider Type" %}</label>
                 {{ form.provider_type }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">App Type</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "App Type" %}</label>
                 {{ form.app_type }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Category" %}</label>
                 {{ form.category }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">API Key Header</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "API Key Header" %}</label>
                 {{ form.api_key_header }}
             </div>
             <div class="col-span-2">
-                <label class="block text-sm font-medium text-gray-700 mb-1">Base URL <span class="text-gray-400 font-normal">(fallback / Gemini)</span></label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Base URL" %} <span class="text-gray-400 font-normal">{% trans "(fallback / Gemini)" %}</span></label>
                 {{ form.base_url }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">OpenAI URL</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "OpenAI URL" %}</label>
                 {{ form.openai_url }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Anthropic URL</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Anthropic URL" %}</label>
                 {{ form.anthropic_url }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Default Model</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Default Model" %}</label>
                 {{ form.default_model }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Sort Index</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Sort Index" %}</label>
                 {{ form.sort_index }}
             </div>
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Website URL</label>
+                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Website URL" %}</label>
                 {{ form.website_url }}
             </div>
         </div>
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Supported Models <span class="text-gray-400 font-normal">(one per line)</span></label>
+            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Supported Models" %} <span class="text-gray-400 font-normal">{% trans "(one per line)" %}</span></label>
             {{ form.supported_models_text }}
         </div>
         <div class="flex gap-3 pt-2">
