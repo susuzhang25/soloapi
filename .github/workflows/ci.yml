@@ -35,21 +35,21 @@ jobs:
         working-directory: soloapi-dj
         run: uv sync --locked --all-groups
 
-      - name: Check for pending migrations
+      - name: Check no missing migrations
         working-directory: soloapi-dj
         env:
           DJANGO_SETTINGS_MODULE: soloapi.settings
-          DEBUG: "false"
           SECRET_KEY: ci-insecure-key
-        run: uv run python manage.py migrate --run-syncdb
+        run: uv run python manage.py makemigrations --check --dry-run
 
       - name: Run tests
         working-directory: soloapi-dj
         env:
           DJANGO_SETTINGS_MODULE: soloapi.settings
-          DEBUG: "false"
           SECRET_KEY: ci-insecure-key
-        run: uv run pytest tests -v
+        run: |
+          mkdir -p data
+          uv run pytest tests -v
 
   hygiene:
     name: Repository Hygiene
