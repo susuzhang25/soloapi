@@ -15,7 +15,7 @@ RUN uv sync --locked --no-dev
 COPY soloapi-dj/manage.py soloapi-dj/run.py ./
 COPY soloapi-dj/gateway/ gateway/
 COPY soloapi-dj/soloapi/ soloapi/
-COPY soloapi-dj/static/ static/
+RUN mkdir -p static
 COPY soloapi-dj/templates/ templates/
 
 # Runtime directories
