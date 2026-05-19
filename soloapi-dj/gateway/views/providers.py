@@ -209,9 +209,9 @@ def provider_key_reveal(request, provider_pk, key_pk):
 @login_required
 async def provider_test(request, pk):
     """Test a provider connection with a minimal LLM call."""
-    import httpx
     import time
     from asgiref.sync import sync_to_async
+    from gateway.services.http_client import get_async_client
 
     if request.user.role != "admin":
         return JsonResponse({"error": "Forbidden"}, status=403)
@@ -238,34 +238,36 @@ async def provider_test(request, pk):
 
     start = time.time()
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            if is_anthropic:
-                url = f"{base_url}/v1/messages" if "/v1/messages" not in base_url else base_url
-                headers = {"x-api-key": api_key_value, "anthropic-version": "2023-06-01", "content-type": "application/json"}
-                payload = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
-            else:
-                url = f"{base_url}/v1/chat/completions" if "/v1/chat/completions" not in base_url else base_url
-                key_header = provider.api_key_header or "Authorization"
-                key_val = f"Bearer {api_key_value}" if key_header.lower() == "authorization" else api_key_value
-                headers = {key_header: key_val, "content-type": "application/json"}
-                payload = {"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16, "stream": False}
+        if is_anthropic:
+            url = f"{base_url}/v1/messages" if "/v1/messages" not in base_url else base_url
+            headers = {"x-api-key": api_key_value, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+            payload = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
+            protocol = "anthropic"
+        else:
+            url = f"{base_url}/v1/chat/completions" if "/v1/chat/completions" not in base_url else base_url
+            key_header = provider.api_key_header or "Authorization"
+            key_val = f"Bearer {api_key_value}" if key_header.lower() == "authorization" else api_key_value
+            headers = {key_header: key_val, "content-type": "application/json"}
+            payload = {"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16, "stream": False}
+            protocol = "openai"
 
-            resp = await client.post(url, json=payload, headers=headers)
-            latency_ms = int((time.time() - start) * 1000)
-            ok = resp.status_code < 400
-            try:
-                body = resp.json()
-            except Exception:
-                body = {}
-            if ok:
-                if is_anthropic:
-                    blocks = body.get("content", [])
-                    msg = blocks[0].get("text", "") if blocks else ""
-                else:
-                    msg = body.get("choices", [{}])[0].get("message", {}).get("content", "")
+        client = get_async_client(protocol=protocol, timeout=30)
+        resp = await client.post(url, json=payload, headers=headers)
+        latency_ms = int((time.time() - start) * 1000)
+        ok = resp.status_code < 400
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if ok:
+            if is_anthropic:
+                blocks = body.get("content", [])
+                msg = blocks[0].get("text", "") if blocks else ""
             else:
-                msg = body.get("error", {}).get("message") or resp.text[:200]
-            return JsonResponse({"success": ok, "status_code": resp.status_code, "latency_ms": latency_ms, "model": test_model, "message": msg})
+                msg = body.get("choices", [{}])[0].get("message", {}).get("content", "")
+        else:
+            msg = body.get("error", {}).get("message") or resp.text[:200]
+        return JsonResponse({"success": ok, "status_code": resp.status_code, "latency_ms": latency_ms, "model": test_model, "message": msg})
     except Exception as exc:
         latency_ms = int((time.time() - start) * 1000)
         return JsonResponse({"success": False, "status_code": 0, "latency_ms": latency_ms, "model": test_model, "message": str(exc)})

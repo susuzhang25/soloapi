@@ -29,6 +29,7 @@ from gateway.adapters.openai_adapter import OpenAIAdapter
 from gateway.models import ApiKey, Provider, ProviderHealth, ProviderKey, RequestLog
 from gateway.services.cost import CostService
 from gateway.services.health import HealthService
+from gateway.services.http_client import get_async_client
 from gateway.services.key_pool import KeyPool
 from gateway.services.metrics import MetricsService
 from gateway.services.model_mapping import ModelMappingService
@@ -164,6 +165,26 @@ def _invalidate_auth_cache(key_hash: str) -> None:
     _auth_cache.pop(key_hash, None)
 
 
+def invalidate_auth_cache(key_hash: str | None = None) -> None:
+    if key_hash is None:
+        _auth_cache.clear()
+        return
+    _invalidate_auth_cache(key_hash)
+
+
+def invalidate_provider_caches(provider_id: str | None = None) -> None:
+    if provider_id is None:
+        _provider_cache.clear()
+        _quota_cache.clear()
+        return
+
+    _quota_cache.pop(provider_id, None)
+    for model, cached in list(_provider_cache.items()):
+        providers, _cached_at = cached
+        if any(str(provider.id) == provider_id for provider in providers):
+            _provider_cache.pop(model, None)
+
+
 # ── Provider selection with circuit-breaker ───────────────────────────────────
 
 
@@ -291,8 +312,8 @@ async def _post_json(
     timeout: int,
 ) -> tuple[int, dict]:
     """POST JSON and return (status_code, response_dict)."""
-    async with httpx.AsyncClient(timeout=timeout, http2=True) as client:
-        resp = await client.post(url, json=body, headers=headers)
+    client = get_async_client(protocol="json", timeout=timeout)
+    resp = await client.post(url, json=body, headers=headers)
     try:
         data = resp.json()
     except Exception:
@@ -307,17 +328,17 @@ async def _stream_upstream(
     timeout: int,
 ) -> AsyncGenerator[bytes, None]:
     """Yield raw SSE bytes from the upstream provider."""
-    async with httpx.AsyncClient(timeout=timeout, http2=True) as client:
-        async with client.stream("POST", url, json=body, headers=headers) as resp:
-            if resp.status_code >= 400:
-                error_body = await resp.aread()
-                raise httpx.HTTPStatusError(
-                    f"Provider error {resp.status_code}",
-                    request=resp.request,
-                    response=resp,
-                )
-            async for chunk in resp.aiter_bytes():
-                yield chunk
+    client = get_async_client(protocol="stream", timeout=timeout, streaming=True)
+    async with client.stream("POST", url, json=body, headers=headers) as resp:
+        if resp.status_code >= 400:
+            error_body = await resp.aread()
+            raise httpx.HTTPStatusError(
+                f"Provider error {resp.status_code}",
+                request=resp.request,
+                response=resp,
+            )
+        async for chunk in resp.aiter_bytes():
+            yield chunk
 
 
 # ── SSE token extraction ──────────────────────────────────────────────────────
@@ -372,7 +393,7 @@ def _check_balance(api_key: Optional[ApiKey]) -> Optional[JsonResponse]:
     return None
 
 
-def _record_and_bill(
+async def _record_and_bill(
     *,
     request_id: str,
     provider: Provider,
@@ -388,24 +409,14 @@ def _record_and_bill(
     client_ip: str,
     error_message: str = "",
 ) -> None:
-    """Enqueue billing via Django 6.0 background tasks framework.
-
-    The ``record_and_bill`` task is decorated with ``@task()`` in
-    ``gateway.tasks``.  Enqueueing is done in a daemon thread so the
-    async request handler is never blocked — regardless of which task
-    backend is configured (ImmediateBackend runs synchronously, a
-    queue-backed backend would be truly async).
-    """
-    import threading
-
+    """Enqueue billing via Django's async task backend integration."""
     from gateway.tasks import record_and_bill as _billing_task
 
     provider_id = str(provider.id) if provider else None
     api_key_id = str(api_key.pk) if api_key else None
 
-    threading.Thread(
-        target=_billing_task.enqueue,
-        kwargs=dict(
+    await _billing_task.aenqueue(
+        **dict(
             request_id=request_id,
             provider_id=provider_id,
             api_key_id=api_key_id,
@@ -419,9 +430,8 @@ def _record_and_bill(
             is_streaming=is_streaming,
             client_ip=client_ip,
             error_message=error_message,
-        ),
-        daemon=True,
-    ).start()
+        )
+    )
 
 
 # ── Streaming response wrapper ────────────────────────────────────────────────
@@ -483,10 +493,12 @@ async def _stream_with_failover(
             collected_lines: list[str] = []
 
             try:
-                async with httpx.AsyncClient(timeout=timeout, http2=True) as client:
-                    async with client.stream(
-                        "POST", url, json=send_body, headers=headers
-                    ) as resp:
+                client = get_async_client(
+                    protocol=effective_protocol or client_protocol,
+                    timeout=timeout,
+                    streaming=True,
+                )
+                async with client.stream("POST", url, json=send_body, headers=headers) as resp:
                         # ── Pre-first-byte validation ──────────────────────
                         if resp.status_code >= 400:
                             sc = resp.status_code
@@ -550,7 +562,7 @@ async def _stream_with_failover(
                                 collected_lines, effective_protocol
                             )
                             latency_ms = int((time.monotonic() - start) * 1000)
-                            _record_and_bill(
+                            await _record_and_bill(
                                 request_id=request_id,
                                 provider=provider,
                                 api_key=api_key,
@@ -717,7 +729,7 @@ async def _dispatch(
                 input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", 0))
                 output_tokens = usage.get("completion_tokens", usage.get("output_tokens", 0))
 
-                _record_and_bill(
+                await _record_and_bill(
                     request_id=request_id,
                     provider=provider,
                     api_key=api_key,
@@ -941,7 +953,7 @@ async def gemini_generate(request, model: str):
                 input_tokens = usage_meta.get("promptTokenCount", 0)
                 output_tokens = usage_meta.get("candidatesTokenCount", 0)
 
-                _record_and_bill(
+                await _record_and_bill(
                     request_id=request_id,
                     provider=provider,
                     api_key=api_key,

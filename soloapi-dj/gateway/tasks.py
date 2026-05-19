@@ -18,7 +18,7 @@ from gateway.services.cost import CostService
 from gateway.services.metrics import MetricsService
 
 
-@task()
+@task(queue_name="billing")
 def record_and_bill(
     *,
     request_id: str,

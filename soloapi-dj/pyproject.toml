@@ -8,9 +8,12 @@ dependencies = [
     "django-htmx>=1.23",
     "django-allauth>=65.0",
     "django-extensions>=4.1",
+    "django-tasks-redis>=0.1.0",
     "httpx[http2]>=0.28",
+    "psycopg[binary]>=3.2",
     "structlog>=25.0",
     "python-dotenv>=1.1",
+    "redis>=6.0",
     "uvicorn[standard]>=0.34",
     "polib>=1.2.0",
 ]
