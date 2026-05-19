@@ -33,7 +33,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: soloapi-dj
-        run: uv sync --locked --all-groups
+        run: uv sync --locked --all-extras
 
       - name: Check no missing migrations
         working-directory: soloapi-dj
