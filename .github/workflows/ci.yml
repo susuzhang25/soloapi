@@ -18,6 +18,22 @@ jobs:
   test:
     name: Django Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: soloapi
+          POSTGRES_USER: soloapi
+          POSTGRES_PASSWORD: soloapi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U soloapi -d soloapi"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://soloapi:soloapi@127.0.0.1:5432/soloapi
 
     steps:
       - name: Checkout
