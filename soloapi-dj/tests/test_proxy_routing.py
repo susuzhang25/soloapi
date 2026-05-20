@@ -1,9 +1,11 @@
-﻿"""Integration tests for gateway proxy routing (non-streaming only).
+﻿"""Integration tests for gateway proxy routing.
 
 Uses unittest.mock to stub _post_json, _authenticate, and _record_and_bill
 so tests are fast and focus on routing / protocol-bridge logic.
 """
 import json
+import time
+from decimal import Decimal
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +14,17 @@ import pytest_asyncio
 from django.test import AsyncClient
 
 from tests.conftest import openai_chat_response, anthropic_response
+
+
+class _DetailedResult:
+    def __init__(self, status_code, body, headers=None):
+        self.status_code = status_code
+        self.data = body
+        self.headers = headers or {}
+
+    def __iter__(self):
+        yield self.status_code
+        yield self.data
 
 
 # ── Shared helpers ─────────────────────────────────────────────────────────────
@@ -49,6 +62,50 @@ def _post_mock(response_dict, status=200):
 def _no_billing():
     """Suppress background billing thread during tests."""
     return patch("gateway.api.proxy._record_and_bill", return_value=None)
+
+
+class _FakeStreamResponse:
+    def __init__(self, lines, status_code=200, error_body=None, headers=None):
+        self._lines = lines
+        self.status_code = status_code
+        self.request = MagicMock()
+        self.headers = headers or {}
+        self._error_body = error_body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def aread(self):
+        if self._error_body is not None:
+            return self._error_body
+        return b"".join((line + "\n\n").encode() for line in self._lines)
+
+    async def aiter_lines(self):
+        for line in self._lines:
+            yield line
+
+
+class _FakeStreamClient:
+    def __init__(self, lines, status_code=200, error_body=None, headers=None):
+        self._lines = lines
+        self._status_code = status_code
+        self._error_body = error_body
+        self._headers = headers or {}
+
+    def stream(self, method, url, json, headers):
+        return _FakeStreamResponse(self._lines, self._status_code, self._error_body, self._headers)
+
+
+class _SequencedStreamClient:
+    def __init__(self, responses):
+        self._responses = list(responses)
+
+    def stream(self, method, url, json, headers):
+        lines, status_code, error_body, response_headers = self._responses.pop(0)
+        return _FakeStreamResponse(lines, status_code, error_body, response_headers)
 
 
 # ── Provider fixtures ─────────────────────────────────────────────────────────
@@ -102,6 +159,22 @@ async def test_openai_success(provider_openai):
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_openai_success_propagates_trace_id(provider_openai):
+    client = AsyncClient()
+    with _auth_ok(), patch("gateway.api.proxy._post_json", side_effect=_post_mock(openai_chat_response())), _no_billing():
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+            headers={"X-Trace-ID": "trace-test-123"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.headers["X-Trace-ID"] == "trace-test-123"
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_missing_model_returns_404():
     """Request for a model with no provider -> 404."""
     client = AsyncClient()
@@ -113,6 +186,67 @@ async def test_missing_model_returns_404():
             HTTP_AUTHORIZATION="Bearer sk-test",
         )
     assert resp.status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_unavailable_model_does_not_fallback_to_unrelated_provider(transactional_db):
+    """If a model only exists on an unhealthy provider, do not route to unrelated healthy providers."""
+    from gateway.models import Provider, ProviderHealth
+
+    unrelated = await Provider.objects.acreate(
+        name="Healthy Unrelated",
+        base_url="https://healthy.test/v1/messages",
+        provider_type="anthropic",
+        api_key="sk-healthy",
+        is_enabled=True,
+        supported_models=["other-model"],
+        weight=200,
+    )
+    target = await Provider.objects.acreate(
+        name="Unhealthy Target",
+        base_url="https://target.test/v1/messages",
+        provider_type="anthropic",
+        api_key="sk-target",
+        is_enabled=True,
+        supported_models=["kimi-k2.5"],
+        weight=100,
+    )
+    await ProviderHealth.objects.acreate(
+        provider=target,
+        is_healthy=False,
+        status="unhealthy",
+        consecutive_failures=5,
+    )
+    await ProviderHealth.objects.acreate(
+        provider=unrelated,
+        is_healthy=True,
+        status="healthy",
+        consecutive_failures=0,
+    )
+
+    called = False
+
+    async def _should_not_run(url, headers, body, timeout):
+        nonlocal called
+        called = True
+        return 200, anthropic_response(model="other-model")
+
+    client = AsyncClient()
+    with _auth_ok(), patch("gateway.api.proxy._post_json", side_effect=_should_not_run), _no_billing():
+        resp = await client.post(
+            "/v1/messages",
+            data=json.dumps({
+                "model": "kimi-k2.5",
+                "max_tokens": 100,
+                "messages": [{"role": "user", "content": "Hello"}],
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+            HTTP_X_API_KEY="sk-test",
+        )
+
+    assert resp.status_code == 503
+    assert not called
 
 
 @pytest.mark.django_db(transaction=True)
@@ -227,6 +361,136 @@ async def test_401_retries_next_key(provider_openai, transactional_db):
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_500_retries_next_key_before_marking_provider_failed(provider_openai, transactional_db):
+    """A single key-level 5xx should try the next key before giving up on the provider."""
+    from gateway.models import ProviderKey
+
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-pool-500-bad",
+        is_active=True,
+        weight=200,
+    )
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-pool-500-good",
+        is_active=True,
+        weight=100,
+    )
+
+    call_count = 0
+
+    async def _retry_mock(url, headers, body, timeout):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return 500, {"error": "server error"}
+        return 200, openai_chat_response()
+
+    client = AsyncClient()
+    with _auth_ok(), patch("gateway.api.proxy._post_json", side_effect=_retry_mock), _no_billing():
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+        )
+
+    assert resp.status_code == 200
+    assert call_count == 2
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_5xx_insufficient_quota_retries_next_key_without_provider_failure(provider_openai, transactional_db):
+    from gateway.models import ProviderKey
+
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-pool-quota-bad",
+        is_active=True,
+        weight=200,
+    )
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-pool-quota-good",
+        is_active=True,
+        weight=100,
+    )
+
+    cooldowns = []
+    provider_failures = []
+    call_count = 0
+
+    async def _retry_mock(url, headers, body, timeout):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return 503, {"error": {"message": "insufficient_quota"}}
+        return 200, openai_chat_response()
+
+    def _capture_cooldown(key, seconds=60):
+        cooldowns.append(seconds)
+
+    def _capture_provider_failure(provider_id, error=""):
+        provider_failures.append((provider_id, error))
+
+    client = AsyncClient()
+    with _auth_ok(), patch("gateway.api.proxy._post_json", side_effect=_retry_mock), patch("gateway.api.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.api.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+        )
+
+    assert resp.status_code == 200
+    assert call_count == 2
+    assert cooldowns[0] == 3600
+    assert provider_failures == []
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_429_respects_retry_after(provider_openai):
+    """429 cooldown should use the upstream Retry-After header when available."""
+    from gateway.models import ProviderKey
+
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-rate-limit-a",
+        is_active=True,
+        weight=200,
+    )
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-rate-limit-b",
+        is_active=True,
+        weight=100,
+    )
+
+    client = AsyncClient()
+    cooldowns = []
+
+    async def _rate_limit_then_success(url, headers, body, timeout):
+        if not cooldowns:
+            return _DetailedResult(429, {"error": {"message": "rate limited"}}, {"Retry-After": "17"})
+        return _DetailedResult(200, openai_chat_response())
+
+    def _capture_cooldown(key, seconds=60):
+        cooldowns.append(seconds)
+
+    with _auth_ok(), patch("gateway.api.proxy._post_json", side_effect=_rate_limit_then_success), patch("gateway.api.proxy._key_cooldown", side_effect=_capture_cooldown), _no_billing():
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+        )
+
+    assert resp.status_code == 200
+    assert cooldowns[0] == 17
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_anthropic_direct_passthrough(provider_anthropic):
     """Anthropic client -> Anthropic upstream: response passes through as-is."""
     client = AsyncClient()
@@ -246,6 +510,247 @@ async def test_anthropic_direct_passthrough(provider_anthropic):
     body = json.loads(resp.content)
     assert body.get("type") == "message"
     assert body["content"][0]["text"] == "hello from upstream"
+    assert resp.headers["X-Request-Id"].startswith("msg-")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_billing_enqueue_failure_falls_back_to_sync_persistence(provider_openai, api_key_user):
+    """If task enqueue fails, billing/logging should still be persisted synchronously."""
+    from gateway.api.proxy import _record_and_bill
+    from gateway.models import ApiKey, RequestLog
+
+    raw_token, api_key_obj = api_key_user
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    before = await RequestLog.objects.acount()
+    with patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        await _record_and_bill(
+            request_id="req-sync-fallback",
+            provider=provider_openai,
+            api_key=MagicMock(pk=str(api_key.pk), user=MagicMock(id=str(api_key.user_id))),
+            model="test-model",
+            provider_model="test-model",
+            app_type="codex",
+            input_tokens=5,
+            output_tokens=7,
+            latency_ms=123,
+            status_code=200,
+            is_streaming=False,
+            client_ip="127.0.0.1",
+        )
+
+    after = await RequestLog.objects.acount()
+    assert after == before + 1
+    log = await RequestLog.objects.aget(request_id="req-sync-fallback")
+    assert log.status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_record_and_bill_persists_trace_id_in_session_id(provider_openai, api_key_user):
+    from gateway.api.proxy import _record_and_bill
+    from gateway.models import ApiKey, RequestLog
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    _, api_key_obj = api_key_user
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+
+    with patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        await _record_and_bill(
+            request_id="req-trace-persist",
+            provider=provider_openai,
+            api_key=MagicMock(pk=str(api_key.pk), user=MagicMock(id=str(api_key.user_id))),
+            model="test-model",
+            provider_model="test-model",
+            app_type="codex",
+            trace_id="trace-persist-456",
+            input_tokens=5,
+            output_tokens=7,
+            latency_ms=123,
+            status_code=200,
+            is_streaming=False,
+            client_ip="127.0.0.1",
+        )
+
+    log = await RequestLog.objects.aget(request_id="req-trace-persist")
+    assert log.session_id == "trace-persist-456"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_key_user):
+    from gateway.api.proxy import _record_and_bill
+    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.services.cost import CostService
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    _, api_key_obj = api_key_user
+    await ModelPricing.objects.acreate(
+        model_id="test-model",
+        input_cost_per_million=Decimal("2.000000"),
+        output_cost_per_million=Decimal("8.000000"),
+        cache_read_cost_per_million=Decimal("0.500000"),
+        cache_creation_cost_per_million=Decimal("1.500000"),
+        is_active=True,
+    )
+    CostService._loaded = False
+
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    before_balance = api_key.user.balance
+
+    with patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        await _record_and_bill(
+            request_id="req-cache-cost",
+            provider=provider_openai,
+            api_key=MagicMock(pk=str(api_key.pk), user=MagicMock(id=str(api_key.user_id))),
+            model="test-model",
+            provider_model="test-model",
+            app_type="codex",
+            input_tokens=100,
+            output_tokens=50,
+            cache_read_tokens=40,
+            cache_creation_tokens=10,
+            latency_ms=123,
+            status_code=200,
+            is_streaming=False,
+            client_ip="127.0.0.1",
+        )
+
+    log = await RequestLog.objects.aget(request_id="req-cache-cost")
+    assert log.input_tokens == 100
+    assert log.output_tokens == 50
+    assert log.cache_read_tokens == 40
+    assert log.cache_creation_tokens == 10
+    assert log.input_cost_usd == Decimal("0.000200")
+    assert log.output_cost_usd == Decimal("0.000400")
+    assert log.cache_read_cost_usd == Decimal("0.000020")
+    assert log.cache_creation_cost_usd == Decimal("0.000015")
+    assert log.total_cost_usd == Decimal("0.000635")
+
+    refreshed = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    assert refreshed.user.balance == before_balance - Decimal("0.000635")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_openai_streaming_records_output_and_costs(provider_openai, api_key_user):
+    from gateway.api.proxy import _stream_with_failover
+    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.services.cost import CostService
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    _, api_key_obj = api_key_user
+    await ModelPricing.objects.acreate(
+        model_id="test-model",
+        input_cost_per_million=Decimal("1.000000"),
+        output_cost_per_million=Decimal("2.000000"),
+        cache_read_cost_per_million=Decimal("0.250000"),
+        is_active=True,
+    )
+    CostService._loaded = False
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+
+    lines = [
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":14,"completion_tokens":6,"total_tokens":20,"prompt_tokens_details":{"cached_tokens":4}}}',
+        'data: [DONE]',
+    ]
+    with patch("gateway.api.proxy.get_async_client", return_value=_FakeStreamClient(lines)), patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        chunks = []
+        async for chunk in _stream_with_failover(
+            providers=[provider_openai],
+            body={"model": "test-model", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            model="test-model",
+            client_protocol="openai",
+            api_key=api_key,
+            app_type="codex",
+            request_id="req-stream-cost",
+            start=time.monotonic(),
+            client_ip="127.0.0.1",
+            max_attempts=1,
+            max_key_attempts=1,
+            timeout=30,
+        ):
+            chunks.append(chunk.decode())
+
+    body = "".join(chunks)
+    assert "hello" in body
+    assert "[DONE]" in body
+
+    log = await RequestLog.objects.aget(request_id="req-stream-cost")
+    assert log.is_streaming is True
+    assert log.input_tokens == 10
+    assert log.output_tokens == 6
+    assert log.cache_read_tokens == 4
+    assert log.cache_creation_tokens == 0
+    assert log.total_cost_usd == Decimal("0.000023")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_stream_preflight_insufficient_quota_retries_next_key(provider_openai, transactional_db):
+    from gateway.api.proxy import _stream_with_failover
+    from gateway.models import ProviderKey
+
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-stream-quota-bad",
+        is_active=True,
+        weight=200,
+    )
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-stream-quota-good",
+        is_active=True,
+        weight=100,
+    )
+
+    cooldowns = []
+    provider_failures = []
+    client = _SequencedStreamClient([
+        ([], 503, b'{"error":{"message":"insufficient_quota"}}', {}),
+        ([
+            'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
+            'data: [DONE]',
+        ], 200, None, {}),
+    ])
+
+    def _capture_cooldown(key, seconds=60):
+        cooldowns.append(seconds)
+
+    def _capture_provider_failure(provider_id, error=""):
+        provider_failures.append((provider_id, error))
+
+    with patch("gateway.api.proxy.get_async_client", return_value=client), patch("gateway.api.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.api.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+        chunks = []
+        async for chunk in _stream_with_failover(
+            providers=[provider_openai],
+            body={"model": "test-model", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            model="test-model",
+            client_protocol="openai",
+            api_key=None,
+            app_type="codex",
+            request_id="req-stream-insufficient-quota",
+            start=time.monotonic(),
+            client_ip="127.0.0.1",
+            max_attempts=1,
+            max_key_attempts=2,
+            timeout=30,
+        ):
+            chunks.append(chunk.decode())
+
+    assert "hello" in "".join(chunks)
+    assert cooldowns[0] == 3600
+    assert provider_failures == []
 
 
 @pytest.mark.django_db(transaction=True)

@@ -4,53 +4,63 @@
 {% block content %}
 <div class="max-w-2xl mx-auto space-y-5">
     <div class="page-header">
-        <div class="page-title">{% trans "My Account" %}</div>
+        <div>
+            <div class="page-title">{% trans "My Account" %}</div>
+        </div>
     </div>
 
     <div class="card">
-        <h2 class="text-base font-semibold mb-4">{% trans "Profile" %}</h2>
-        <div class="grid grid-cols-2 gap-4 text-sm">
-            <div><span class="text-gray-500">{% trans "Username:" %}</span> <span class="font-medium">{{ user_obj.username }}</span></div>
-            <div><span class="text-gray-500">{% trans "Display Name:" %}</span> <span class="font-medium">{{ user_obj.display_name }}</span></div>
-            <div><span class="text-gray-500">{% trans "Role:" %}</span> <span class="badge {% if user_obj.role == 'admin' %}badge-purple{% else %}badge-gray{% endif %}">{{ user_obj.role }}</span></div>
-            <div><span class="text-gray-500">{% trans "Status:" %}</span> <span class="badge badge-green">{{ user_obj.status }}</span></div>
-            <div><span class="text-gray-500">{% trans "Email:" %}</span> {{ user_obj.email|default:"-" }}</div>
-            <div><span class="text-gray-500">{% trans "Balance:" %}</span> <span class="font-mono font-bold">${{ user_obj.balance|floatformat:2 }}</span></div>
-            <div><span class="text-gray-500">{% trans "Last Login:" %}</span> {{ user_obj.last_login_at|default:"-" }}</div>
-            <div><span class="text-gray-500">{% trans "Joined:" %}</span> {{ user_obj.date_joined|date:"Y-m-d" }}</div>
+        <div class="form-section-title">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+            {% trans "Profile" %}
+        </div>
+        <div class="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Username:" %}</span> <span class="font-medium">{{ user_obj.username }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Display Name:" %}</span> <span class="font-medium">{{ user_obj.display_name }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Role:" %}</span> <span class="badge {% if user_obj.role == 'admin' %}badge-purple{% else %}badge-gray{% endif %}">{{ user_obj.role }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Status:" %}</span> <span class="badge badge-green">{{ user_obj.status }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Email:" %}</span> <span class="font-medium">{{ user_obj.email|default:"-" }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Balance:" %}</span> <span class="font-mono font-bold">${{ user_obj.balance|floatformat:2 }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Last Login:" %}</span> <span class="font-medium">{{ user_obj.last_login_at|default:"-" }}</span></div>
+            <div class="flex gap-2"><span class="text-gray-500 min-w-[90px]">{% trans "Joined:" %}</span> <span class="font-medium">{{ user_obj.date_joined|date:"Y-m-d" }}</span></div>
         </div>
     </div>
 
     {% if success %}
-    <div class="card" style="background:#f0fdf4;border-color:#bbf7d0">
-        <p class="text-sm text-green-700">{{ success }}</p>
+    <div class="form-banner form-banner-success">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span>{{ success }}</span>
     </div>
     {% endif %}
 
     <div class="card">
-        <h2 class="text-base font-semibold mb-4">{% trans "Change Password" %}</h2>
-        <form method="post" class="space-y-4 max-w-sm">
+        <div class="form-section-title">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+            {% trans "Change Password" %}
+        </div>
+        <form method="post" class="max-w-sm">
             {% csrf_token %}
             {% if form.errors %}
-            <div class="card" style="background:#fef2f2;border-color:#fecaca">
-                <p class="text-sm text-red-700">
-                    {% for field, errors in form.errors.items %}{% for e in errors %}{{ e }}{% endfor %}{% endfor %}
-                </p>
+            <div class="form-banner form-banner-error" style="margin-bottom:16px">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+                <div>
+                    {% for field, errors in form.errors.items %}{% for e in errors %}<div>{{ e }}</div>{% endfor %}{% endfor %}
+                </div>
             </div>
             {% endif %}
-            <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Current Password" %}</label>
+            <div class="form-group">
+                <label class="form-label">{% trans "Current Password" %}</label>
                 <input type="password" name="old_password" required class="field">
             </div>
-            <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "New Password" %}</label>
+            <div class="form-group">
+                <label class="form-label">{% trans "New Password" %}</label>
                 <input type="password" name="new_password" required class="field">
             </div>
-            <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Confirm New Password" %}</label>
+            <div class="form-group">
+                <label class="form-label">{% trans "Confirm New Password" %}</label>
                 <input type="password" name="confirm_password" required class="field">
             </div>
-            <button type="submit" class="btn btn-primary">Change Password</button>
+            <button type="submit" class="btn btn-primary">{% trans "Change Password" %}</button>
         </form>
     </div>
 </div>

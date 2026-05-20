@@ -1,0 +1,50 @@
+{% load i18n %}
+{% if backup_success %}
+<div class="form-banner form-banner-success" style="margin-bottom:12px">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+    <span>{{ backup_success }}</span>
+</div>
+{% elif backup_error %}
+<div class="form-banner form-banner-error" style="margin-bottom:12px">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+    <span>{{ backup_error }}</span>
+</div>
+{% endif %}
+
+<div class="table-card">
+    <table class="tbl">
+        <thead><tr><th>{% trans "Filename" %}</th><th>{% trans "Size" %}</th><th>{% trans "Created" %}</th><th class="text-right">{% trans "Actions" %}</th></tr></thead>
+        <tbody>
+        {% for b in backups %}
+        <tr>
+            <td class="font-mono text-xs">{{ b.filename }}</td>
+            <td class="text-xs">{{ b.size|filesizeformat }}</td>
+            <td class="text-xs text-gray-500">{{ b.created_at|date:"Y-m-d H:i" }}</td>
+            <td class="text-right">
+                <div class="flex items-center justify-end gap-2">
+                    <a href="{% url 'gateway:backup_file_download' b.filename %}" class="btn btn-xs btn-ghost">{% trans "Download" %}</a>
+                    {% if not b.is_legacy %}
+                    <form method="post" action="{% url 'gateway:backup_restore' b.filename %}"
+                          hx-post="{% url 'gateway:backup_restore' b.filename %}"
+                          hx-target="#backup-list" hx-swap="innerHTML"
+                          hx-confirm="{% blocktrans with fn=b.filename %}Restore from {{ fn }}? Current data will be replaced.{% endblocktrans %}">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-xs btn-ghost" style="color:#d97706">{% trans "Restore" %}</button>
+                    </form>
+                    {% endif %}
+                    <form method="post" action="{% url 'gateway:backup_delete' b.filename %}"
+                          hx-post="{% url 'gateway:backup_delete' b.filename %}"
+                          hx-target="#backup-list" hx-swap="innerHTML"
+                          hx-confirm="{% blocktrans with fn=b.filename %}Delete backup {{ fn }}?{% endblocktrans %}">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-xs btn-danger">{% trans "Delete" %}</button>
+                    </form>
+                </div>
+            </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center text-gray-400 py-6">{% trans "No backups yet" %}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

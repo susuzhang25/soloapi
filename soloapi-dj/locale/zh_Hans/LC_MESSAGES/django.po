@@ -667,3 +667,190 @@ msgstr "返回我的密钥"
 
 msgid "Home"
 msgstr "首页"
+
+# Settings page
+msgid "Runtime Settings"
+msgstr "运行设置"
+
+msgid "Backup"
+msgstr "备份"
+
+msgid "Database"
+msgstr "数据库"
+
+msgid "Engine"
+msgstr "引擎"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Not Found"
+msgstr "未找到"
+
+msgid "Backup Frequency"
+msgstr "备份频率"
+
+msgid "Provider Selection"
+msgstr "供应商选择"
+
+msgid "Control candidate provider selection and cache behavior."
+msgstr "控制候选供应商的选择方式和缓存行为。"
+
+msgid "Enable provider cache"
+msgstr "启用供应商缓存"
+
+msgid "Cache model -> provider candidate lists in memory."
+msgstr "将模型到候选供应商列表缓存在内存中。"
+
+msgid "Provider cache TTL"
+msgstr "供应商缓存 TTL"
+
+msgid "How long candidate providers stay cached, in seconds."
+msgstr "候选供应商缓存保留的时间，单位为秒。"
+
+msgid "Max provider attempts"
+msgstr "最大供应商尝试次数"
+
+msgid "Maximum providers to try before failing a request."
+msgstr "请求失败前最多尝试的供应商数量。"
+
+msgid "Max key attempts per provider"
+msgstr "每个供应商的最大密钥尝试次数"
+
+msgid "How many provider keys may be retried before moving on."
+msgstr "切换到下一个供应商前可重试的密钥次数。"
+
+msgid "Enable failover"
+msgstr "启用故障转移"
+
+msgid "Allow requests to continue on the next provider when one fails."
+msgstr "当当前供应商失败时，允许请求继续切换到下一个供应商。"
+
+msgid "Failover max attempts"
+msgstr "故障转移最大尝试次数"
+
+msgid "Maximum provider-level failover attempts."
+msgstr "供应商级故障转移的最大尝试次数。"
+
+msgid "Gateway Runtime"
+msgstr "网关运行时"
+
+msgid "Request and logging behavior loaded from .env and hot-applied in process."
+msgstr "从 .env 加载请求与日志行为，并在进程内热更新生效。"
+
+msgid "Request timeout"
+msgstr "请求超时"
+
+msgid "Non-streaming upstream timeout in seconds."
+msgstr "非流式上游请求超时时间，单位为秒。"
+
+msgid "Stream timeout"
+msgstr "流式超时"
+
+msgid "Streaming upstream timeout in seconds."
+msgstr "流式上游请求超时时间，单位为秒。"
+
+msgid "Connect timeout"
+msgstr "连接超时"
+
+msgid "Upstream TCP connect timeout in seconds."
+msgstr "上游 TCP 连接超时时间，单位为秒。"
+
+msgid "Log request body"
+msgstr "记录请求体"
+
+msgid "Enable only when you accept the privacy and storage cost."
+msgstr "仅在你接受隐私与存储成本时启用。"
+
+msgid "Backup frequency"
+msgstr "备份频率"
+
+msgid "Display and policy hint for operations."
+msgstr "用于运维展示和策略提示。"
+
+msgid "Daily"
+msgstr "每日"
+
+msgid "Weekly"
+msgstr "每周"
+
+msgid "Monthly"
+msgstr "每月"
+
+msgid "HTTP Client Pools"
+msgstr "HTTP 客户端连接池"
+
+msgid "Shared httpx pool settings. Saving here will recreate clients with the new limits."
+msgstr "共享 httpx 连接池设置。保存后会用新的限制重新创建客户端。"
+
+msgid "Max connections"
+msgstr "最大连接数"
+
+msgid "Global connection cap for shared upstream clients."
+msgstr "共享上游客户端的全局连接上限。"
+
+msgid "Max keepalive connections"
+msgstr "最大 keepalive 连接数"
+
+msgid "Reusable idle upstream connections kept in pool."
+msgstr "连接池中保留的可复用空闲上游连接数。"
+
+msgid "Keepalive expiry"
+msgstr "Keepalive 过期时间"
+
+msgid "Idle connection expiry in seconds."
+msgstr "空闲连接过期时间，单位为秒。"
+
+msgid "seconds"
+msgstr "秒"
+
+msgid "Save Runtime Settings"
+msgstr "保存运行设置"
+
+msgid "Values are written back to .env and hot-applied to the running process."
+msgstr "设置会回写到 .env，并直接热更新到当前运行进程。"
+
+msgid "Backup Actions"
+msgstr "备份操作"
+
+msgid "Backup Now"
+msgstr "立即备份"
+
+msgid "Download Backup"
+msgstr "下载备份"
+
+msgid "Upload Backup"
+msgstr "上传备份"
+
+msgid "Backups are database-agnostic JSON (Django dumpdata format, gzip compressed). Works with PostgreSQL, SQLite, and any supported database."
+msgstr "备份使用与数据库无关的 JSON 格式（Django dumpdata，gzip 压缩），可用于 PostgreSQL、SQLite 及其他受支持数据库。"
+
+msgid "Backup History"
+msgstr "备份历史"
+
+msgid "Runtime settings saved and hot-updated."
+msgstr "运行设置已保存并热更新。"
+
+msgid "Failed to save runtime settings: %(error)s"
+msgstr "保存运行设置失败：%(error)s"
+
+msgid "Backup created: %(filename)s"
+msgstr "备份已创建：%(filename)s"
+
+msgid "Backup deleted."
+msgstr "备份已删除。"
+
+msgid "Backup not found."
+msgstr "未找到备份。"
+
+msgid "Unsupported backup format."
+msgstr "不支持的备份格式。"
+
+msgid "Database restored successfully. Restart recommended."
+msgstr "数据库恢复成功，建议重启服务。"
+
+msgid "No file uploaded."
+msgstr "未上传文件。"
+
+msgid "Uploaded: %(filename)s"
+msgstr "已上传：%(filename)s"

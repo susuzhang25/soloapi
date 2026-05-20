@@ -6,5 +6,7 @@ mkdir -p data data/backups
 
 python manage.py migrate --run-syncdb 2>/dev/null
 
-echo "Starting ASGI server on http://localhost:8000"
-uvicorn soloapi.asgi:application --host 0.0.0.0 --port 8000 --reload --workers 1
+PORT="${PORT:-9090}"
+
+echo "Starting ASGI server on http://localhost:${PORT}"
+uvicorn soloapi.asgi:application --host 0.0.0.0 --port "${PORT}" --reload --workers 1

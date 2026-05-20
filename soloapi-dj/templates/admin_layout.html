@@ -257,12 +257,60 @@
   select.field{cursor:pointer;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23737373' d='M6 8L1 3h10z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:32px}
   textarea.field{resize:vertical;min-height:80px}
 
-  /* Form section inside a card */
+  /* Checkbox */
+  .cb{width:16px;height:16px;accent-color:#4f46e5;cursor:pointer;border-radius:4px}
+
+  /* Form groups */
+  .form-group{margin-bottom:16px}
+  .form-label{display:block;font-size:13px;font-weight:600;color:#374151;margin-bottom:5px;letter-spacing:-.01em}
+  .form-label .form-required{color:#dc2626;margin-left:2px}
+  .form-help{display:block;font-size:12px;color:#9ca3af;margin-top:4px;line-height:1.4}
+  .form-error{display:block;font-size:12px;color:#dc2626;margin-top:4px;line-height:1.4}
+  .form-error-list{list-style:none;padding:0;margin:4px 0 0 0}
+  .form-error-list li{font-size:12px;color:#dc2626;line-height:1.5}
+  .form-error-list li::before{content:"•";margin-right:4px}
+  .field.has-error{border-color:#f87171;box-shadow:0 0 0 3px rgba(248,113,113,.1)}
   .form-section{padding-bottom:20px;margin-bottom:20px;border-bottom:1px solid #f0f0f0}
   .form-section:last-child{padding-bottom:0;margin-bottom:0;border-bottom:none}
-  .form-section-title{font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.06em;margin-bottom:16px}
+  .form-section-title{font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.08em;margin-bottom:16px;display:flex;align-items:center;gap:8px}
+  .form-section-title svg{width:14px;height:14px;color:#9ca3af}
+  .form-row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .form-row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+  .form-row-full{grid-column:1 / -1}
+  .form-check-row{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+  .form-check-item{display:flex;align-items:center;gap:8px;font-size:13px;color:#374151;cursor:pointer;padding:6px 12px;border-radius:8px;border:1px solid #e5e5e5;background:#fafafa;transition:all .15s}
+  .form-check-item:hover{border-color:#d4d4d4;background:#fff}
+  .form-check-item:has(.cb:checked){background:#eef2ff;border-color:#c7d2fe;color:#4338ca}
+  .form-actions{display:flex;gap:10px;padding-top:16px;border-top:1px solid #f0f0f0;margin-top:20px}
+  .form-banner{border-radius:10px;padding:12px 16px;font-size:13px;margin-bottom:16px;display:flex;align-items:flex-start;gap:10px}
+  .form-banner svg{width:16px;height:16px;flex-shrink:0;margin-top:1px}
+  .form-banner-error{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+  .form-banner-error svg{color:#dc2626}
+  .form-banner-success{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+  .form-banner-success svg{color:#16a34a}
+  .form-banner-info{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe}
+  .form-banner-info svg{color:#2563eb}
 
-  /* Tables */
+  /* Pagination */
+  .pagination{display:flex;align-items:center;justify-content:space-between;padding:12px 0;margin-top:12px;gap:12px}
+  .pagination-info{font-size:12.5px;color:#9ca3af}
+  .pagination-info strong{color:#374151;font-weight:600}
+  .pagination-pages{display:flex;align-items:center;gap:3px}
+  .pagination-btn{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 8px;border-radius:8px;font-size:12.5px;font-weight:500;border:1px solid transparent;background:transparent;color:#6b7280;cursor:pointer;transition:all .15s;text-decoration:none}
+  .pagination-btn:hover:not(:disabled):not(.pagination-active){background:#f3f4f6;color:#374151;border-color:#e5e5e5}
+  .pagination-btn:disabled{opacity:.35;cursor:not-allowed}
+  .pagination-active{background:#4f46e5;color:#fff;border-color:#4f46e5;font-weight:600}
+  .pagination-active:hover{background:#4338ca}
+  .pagination-ellipsis{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;font-size:12px;color:#9ca3af;cursor:default}
+  .pagination-nav{display:inline-flex;align-items:center;gap:2px;padding:0 10px;height:32px;border-radius:8px;font-size:12px;font-weight:500;border:1px solid #e5e5e5;background:#fff;color:#374151;cursor:pointer;transition:all .15s}
+  .pagination-nav:hover:not(:disabled){background:#f9fafb;border-color:#d4d4d4}
+  .pagination-nav:disabled{opacity:.35;cursor:not-allowed}
+  .pagination-nav svg{width:14px;height:14px}
+
+  /* Alert / feedback banner */
+  .alert-success{background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;border-radius:8px;padding:10px 14px;font-size:13px}
+  .alert-error  {background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:10px 14px;font-size:13px}
+  .alert-info   {background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;font-size:13px}
   .table-card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.03)}
   .tbl{width:100%;border-collapse:collapse}
   .tbl thead{background:#f9fafb;border-bottom:1px solid #e5e5e5}
@@ -292,19 +340,11 @@
 
   /* Section title within a page */
   .section-title{font-size:11px;font-weight:600;color:#9ca3af;text-transform:uppercase;letter-spacing:.08em;margin-bottom:14px}
-
-  /* Checkbox */
-  .cb{width:16px;height:16px;accent-color:#4f46e5;cursor:pointer;border-radius:4px}
-
-  /* Alert / feedback banner */
-  .alert-success{background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;border-radius:8px;padding:10px 14px;font-size:13px}
-  .alert-error  {background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:10px 14px;font-size:13px}
-  .alert-info   {background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;font-size:13px}
 </style>
 {% block extra_scripts %}{% endblock %}
 <script>
 // Auto-activate current nav item
-document.querySelectorAll('[href]').forEach(a => {
+document.querySelectorAll('aside nav a[href]').forEach(a => {
   if (a.pathname === location.pathname) a.classList.add('nav-active');
 });
 </script>

@@ -2,6 +2,7 @@
 from django.utils import timezone
 
 from gateway.models import ProviderHealth
+from gateway.services.provider_state import ProviderStateManager
 
 # Unhealthy threshold: mark provider as circuit-open after this many consecutive failures
 CIRCUIT_OPEN_THRESHOLD = 5
@@ -49,6 +50,7 @@ class HealthService:
             h.avg_response_time_ms = int(0.8 * h.avg_response_time_ms + 0.2 * latency_ms)
 
         h.save()
+        ProviderStateManager.invalidate(provider_id)
 
     @classmethod
     def record_failure(cls, provider_id: str, error: str = "") -> None:
@@ -64,3 +66,4 @@ class HealthService:
             h.status = "degraded"
 
         h.save()
+        ProviderStateManager.invalidate(provider_id)

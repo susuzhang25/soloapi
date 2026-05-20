@@ -16,6 +16,7 @@ dependencies = [
     "redis>=6.0",
     "uvicorn[standard]>=0.34",
     "polib>=1.2.0",
+    "whitenoise>=6.8",
 ]
 
 [project.optional-dependencies]

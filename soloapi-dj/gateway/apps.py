@@ -28,6 +28,12 @@ def _invalidate_api_key_runtime_state(sender, instance, **kwargs) -> None:
         invalidate_auth_cache(key_hash)
 
 
+def _update_user_runtime_state(sender, instance, **kwargs) -> None:
+    from gateway.services.account_state import AccountStateService
+
+    AccountStateService.set_balance(str(instance.pk), instance.balance)
+
+
 def _reload_model_mapping_cache(sender, instance, **kwargs) -> None:
     from gateway.api.proxy import invalidate_provider_caches
     from gateway.services.model_mapping import ModelMappingService
@@ -48,7 +54,10 @@ class GatewayConfig(AppConfig):
     verbose_name = "SoloAPI Gateway"
 
     def ready(self) -> None:
-        from gateway.models import ApiKey, ModelMapping, ModelPricing, Provider, ProviderKey
+        from gateway.models import ApiKey, ModelMapping, ModelPricing, Provider, ProviderHealth, ProviderKey, User
+        from gateway.services.provider_state import ProviderStateManager
+
+        ProviderStateManager.configure(30)
 
         post_save.connect(
             _invalidate_provider_runtime_state,
@@ -59,6 +68,16 @@ class GatewayConfig(AppConfig):
             _invalidate_provider_runtime_state,
             sender=Provider,
             dispatch_uid="gateway.provider.post_delete.invalidate_runtime_state",
+        )
+        post_save.connect(
+            _invalidate_provider_runtime_state,
+            sender=ProviderHealth,
+            dispatch_uid="gateway.provider_health.post_save.invalidate_runtime_state",
+        )
+        post_delete.connect(
+            _invalidate_provider_runtime_state,
+            sender=ProviderHealth,
+            dispatch_uid="gateway.provider_health.post_delete.invalidate_runtime_state",
         )
         post_save.connect(
             _invalidate_provider_key_runtime_state,
@@ -79,6 +98,11 @@ class GatewayConfig(AppConfig):
             _invalidate_api_key_runtime_state,
             sender=ApiKey,
             dispatch_uid="gateway.api_key.post_delete.invalidate_runtime_state",
+        )
+        post_save.connect(
+            _update_user_runtime_state,
+            sender=User,
+            dispatch_uid="gateway.user.post_save.update_runtime_state",
         )
         post_save.connect(
             _reload_model_mapping_cache,

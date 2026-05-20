@@ -13,9 +13,84 @@ from decimal import Decimal
 
 from django.tasks import task  # type: ignore[import-untyped]
 
-from gateway.models import ApiKey, Provider
+from gateway.models import ApiKey, Provider, RequestLog
+from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
-from gateway.services.metrics import MetricsService
+
+
+def process_record_and_bill(
+    *,
+    request_id: str,
+    provider_id: str | None,
+    api_key_id: str | None,
+    model: str,
+    provider_model: str,
+    app_type: str,
+    trace_id: str = "",
+    input_tokens: int,
+    output_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    latency_ms: int,
+    status_code: int,
+    is_streaming: bool,
+    client_ip: str,
+    error_message: str = "",
+) -> None:
+    """Persist a RequestLog row and update billing state."""
+    provider: Provider | None = None
+    if provider_id:
+        try:
+            provider = Provider.objects.get(pk=provider_id)
+        except Provider.DoesNotExist:
+            provider = None
+
+    api_key: ApiKey | None = None
+    if api_key_id:
+        try:
+            api_key = ApiKey.objects.select_related("user").get(pk=api_key_id)
+        except ApiKey.DoesNotExist:
+            api_key = None
+
+    multiplier = provider.cost_multiplier if provider else Decimal("1.0")
+    costs = CostService.calculate(
+        model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        multiplier=multiplier,
+    )
+    total_cost = costs["total_cost_usd"]
+
+    RequestLog.objects.create(
+        request_id=request_id,
+        provider=provider,
+        api_key=api_key,
+        user=api_key.user if api_key else None,
+        app_type=app_type,
+        model=model,
+        request_model=provider_model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        input_cost_usd=costs["input_cost_usd"],
+        output_cost_usd=costs["output_cost_usd"],
+        cache_read_cost_usd=costs["cache_read_cost_usd"],
+        cache_creation_cost_usd=costs["cache_creation_cost_usd"],
+        total_cost_usd=total_cost,
+        cost_multiplier=multiplier,
+        latency_ms=latency_ms,
+        status_code=status_code,
+        is_streaming=is_streaming,
+        client_ip=client_ip,
+        session_id=(trace_id or "")[:100],
+        error_message=error_message[:500] if error_message else "",
+    )
+
+    if api_key and total_cost > 0:
+        _deduct_balance(api_key, total_cost, request_id, model)
 
 
 @task(queue_name="billing")
@@ -27,8 +102,11 @@ def record_and_bill(
     model: str,
     provider_model: str,
     app_type: str,
+    trace_id: str = "",
     input_tokens: int,
     output_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
     latency_ms: int,
     status_code: int,
     is_streaming: bool,
@@ -41,51 +119,24 @@ def record_and_bill(
     the task is safe to re-enqueue after process restarts if the backend
     supports persistence.
     """
-    try:
-        provider = Provider.objects.get(pk=provider_id)
-    except Provider.DoesNotExist:
-        return
-
-    api_key: ApiKey | None = None
-    if api_key_id:
-        try:
-            api_key = ApiKey.objects.select_related("user").get(pk=api_key_id)
-        except ApiKey.DoesNotExist:
-            pass
-
-    costs = CostService.calculate(
-        model,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        multiplier=provider.cost_multiplier,
-    )
-    total_cost = costs["total_cost_usd"]
-
-    MetricsService.record(
+    process_record_and_bill(
         request_id=request_id,
-        provider=provider,
-        api_key=api_key,
-        user=api_key.user if api_key else None,
-        app_type=app_type,
+        provider_id=provider_id,
+        api_key_id=api_key_id,
         model=model,
-        request_model=provider_model,
+        provider_model=provider_model,
+        app_type=app_type,
+        trace_id=trace_id,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
-        input_cost_usd=costs["input_cost_usd"],
-        output_cost_usd=costs["output_cost_usd"],
-        cache_read_cost_usd=costs["cache_read_cost_usd"],
-        cache_creation_cost_usd=costs["cache_creation_cost_usd"],
-        total_cost_usd=total_cost,
-        cost_multiplier=provider.cost_multiplier,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
         latency_ms=latency_ms,
         status_code=status_code,
         is_streaming=is_streaming,
         client_ip=client_ip,
-        error_message=error_message[:500] if error_message else "",
+        error_message=error_message,
     )
-
-    if api_key and total_cost > 0:
-        _deduct_balance(api_key, total_cost, request_id, model)
 
 
 def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str) -> None:
@@ -109,6 +160,7 @@ def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str)
             balance_after = balance_before - cost
             locked_user.balance = balance_after
             locked_user.save(update_fields=["balance", "updated_at"])
+            AccountStateService.set_balance(str(locked_user.pk), balance_after)
 
             TxModel.objects.create(
                 user=locked_user,

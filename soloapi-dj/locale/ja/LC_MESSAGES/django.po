@@ -667,3 +667,190 @@ msgstr "マイキー一覧へ戻る"
 
 msgid "Home"
 msgstr "ホーム"
+
+# Settings page
+msgid "Runtime Settings"
+msgstr "ランタイム設定"
+
+msgid "Backup"
+msgstr "バックアップ"
+
+msgid "Database"
+msgstr "データベース"
+
+msgid "Engine"
+msgstr "エンジン"
+
+msgid "Connected"
+msgstr "接続済み"
+
+msgid "Not Found"
+msgstr "見つかりません"
+
+msgid "Backup Frequency"
+msgstr "バックアップ頻度"
+
+msgid "Save Runtime Settings"
+msgstr "ランタイム設定を保存"
+
+msgid "Values are written back to .env and hot-applied to the running process."
+msgstr ".env に書き戻し、実行中プロセスへ即時反映します。"
+
+msgid "Backup Actions"
+msgstr "バックアップ操作"
+
+msgid "Backup Now"
+msgstr "今すぐバックアップ"
+
+msgid "Download Backup"
+msgstr "バックアップをダウンロード"
+
+msgid "Upload Backup"
+msgstr "バックアップをアップロード"
+
+msgid "Backup History"
+msgstr "バックアップ履歴"
+
+msgid "Backups are database-agnostic JSON (Django dumpdata format, gzip compressed). Works with PostgreSQL, SQLite, and any supported database."
+msgstr "バックアップはデータベース非依存の JSON 形式です（Django dumpdata、gzip 圧縮）。PostgreSQL、SQLite、および対応データベースで利用できます。"
+
+msgid "Provider Selection"
+msgstr "プロバイダー選択"
+
+msgid "Control candidate provider selection and cache behavior."
+msgstr "候補プロバイダーの選択方法とキャッシュ動作を制御します。"
+
+msgid "Enable provider cache"
+msgstr "プロバイダーキャッシュを有効化"
+
+msgid "Cache model -> provider candidate lists in memory."
+msgstr "モデルから候補プロバイダー一覧への対応をメモリにキャッシュします。"
+
+msgid "Provider cache TTL"
+msgstr "プロバイダーキャッシュ TTL"
+
+msgid "How long candidate providers stay cached, in seconds."
+msgstr "候補プロバイダーをキャッシュする時間（秒）。"
+
+msgid "Max provider attempts"
+msgstr "プロバイダー最大試行回数"
+
+msgid "Maximum providers to try before failing a request."
+msgstr "リクエスト失敗前に試行するプロバイダーの最大数です。"
+
+msgid "Max key attempts per provider"
+msgstr "プロバイダーごとのキー最大試行回数"
+
+msgid "How many provider keys may be retried before moving on."
+msgstr "次のプロバイダーへ進む前に再試行できるキー数です。"
+
+msgid "Enable failover"
+msgstr "フェイルオーバーを有効化"
+
+msgid "Allow requests to continue on the next provider when one fails."
+msgstr "ひとつ失敗した場合に次のプロバイダーで継続できるようにします。"
+
+msgid "Failover max attempts"
+msgstr "フェイルオーバー最大試行回数"
+
+msgid "Maximum provider-level failover attempts."
+msgstr "プロバイダーレベルのフェイルオーバー最大試行回数です。"
+
+msgid "Gateway Runtime"
+msgstr "ゲートウェイ実行設定"
+
+msgid "Request and logging behavior loaded from .env and hot-applied in process."
+msgstr ".env から読み込んだリクエストおよびログ設定をプロセス内で即時反映します。"
+
+msgid "Request timeout"
+msgstr "リクエストタイムアウト"
+
+msgid "Non-streaming upstream timeout in seconds."
+msgstr "非ストリーミング上流リクエストのタイムアウト（秒）。"
+
+msgid "Stream timeout"
+msgstr "ストリームタイムアウト"
+
+msgid "Streaming upstream timeout in seconds."
+msgstr "ストリーミング上流リクエストのタイムアウト（秒）。"
+
+msgid "Connect timeout"
+msgstr "接続タイムアウト"
+
+msgid "Upstream TCP connect timeout in seconds."
+msgstr "上流 TCP 接続のタイムアウト（秒）。"
+
+msgid "Log request body"
+msgstr "リクエスト本文を記録"
+
+msgid "Enable only when you accept the privacy and storage cost."
+msgstr "プライバシーと保存コストを許容できる場合のみ有効にしてください。"
+
+msgid "Backup frequency"
+msgstr "バックアップ頻度"
+
+msgid "Display and policy hint for operations."
+msgstr "運用時の表示とポリシーの目安です。"
+
+msgid "Daily"
+msgstr "毎日"
+
+msgid "Weekly"
+msgstr "毎週"
+
+msgid "Monthly"
+msgstr "毎月"
+
+msgid "HTTP Client Pools"
+msgstr "HTTP クライアントプール"
+
+msgid "Shared httpx pool settings. Saving here will recreate clients with the new limits."
+msgstr "共有 httpx プール設定です。保存すると新しい上限でクライアントを再生成します。"
+
+msgid "Max connections"
+msgstr "最大接続数"
+
+msgid "Global connection cap for shared upstream clients."
+msgstr "共有上流クライアント全体の接続上限です。"
+
+msgid "Max keepalive connections"
+msgstr "最大 keepalive 接続数"
+
+msgid "Reusable idle upstream connections kept in pool."
+msgstr "プール内に保持する再利用可能なアイドル上流接続数です。"
+
+msgid "Keepalive expiry"
+msgstr "keepalive 有効期限"
+
+msgid "Idle connection expiry in seconds."
+msgstr "アイドル接続の有効期限（秒）。"
+
+msgid "seconds"
+msgstr "秒"
+
+msgid "Runtime settings saved and hot-updated."
+msgstr "ランタイム設定を保存し、即時反映しました。"
+
+msgid "Failed to save runtime settings: %(error)s"
+msgstr "ランタイム設定の保存に失敗しました: %(error)s"
+
+msgid "Backup created: %(filename)s"
+msgstr "バックアップを作成しました: %(filename)s"
+
+msgid "Backup deleted."
+msgstr "バックアップを削除しました。"
+
+msgid "Backup not found."
+msgstr "バックアップが見つかりません。"
+
+msgid "Unsupported backup format."
+msgstr "未対応のバックアップ形式です。"
+
+msgid "Database restored successfully. Restart recommended."
+msgstr "データベースを復元しました。再起動を推奨します。"
+
+msgid "No file uploaded."
+msgstr "ファイルがアップロードされていません。"
+
+msgid "Uploaded: %(filename)s"
+msgstr "アップロード完了: %(filename)s"

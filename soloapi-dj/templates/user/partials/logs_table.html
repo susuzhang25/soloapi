@@ -7,8 +7,7 @@
                     <th>{% trans "Time" %}</th>
                     <th>{% trans "Provider" %}</th>
                     <th>{% trans "Model" %}</th>
-                    <th>{% trans "In" %}</th>
-                    <th>{% trans "Out" %}</th>
+                    <th>{% trans "Tokens" %}</th>
                     <th>{% trans "Cost" %}</th>
                     <th>{% trans "Latency" %}</th>
                     <th>{% trans "Status" %}</th>
@@ -20,8 +19,11 @@
                 <td class="text-xs text-gray-400">{{ log.created_at|date:"m-d H:i" }}</td>
                 <td class="text-xs">{{ log.provider.name|default:"-" }}</td>
                 <td class="font-mono text-xs">{{ log.model }}</td>
-                <td class="text-xs">{{ log.input_tokens }}</td>
-                <td class="text-xs">{{ log.output_tokens }}</td>
+                <td>
+                    <div class="text-xs whitespace-nowrap">{% trans "In" %}: {{ log.input_tokens }}</div>
+                    <div class="text-xs whitespace-nowrap">{% trans "Out" %}: {{ log.output_tokens }}</div>
+                    <div class="text-xs whitespace-nowrap text-gray-500">{% trans "Cache" %}: {{ log.cache_read_tokens|add:log.cache_creation_tokens }}</div>
+                </td>
                 <td class="font-mono text-xs">${{ log.total_cost_usd|floatformat:6 }}</td>
                 <td class="text-xs">{{ log.latency_ms|default:"-" }}ms</td>
                 <td>
@@ -29,20 +31,48 @@
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="8" class="text-center text-gray-400 py-8">{% trans "No request logs" %}</td></tr>
+            <tr><td colspan="7" class="text-center text-gray-400 py-8">{% trans "No request logs" %}</td></tr>
             {% endfor %}
             </tbody>
         </table>
     </div>
-    <div class="flex items-center justify-between mt-3 text-sm">
-        <span class="text-gray-500">{% trans "Page" %} {{ page }}</span>
-        <div class="flex gap-2">
+
+    {% if total_count and total_count > 0 %}
+    <div class="pagination">
+        <div class="pagination-info">
+            {% blocktrans with start=show_start end=show_end total=total_count %}Showing <strong>{{ start }}–{{ end }}</strong> of <strong>{{ total }}</strong>{% endblocktrans %}
+        </div>
+        <div class="pagination-pages">
             {% if has_prev %}
-            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"-1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">{% trans "Previous" %}</button>
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"-1" }}{% if search %}&search={{ search }}{% endif %}" hx-target="#logs-table" class="pagination-nav">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+            {% else %}
+            <span class="pagination-nav" style="opacity:.35;cursor:default">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            </span>
             {% endif %}
+
+            {% for pn in page_numbers %}
+            {% if pn == "..." %}
+            <span class="pagination-ellipsis">...</span>
+            {% elif pn == page %}
+            <span class="pagination-btn pagination-active">{{ pn }}</span>
+            {% else %}
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ pn }}{% if search %}&search={{ search }}{% endif %}" hx-target="#logs-table" class="pagination-btn">{{ pn }}</button>
+            {% endif %}
+            {% endfor %}
+
             {% if has_next %}
-            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"1" }}" hx-target="#logs-table" class="btn btn-secondary btn-sm">{% trans "Next" %}</button>
+            <button hx-get="{% url 'gateway:user_logs' %}?page={{ page|add:"1" }}{% if search %}&search={{ search }}{% endif %}" hx-target="#logs-table" class="pagination-nav">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            {% else %}
+            <span class="pagination-nav" style="opacity:.35;cursor:default">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </span>
             {% endif %}
         </div>
     </div>
+    {% endif %}
 </div>

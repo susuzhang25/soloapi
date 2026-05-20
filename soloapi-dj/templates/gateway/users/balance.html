@@ -4,25 +4,46 @@
 {% block content %}
 <div class="max-w-md mx-auto space-y-6">
     <div class="page-header">
-      <div class="page-title">{% trans "Adjust Balance" %}: {{ user_obj.username }}</div>
+        <div>
+            <div class="page-title">{% trans "Adjust Balance" %}: {{ user_obj.username }}</div>
+        </div>
+        <a href="{% url 'gateway:user_list' %}" class="btn btn-ghost">{% trans "Back" %}</a>
     </div>
-    <div class="card">
+
+    {% if form.non_field_errors %}
+    <div class="form-banner form-banner-error">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+        <div>{% for err in form.non_field_errors %}<div>{{ err }}</div>{% endfor %}</div>
+    </div>
+    {% endif %}
+
+    <div class="card" style="background:linear-gradient(135deg,#f0fdf4 0%,#ecfdf5 100%);border-color:#a7f3d0">
         <div class="text-sm text-gray-500">{% trans "Current Balance" %}</div>
-        <div class="text-2xl font-bold">${{ user_obj.balance|floatformat:2 }}</div>
+        <div class="text-2xl font-bold mt-1" style="color:#166534">${{ user_obj.balance|floatformat:2 }}</div>
     </div>
-    <form method="post" class="card space-y-4">
+
+    <form method="post" class="card">
         {% csrf_token %}
-        <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Amount (positive=add, negative=deduct)" %}</label>
-            {{ form.amount }}
+        <div class="form-section">
+            <div class="form-section-title">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                {% trans "Adjustment" %}
+            </div>
+            <div class="form-group">
+                <label class="form-label">{% trans "Amount" %}</label>
+                {{ form.amount }}
+                <span class="form-help">{% trans "Positive to add balance, negative to deduct" %}</span>
+                {% if form.amount.errors %}<ul class="form-error-list">{% for e in form.amount.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+            </div>
+            <div class="form-group">
+                <label class="form-label">{% trans "Description" %}</label>
+                {{ form.description }}
+                <span class="form-help">{% trans "Reason for this adjustment" %}</span>
+            </div>
         </div>
-        <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">{% trans "Description" %}</label>
-            {{ form.description }}
-        </div>
-        <div class="flex gap-3">
-            <button type="submit" class="btn-primary">{% trans "Apply" %}</button>
-            <a href="{% url 'gateway:user_list' %}" class="btn-secondary">Cancel</a>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">{% trans "Apply Adjustment" %}</button>
+            <a href="{% url 'gateway:user_list' %}" class="btn btn-secondary">{% trans "Cancel" %}</a>
         </div>
     </form>
 </div>

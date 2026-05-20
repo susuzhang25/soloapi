@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import uuid
+from dataclasses import dataclass
 from asgiref.sync import sync_to_async
 from decimal import Decimal
 from typing import AsyncGenerator, Optional
@@ -27,14 +29,52 @@ from django.views.decorators.http import require_GET
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
 from gateway.models import ApiKey, Provider, ProviderHealth, ProviderKey, RequestLog
+from gateway.services.account_state import AccountStateService
+from gateway.services.auth_state import AuthStateService
 from gateway.services.cost import CostService
 from gateway.services.health import HealthService
 from gateway.services.http_client import get_async_client
 from gateway.services.key_pool import KeyPool
-from gateway.services.metrics import MetricsService
 from gateway.services.model_mapping import ModelMappingService
+from gateway.services.provider_state import ProviderStateManager
+from gateway.services.quota_state import QuotaStateService
 
 GATEWAY = settings.GATEWAY_SETTINGS
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class AuthenticatedUserRef:
+    id: str | None
+    balance: Decimal | None = None
+
+
+@dataclass(slots=True)
+class AuthenticatedApiKeyRef:
+    pk: str
+    user: AuthenticatedUserRef | None
+
+
+@dataclass(slots=True)
+class UpstreamResult:
+    status_code: int
+    data: dict
+    headers: dict[str, str]
+
+    def __iter__(self):
+        yield self.status_code
+        yield self.data
+
+
+@dataclass(slots=True)
+class UpstreamErrorDecision:
+    action: str
+    last_error: str
+    cooldown_seconds: int = 0
+    key_error: str = ""
+    provider_error: str = ""
+    mark_provider_failed: bool = False
+    mark_provider_failed_on_exhausted: bool = False
 
 
 def _is_pool_key(key) -> bool:
@@ -53,73 +93,12 @@ def _key_error(key, error=""):
     if _is_pool_key(key):
         KeyPool.mark_error(key, error)
 
-# ── In-process caches ────────────────────────────────────────────────────────
-
-# Auth cache: 60s TTL
-_auth_cache: dict[str, tuple[Optional[ApiKey], float]] = {}
-_AUTH_CACHE_TTL = 60  # seconds
-
-# Provider selector cache: 30s TTL (model -> (providers list, timestamp))
-_provider_cache: dict[str, tuple[list, float]] = {}
-_PROVIDER_CACHE_TTL = 30  # seconds
-
-# Quota check cache: 5 min TTL (provider_id -> (is_over_quota, timestamp))
-_quota_cache: dict[str, tuple[bool, float]] = {}
-_QUOTA_CACHE_TTL = 300  # 5 minutes
-
-
 def _is_provider_over_quota(provider: Provider) -> bool:
-    """Return True if provider has exceeded its daily or monthly USD spend limit.
-
-    Results are cached for 5 minutes to avoid per-request aggregation queries.
-    """
-    if not provider.limit_daily_usd and not provider.limit_monthly_usd:
-        return False
-
-    cache_key = str(provider.id)
-    now = time.monotonic()
-    cached = _quota_cache.get(cache_key)
-    if cached is not None:
-        over, cached_at = cached
-        if now - cached_at < _QUOTA_CACHE_TTL:
-            return over
-
-    now_dt = timezone.now()
-
-    if provider.limit_daily_usd:
-        day_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        daily_spend = (
-            RequestLog.objects.filter(
-                provider=provider,
-                created_at__gte=day_start,
-                status_code__lt=500,
-            ).aggregate(total=Sum("total_cost_usd"))["total"]
-            or Decimal("0")
-        )
-        if daily_spend >= provider.limit_daily_usd:
-            _quota_cache[cache_key] = (True, now)
-            return True
-
-    if provider.limit_monthly_usd:
-        month_start = now_dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        monthly_spend = (
-            RequestLog.objects.filter(
-                provider=provider,
-                created_at__gte=month_start,
-                status_code__lt=500,
-            ).aggregate(total=Sum("total_cost_usd"))["total"]
-            or Decimal("0")
-        )
-        if monthly_spend >= provider.limit_monthly_usd:
-            _quota_cache[cache_key] = (True, now)
-            return True
-
-    _quota_cache[cache_key] = (False, now)
-    return False
+    return QuotaStateService.is_over_quota(provider)
 
 
 def _authenticate(request) -> tuple[Optional[ApiKey], Optional[JsonResponse]]:
-    """Verify the bearer / x-api-key token.  Results are cached for 60 s."""
+    """Verify the bearer / x-api-key token using shared auth state."""
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
@@ -135,54 +114,55 @@ def _authenticate(request) -> tuple[Optional[ApiKey], Optional[JsonResponse]]:
         )
 
     key_hash = hashlib.sha256(token.encode()).hexdigest()
-    now = time.monotonic()
 
-    cached = _auth_cache.get(key_hash)
+    cached = AuthStateService.get(key_hash)
     if cached is not None:
-        api_key, cached_at = cached
-        if now - cached_at < _AUTH_CACHE_TTL:
-            if api_key is None:
-                return None, JsonResponse(
-                    {"error": {"type": "auth_error", "message": "Invalid API key"}},
-                    status=401,
-                )
-            return api_key, None
+        if not cached.get("valid", False):
+            return None, JsonResponse(
+                {"error": {"type": "auth_error", "message": "Invalid API key"}},
+                status=401,
+            )
+        return AuthenticatedApiKeyRef(
+            pk=cached["api_key_id"],
+            user=AuthenticatedUserRef(id=cached.get("user_id")),
+        ), None
 
     try:
         api_key = ApiKey.objects.select_related("user").get(
             key_hash=key_hash, is_active=True
         )
-        _auth_cache[key_hash] = (api_key, now)
-        return api_key, None
+        AuthStateService.set_valid(
+            key_hash,
+            api_key_id=str(api_key.pk),
+            user_id=str(api_key.user_id) if api_key.user_id else None,
+        )
+        return AuthenticatedApiKeyRef(
+            pk=str(api_key.pk),
+            user=AuthenticatedUserRef(
+                id=str(api_key.user_id) if api_key.user_id else None,
+                balance=api_key.user.balance if api_key.user else None,
+            ),
+        ), None
     except ApiKey.DoesNotExist:
-        _auth_cache[key_hash] = (None, now)
+        AuthStateService.set_invalid(key_hash)
         return None, JsonResponse(
             {"error": {"type": "auth_error", "message": "Invalid API key"}}, status=401
         )
 
 
 def _invalidate_auth_cache(key_hash: str) -> None:
-    _auth_cache.pop(key_hash, None)
+    AuthStateService.invalidate(key_hash)
 
 
 def invalidate_auth_cache(key_hash: str | None = None) -> None:
-    if key_hash is None:
-        _auth_cache.clear()
-        return
-    _invalidate_auth_cache(key_hash)
+    if key_hash is not None:
+        _invalidate_auth_cache(key_hash)
 
 
 def invalidate_provider_caches(provider_id: str | None = None) -> None:
-    if provider_id is None:
-        _provider_cache.clear()
-        _quota_cache.clear()
-        return
-
-    _quota_cache.pop(provider_id, None)
-    for model, cached in list(_provider_cache.items()):
-        providers, _cached_at = cached
-        if any(str(provider.id) == provider_id for provider in providers):
-            _provider_cache.pop(model, None)
+    ProviderStateManager.invalidate(provider_id)
+    if provider_id is not None:
+        QuotaStateService.invalidate(provider_id)
 
 
 # ── Provider selection with circuit-breaker ───────────────────────────────────
@@ -190,29 +170,227 @@ def invalidate_provider_caches(provider_id: str | None = None) -> None:
 
 def _select_providers(model: str) -> list[Provider]:
     """Return enabled providers that support *model*, skipping open circuits and over-quota ones."""
-    # Collect provider IDs whose circuit breaker is open
-    open_circuit_ids = set(
-        ProviderHealth.objects.filter(is_healthy=False).values_list(
-            "provider_id", flat=True
-        )
-    )
-
-    # SQLite doesn't support JSONField __contains, so filter in Python
-    candidates = list(
-        Provider.objects.filter(is_enabled=True)
-        .exclude(id__in=open_circuit_ids)
-        .order_by("-weight", "sort_index")
-    )
+    ProviderStateManager.configure(max(1, int(GATEWAY.get("provider_cache_ttl", 30))))
+    candidates = list(ProviderStateManager.get_enabled_providers())
+    candidates = [p for p in candidates if not getattr(getattr(p, "health", None), "is_healthy", True) is False]
     # Skip providers that have exceeded their daily/monthly spend limits
     candidates = [p for p in candidates if not _is_provider_over_quota(p)]
 
     providers = [p for p in candidates if model in (p.supported_models or [])]
 
-    # Fallback: if no model-specific match, use all candidates
+    # Legacy fallback only applies to generic providers that do not declare any
+    # supported_models. Do not route to unrelated providers when a model-specific
+    # provider is unavailable or unhealthy.
     if not providers:
-        providers = candidates
+        providers = [p for p in candidates if not (p.supported_models or [])]
 
     return providers
+
+
+def _has_configured_provider(model: str) -> bool:
+    """Return True when any enabled provider explicitly declares support for model."""
+    return any(
+        model in (provider.supported_models or [])
+        for provider in ProviderStateManager.get_enabled_providers()
+    )
+
+
+def _retry_after_seconds(result, default: int) -> int:
+    headers = getattr(result, "headers", {}) or {}
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return default
+
+
+def _retry_after_from_headers(headers: dict[str, str] | None, default: int) -> int:
+    raw_headers = headers or {}
+    raw = raw_headers.get("Retry-After") or raw_headers.get("retry-after")
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _extract_error_message(payload: object) -> str:
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            for key in ("message", "detail", "type", "code"):
+                value = error.get(key)
+                if value:
+                    return str(value)[:200]
+        if isinstance(error, str) and error:
+            return error[:200]
+        for key in ("message", "detail", "error_message"):
+            value = payload.get(key)
+            if value:
+                return str(value)[:200]
+        try:
+            return json.dumps(payload, ensure_ascii=True)[:200]
+        except Exception:
+            return ""
+
+    if isinstance(payload, bytes):
+        try:
+            return payload.decode("utf-8", errors="ignore")[:200]
+        except Exception:
+            return ""
+
+    if payload is None:
+        return ""
+    return str(payload)[:200]
+
+
+def _classify_upstream_error(
+    status_code: int,
+    payload: object = None,
+    *,
+    retry_after: int | None = None,
+) -> UpstreamErrorDecision:
+    detail = _extract_error_message(payload)
+    detail_lower = detail.lower()
+
+    if status_code in (401, 403):
+        return UpstreamErrorDecision(
+            action="retry_next_key",
+            last_error=f"Auth error: {status_code}",
+            cooldown_seconds=600,
+            key_error=detail or f"Auth {status_code}",
+        )
+
+    if status_code == 429:
+        return UpstreamErrorDecision(
+            action="retry_next_key",
+            last_error="Rate limited (429)",
+            cooldown_seconds=retry_after or 30,
+            key_error=detail or "Rate limited (429)",
+        )
+
+    if status_code == 404:
+        return UpstreamErrorDecision(
+            action="skip_provider",
+            last_error="Not found (404)",
+            cooldown_seconds=60,
+            key_error=detail or "Not found (404)",
+            provider_error=detail or "Not found (404)",
+            mark_provider_failed=True,
+        )
+
+    if status_code >= 500:
+        if "insufficient_quota" in detail_lower or "quota exceeded" in detail_lower:
+            return UpstreamErrorDecision(
+                action="retry_next_key",
+                last_error="Provider key quota exhausted",
+                cooldown_seconds=3600,
+                key_error=detail or f"Provider error: {status_code}",
+            )
+
+        if "rate_limit" in detail_lower or "rate limit" in detail_lower:
+            return UpstreamErrorDecision(
+                action="retry_next_key",
+                last_error="Provider rate limited",
+                cooldown_seconds=retry_after or 120,
+                key_error=detail or f"Provider error: {status_code}",
+            )
+
+        return UpstreamErrorDecision(
+            action="retry_next_key",
+            last_error=f"Provider error: {status_code}",
+            cooldown_seconds=60,
+            key_error=detail or f"Provider error: {status_code}",
+            provider_error=detail or f"Provider error: {status_code}",
+            mark_provider_failed_on_exhausted=True,
+        )
+
+    return UpstreamErrorDecision(
+        action="skip_provider",
+        last_error=detail or f"Upstream error: {status_code}",
+        key_error=detail or f"Upstream error: {status_code}",
+    )
+
+
+def _extract_usage_tokens(payload: dict, protocol: str) -> tuple[int, int, int, int]:
+    if protocol == "gemini":
+        usage = payload.get("usageMetadata") or {}
+        prompt_tokens = _safe_int(usage.get("promptTokenCount", 0))
+        output_tokens = _safe_int(usage.get("candidatesTokenCount", 0))
+        cache_read_tokens = _safe_int(usage.get("cachedContentTokenCount", 0))
+        input_tokens = max(0, prompt_tokens - cache_read_tokens)
+        return input_tokens, output_tokens, cache_read_tokens, 0
+
+    usage = payload.get("usage") or {}
+    if protocol == "anthropic":
+        input_tokens = _safe_int(usage.get("input_tokens", usage.get("prompt_tokens", 0)))
+        output_tokens = _safe_int(usage.get("output_tokens", usage.get("completion_tokens", 0)))
+        cache_read_tokens = _safe_int(
+            usage.get("cache_read_input_tokens", usage.get("cache_read_tokens", 0))
+        )
+        cache_creation_tokens = _safe_int(
+            usage.get("cache_creation_input_tokens", usage.get("cache_creation_tokens", 0))
+        )
+        return input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+
+    prompt_tokens = _safe_int(usage.get("prompt_tokens", usage.get("input_tokens", 0)))
+    output_tokens = _safe_int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
+    token_details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+    cache_read_tokens = _safe_int(
+        token_details.get("cached_tokens", usage.get("cache_read_input_tokens", 0))
+    )
+    cache_creation_tokens = _safe_int(
+        token_details.get("cache_creation_tokens", usage.get("cache_creation_input_tokens", 0))
+    )
+    input_tokens = max(0, prompt_tokens - cache_read_tokens - cache_creation_tokens)
+    return input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+
+
+def _attach_request_id(response: JsonResponse | StreamingHttpResponse, request_id: str):
+    response["X-Request-Id"] = request_id
+    return response
+
+
+def _trace_id_from_request(request, fallback: str) -> str:
+    return getattr(request, "trace_id", "") or fallback
+
+
+def _emit_request_trace(
+    *,
+    trace_id: str,
+    request_id: str,
+    model: str,
+    protocol: str,
+    provider_name: str,
+    status_code: int,
+    auth_ms: int,
+    select_ms: int,
+    upstream_ms: int,
+    total_ms: int,
+) -> None:
+    logger.info(
+        "gateway_request trace_id=%s request_id=%s model=%s protocol=%s provider=%s status=%s auth_ms=%s select_ms=%s upstream_ms=%s total_ms=%s",
+        trace_id,
+        request_id,
+        model,
+        protocol,
+        provider_name,
+        status_code,
+        auth_ms,
+        select_ms,
+        upstream_ms,
+        total_ms,
+    )
 
 
 # ── URL / header helpers ──────────────────────────────────────────────────────
@@ -310,7 +488,7 @@ async def _post_json(
     headers: dict,
     body: dict,
     timeout: int,
-) -> tuple[int, dict]:
+) -> UpstreamResult:
     """POST JSON and return (status_code, response_dict)."""
     client = get_async_client(protocol="json", timeout=timeout)
     resp = await client.post(url, json=body, headers=headers)
@@ -318,7 +496,7 @@ async def _post_json(
         data = resp.json()
     except Exception:
         data = {"error": {"message": resp.text[:500]}}
-    return resp.status_code, data
+    return UpstreamResult(resp.status_code, data, dict(resp.headers))
 
 
 async def _stream_upstream(
@@ -346,9 +524,9 @@ async def _stream_upstream(
 
 def _extract_usage_from_sse(
     lines: list[str], protocol: str
-) -> tuple[int, int]:
-    """Best-effort extraction of (input_tokens, output_tokens) from SSE lines."""
-    input_tokens = output_tokens = 0
+) -> tuple[int, int, int, int]:
+    """Best-effort extraction of usage tokens from SSE lines."""
+    input_tokens = output_tokens = cache_read_tokens = cache_creation_tokens = 0
     for line in lines:
         if not line.startswith("data: "):
             continue
@@ -360,21 +538,20 @@ def _extract_usage_from_sse(
         except json.JSONDecodeError:
             continue
 
-        if protocol == "openai":
-            usage = obj.get("usage") or {}
-            if usage:
-                input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", input_tokens))
-                output_tokens = usage.get("completion_tokens", usage.get("output_tokens", output_tokens))
+        if protocol == "anthropic" and obj.get("type") == "message_start":
+            usage_payload = {"usage": (obj.get("message") or {}).get("usage") or {}}
+        else:
+            usage_payload = obj
 
-        elif protocol == "anthropic":
-            if obj.get("type") == "message_start":
-                u = (obj.get("message") or {}).get("usage") or {}
-                input_tokens = u.get("input_tokens", input_tokens)
-            elif obj.get("type") == "message_delta":
-                u = obj.get("usage") or {}
-                output_tokens = u.get("output_tokens", output_tokens)
+        cur_input, cur_output, cur_cache_read, cur_cache_creation = _extract_usage_tokens(
+            usage_payload, protocol
+        )
+        input_tokens = cur_input or input_tokens
+        output_tokens = cur_output or output_tokens
+        cache_read_tokens = cur_cache_read or cache_read_tokens
+        cache_creation_tokens = cur_cache_creation or cache_creation_tokens
 
-    return input_tokens, output_tokens
+    return input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
 
 
 # ── Balance / billing helpers ─────────────────────────────────────────────────
@@ -385,7 +562,12 @@ def _check_balance(api_key: Optional[ApiKey]) -> Optional[JsonResponse]:
     user = getattr(api_key, "user", None)
     if user is None:
         return None
-    if user.balance <= Decimal("0"):
+    balance = getattr(user, "balance", None)
+    if balance is None and getattr(user, "id", None):
+        balance = AccountStateService.get_balance(user.id)
+    if balance is None:
+        return None
+    if balance <= Decimal("0"):
         return JsonResponse(
             {"error": {"type": "insufficient_balance", "message": "Insufficient balance"}},
             status=402,
@@ -401,8 +583,11 @@ async def _record_and_bill(
     model: str,
     provider_model: str,
     app_type: str,
+    trace_id: str = "",
     input_tokens: int,
     output_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
     latency_ms: int,
     status_code: int,
     is_streaming: bool,
@@ -411,27 +596,45 @@ async def _record_and_bill(
 ) -> None:
     """Enqueue billing via Django's async task backend integration."""
     from gateway.tasks import record_and_bill as _billing_task
+    from gateway.tasks import process_record_and_bill
 
     provider_id = str(provider.id) if provider else None
     api_key_id = str(api_key.pk) if api_key else None
 
-    await _billing_task.aenqueue(
-        **dict(
-            request_id=request_id,
-            provider_id=provider_id,
-            api_key_id=api_key_id,
-            model=model,
-            provider_model=provider_model,
-            app_type=app_type,
+    if provider_id:
+        costs = await sync_to_async(CostService.calculate, thread_sensitive=True)(
+            model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            latency_ms=latency_ms,
-            status_code=status_code,
-            is_streaming=is_streaming,
-            client_ip=client_ip,
-            error_message=error_message,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            multiplier=provider.cost_multiplier,
         )
+        QuotaStateService.record_usage(provider_id, costs["total_cost_usd"])
+
+    payload = dict(
+        request_id=request_id,
+        provider_id=provider_id,
+        api_key_id=api_key_id,
+        model=model,
+        provider_model=provider_model,
+        app_type=app_type,
+        trace_id=trace_id,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        latency_ms=latency_ms,
+        status_code=status_code,
+        is_streaming=is_streaming,
+        client_ip=client_ip,
+        error_message=error_message,
     )
+
+    try:
+        await _billing_task.aenqueue(**payload)
+    except Exception:
+        await sync_to_async(process_record_and_bill, thread_sensitive=True)(**payload)
 
 
 # ── Streaming response wrapper ────────────────────────────────────────────────
@@ -446,6 +649,7 @@ async def _stream_with_failover(
     api_key: Optional[ApiKey],
     app_type: str,
     request_id: str,
+    trace_id: str = "",
     start: float,
     client_ip: str,
     max_attempts: int,
@@ -470,7 +674,7 @@ async def _stream_with_failover(
 
         for key_attempt in range(max_key_attempts):
             # Acquire key: pool round-robin first, fall back to provider.api_key
-            key = await sync_to_async(KeyPool.get_key, thread_sensitive=True)(str(provider.id))
+            key = await sync_to_async(KeyPool.get_key, thread_sensitive=False)(str(provider.id))
             if not key:
                 if key_attempt == 0 and provider.api_key:
                     key = provider  # single inline-key fallback
@@ -484,7 +688,7 @@ async def _stream_with_failover(
 
             headers = _build_headers(provider, key, effective_protocol)
             provider_model = await sync_to_async(
-                ModelMappingService.resolve, thread_sensitive=True
+                ModelMappingService.resolve, thread_sensitive=False
             )(model, str(provider.id))
             if needs_bridge and client_protocol == "anthropic" and effective_protocol == "openai":
                 send_body = AnthropicAdapter.to_openai({**body, "model": provider_model})
@@ -499,85 +703,87 @@ async def _stream_with_failover(
                     streaming=True,
                 )
                 async with client.stream("POST", url, json=send_body, headers=headers) as resp:
-                        # ── Pre-first-byte validation ──────────────────────
-                        if resp.status_code >= 400:
-                            sc = resp.status_code
-                            last_error = f"HTTP {sc}"
-                            if sc in (401, 403):
-                                await sync_to_async(_key_cooldown)(key, 600)
-                                await sync_to_async(_key_error)(key, f"Auth {sc}")
-                                # Key-level error – try next key for this provider
-                            elif sc == 429:
-                                await sync_to_async(_key_cooldown)(key, 30)
-                                # Rate-limited – try next key
-                            elif sc == 404:
-                                await sync_to_async(_key_cooldown)(key, 60)
-                                last_error = "Not found (404)"
-                                await sync_to_async(HealthService.record_failure)(
-                                    str(provider.id), last_error
-                                )
-                                break  # config error – skip remaining keys for this provider
-                            else:
-                                # 5xx or other – provider-level issue
-                                await sync_to_async(_key_cooldown)(key, 60)
-                                await sync_to_async(HealthService.record_failure)(
-                                    str(provider.id), last_error
-                                )
-                                break  # skip remaining keys for this provider
-                            continue  # try next key
-
-                        # ── First byte OK: commit to this stream ───────────
-                        committed = True
-                        await sync_to_async(_key_success)(key)
-                        latency = int((time.monotonic() - start) * 1000)
-                        await sync_to_async(HealthService.record_success)(
-                            str(provider.id), latency
+                    # ── Pre-first-byte validation ──────────────────────
+                    if resp.status_code >= 400:
+                        error_body = await resp.aread()
+                        decision = _classify_upstream_error(
+                            resp.status_code,
+                            error_body,
+                            retry_after=_retry_after_from_headers(dict(resp.headers), 30),
                         )
+                        last_error = decision.last_error
+                        if decision.cooldown_seconds > 0:
+                            await sync_to_async(_key_cooldown)(key, decision.cooldown_seconds)
+                        if decision.key_error:
+                            await sync_to_async(_key_error)(key, decision.key_error)
+                        if decision.mark_provider_failed:
+                            await sync_to_async(HealthService.record_failure)(
+                                str(provider.id), decision.provider_error or decision.last_error
+                            )
+                        if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
+                            await sync_to_async(HealthService.record_failure)(
+                                str(provider.id), decision.provider_error or decision.last_error
+                            )
+                            break
+                        if decision.action == "skip_provider":
+                            break
+                        continue
 
-                        stream_ok = True
-                        stream_error = ""
-                        try:
-                            if needs_bridge and client_protocol == "anthropic" and effective_protocol == "openai":
-                                # Bridge: collect raw OpenAI SSE lines, convert to Anthropic SSE
-                                async def _raw_lines():
-                                    async for line in resp.aiter_lines():
-                                        if line:
-                                            collected_lines.append(line)
-                                            yield line
-                                async for evt in AnthropicAdapter.stream_from_openai(
-                                    _raw_lines(), model=model, message_id=request_id
-                                ):
-                                    yield evt.encode()
-                            else:
+                    # ── First byte OK: commit to this stream ───────────
+                    committed = True
+                    await sync_to_async(_key_success)(key)
+                    latency = int((time.monotonic() - start) * 1000)
+                    await sync_to_async(HealthService.record_success)(
+                        str(provider.id), latency
+                    )
+
+                    stream_ok = True
+                    stream_error = ""
+                    try:
+                        if needs_bridge and client_protocol == "anthropic" and effective_protocol == "openai":
+                            # Bridge: collect raw OpenAI SSE lines, convert to Anthropic SSE
+                            async def _raw_lines():
                                 async for line in resp.aiter_lines():
                                     if line:
                                         collected_lines.append(line)
-                                        yield (line + "\n\n").encode()
-                        except Exception as exc:
-                            stream_ok = False
-                            stream_error = str(exc)[:200]
-                        finally:
-                            # Always record billing for what was received
-                            input_tokens, output_tokens = _extract_usage_from_sse(
-                                collected_lines, effective_protocol
-                            )
-                            latency_ms = int((time.monotonic() - start) * 1000)
-                            await _record_and_bill(
-                                request_id=request_id,
-                                provider=provider,
-                                api_key=api_key,
-                                model=model,
-                                provider_model=provider_model,
-                                app_type=app_type,
-                                input_tokens=input_tokens,
-                                output_tokens=output_tokens,
-                                latency_ms=latency_ms,
-                                status_code=200 if stream_ok else 502,
-                                is_streaming=True,
-                                client_ip=client_ip,
-                                error_message=stream_error,
-                            )
-                        return  # Stream done (success or mid-flight error) – exit generator
+                                        yield line
+                            async for evt in AnthropicAdapter.stream_from_openai(
+                                _raw_lines(), model=model, message_id=request_id
+                            ):
+                                yield evt.encode()
+                        else:
+                            async for line in resp.aiter_lines():
+                                if line:
+                                    collected_lines.append(line)
+                                    yield (line + "\n\n").encode()
+                    except Exception as exc:
+                        stream_ok = False
+                        stream_error = str(exc)[:200]
+                    finally:
+                        # Always record billing for what was received
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_from_sse(
+                            collected_lines, effective_protocol
+                        )
+                        latency_ms = int((time.monotonic() - start) * 1000)
+                        await _record_and_bill(
+                            request_id=request_id,
+                            provider=provider,
+                            api_key=api_key,
+                            model=model,
+                            provider_model=provider_model,
+                            app_type=app_type,
+                                trace_id=trace_id,
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
+                            cache_read_tokens=cache_read_tokens,
+                            cache_creation_tokens=cache_creation_tokens,
+                            latency_ms=latency_ms,
+                            status_code=200 if stream_ok else 502,
+                            is_streaming=True,
+                            client_ip=client_ip,
+                            error_message=stream_error,
+                        )
+                    return  # Stream done (success or mid-flight error) – exit generator
 
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
@@ -615,20 +821,36 @@ async def _dispatch(
     request_id: str,
 ) -> JsonResponse | StreamingHttpResponse:
     """Authenticate, check balance, then attempt providers with key failover."""
-    api_key, err = await sync_to_async(_authenticate, thread_sensitive=True)(request)
+    request_started = time.monotonic()
+    trace_id = _trace_id_from_request(request, request_id)
+    auth_started = request_started
+    api_key, err = await sync_to_async(_authenticate, thread_sensitive=False)(request)
+    auth_ms = int((time.monotonic() - auth_started) * 1000)
     if err:
-        return err
+        return _attach_request_id(err, request_id)
 
-    balance_err = await sync_to_async(_check_balance, thread_sensitive=True)(api_key)
+    balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key)
     if balance_err:
-        return balance_err
+        return _attach_request_id(balance_err, request_id)
 
-    providers = await sync_to_async(_select_providers, thread_sensitive=True)(model)
+    select_started = time.monotonic()
+    providers = await sync_to_async(_select_providers, thread_sensitive=False)(model)
+    select_ms = int((time.monotonic() - select_started) * 1000)
     if not providers:
-        return JsonResponse(
+        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(model):
+            return _attach_request_id(JsonResponse(
+                {
+                    "error": {
+                        "type": "provider_unavailable",
+                        "message": f"No available provider for model: {model}",
+                    }
+                },
+                status=503,
+            ), request_id)
+        return _attach_request_id(JsonResponse(
             {"error": {"type": "model_not_found", "message": f"No provider for model: {model}"}},
             status=404,
-        )
+        ), request_id)
 
     max_attempts = GATEWAY.get("max_provider_attempts", 4)
     max_key_attempts = GATEWAY.get("max_key_attempts_per_provider", 3)
@@ -648,6 +870,7 @@ async def _dispatch(
             api_key=api_key,
             app_type=app_type,
             request_id=request_id,
+            trace_id=trace_id,
             start=start,
             client_ip=client_ip,
             max_attempts=max_attempts,
@@ -672,7 +895,7 @@ async def _dispatch(
 
         for key_attempt in range(max_key_attempts):
             # Acquire key
-            key = await sync_to_async(KeyPool.get_key, thread_sensitive=True)(str(provider.id))
+            key = await sync_to_async(KeyPool.get_key, thread_sensitive=False)(str(provider.id))
             if not key:
                 if key_attempt == 0 and provider.api_key:
                     key = provider  # single inline-key fallback
@@ -686,7 +909,7 @@ async def _dispatch(
 
             headers = _build_headers(provider, key, effective_protocol)
             provider_model = await sync_to_async(
-                ModelMappingService.resolve, thread_sensitive=True
+                ModelMappingService.resolve, thread_sensitive=False
             )(model, str(provider.id))
             if needs_bridge and protocol == "anthropic" and effective_protocol == "openai":
                 send_body = AnthropicAdapter.to_openai({**body, "model": provider_model})
@@ -694,40 +917,44 @@ async def _dispatch(
                 send_body = {**body, "model": provider_model}
 
             try:
-                status_code, resp_data = await _post_json(url, headers, send_body, timeout)
+                upstream_started = time.monotonic()
+                result = await _post_json(url, headers, send_body, timeout)
+                status_code, resp_data = result
                 latency = int((time.monotonic() - start) * 1000)
+                upstream_ms = int((time.monotonic() - upstream_started) * 1000)
 
-                if status_code >= 500:
-                    last_error = f"Provider error: {status_code}"
-                    await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
-                    await sync_to_async(_key_cooldown)(key, 60)
-                    break  # 5xx is provider-level – skip remaining keys
-
-                if status_code in (401, 403):
-                    last_error = f"Auth error: {status_code}"
-                    await sync_to_async(_key_cooldown)(key, 600)
-                    await sync_to_async(_key_error)(key, last_error)
-                    continue  # try next key for this provider
-
-                if status_code == 429:
-                    last_error = "Rate limited (429)"
-                    await sync_to_async(_key_cooldown)(key, 30)
-                    continue  # try next key
-
-                if status_code == 404:
-                    last_error = "Not found (404)"
-                    await sync_to_async(_key_cooldown)(key, 60)
-                    await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
-                    break  # config error – skip remaining keys
+                if status_code >= 400:
+                    decision = _classify_upstream_error(
+                        status_code,
+                        resp_data,
+                        retry_after=_retry_after_seconds(result, 30),
+                    )
+                    last_error = decision.last_error
+                    if decision.cooldown_seconds > 0:
+                        await sync_to_async(_key_cooldown)(key, decision.cooldown_seconds)
+                    if decision.key_error:
+                        await sync_to_async(_key_error)(key, decision.key_error)
+                    if decision.mark_provider_failed:
+                        await sync_to_async(HealthService.record_failure)(
+                            str(provider.id), decision.provider_error or decision.last_error
+                        )
+                    if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
+                        await sync_to_async(HealthService.record_failure)(
+                            str(provider.id), decision.provider_error or decision.last_error
+                        )
+                        break
+                    if decision.action == "skip_provider":
+                        break
+                    continue
 
                 # 2xx / 3xx → success
                 provider_succeeded = True
                 await sync_to_async(_key_success)(key)
                 await sync_to_async(HealthService.record_success)(str(provider.id), latency)
 
-                usage = resp_data.get("usage") or {}
-                input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", 0))
-                output_tokens = usage.get("completion_tokens", usage.get("output_tokens", 0))
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_tokens(
+                    resp_data, effective_protocol
+                )
 
                 await _record_and_bill(
                     request_id=request_id,
@@ -736,8 +963,11 @@ async def _dispatch(
                     model=model,
                     provider_model=provider_model,
                     app_type=app_type,
+                    trace_id=trace_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    cache_read_tokens=cache_read_tokens,
+                    cache_creation_tokens=cache_creation_tokens,
                     latency_ms=latency,
                     status_code=status_code,
                     is_streaming=False,
@@ -745,27 +975,58 @@ async def _dispatch(
                 )
                 if needs_bridge and protocol == "anthropic" and effective_protocol == "openai":
                     resp_data = AnthropicAdapter.from_openai(resp_data)
-                return JsonResponse(resp_data, status=status_code, safe=False)
+                response = JsonResponse(resp_data, status=status_code, safe=False)
+                _emit_request_trace(
+                    trace_id=trace_id,
+                    request_id=request_id,
+                    model=model,
+                    protocol=protocol,
+                    provider_name=provider.name,
+                    status_code=status_code,
+                    auth_ms=auth_ms,
+                    select_ms=select_ms,
+                    upstream_ms=upstream_ms,
+                    total_ms=int((time.monotonic() - request_started) * 1000),
+                )
+                return _attach_request_id(response, request_id)
 
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
-                await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
                 await sync_to_async(_key_cooldown)(key, 60)
-                # Timeout is provider-level – skip remaining keys
-                break
+                await sync_to_async(_key_error)(key, "timeout")
+                if key_attempt + 1 >= max_key_attempts:
+                    await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
+                    break
+                continue
             except Exception as exc:
                 last_error = str(exc)[:200]
-                await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
-                break
+                await sync_to_async(_key_error)(key, last_error)
+                if key_attempt + 1 >= max_key_attempts:
+                    await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
+                    break
+                continue
 
         # All keys for this provider exhausted; if no success, update CB one final time
         # (ensures CB state is updated even when errors were purely key-level, e.g. all 401s)
         if not provider_succeeded and tried_key_ids:
             await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
 
-    return JsonResponse(
+    response = JsonResponse(
         {"error": {"type": "upstream_error", "message": last_error}}, status=503
     )
+    _emit_request_trace(
+        trace_id=trace_id,
+        request_id=request_id,
+        model=model,
+        protocol=protocol,
+        provider_name="",
+        status_code=503,
+        auth_ms=auth_ms,
+        select_ms=select_ms,
+        upstream_ms=0,
+        total_ms=int((time.monotonic() - request_started) * 1000),
+    )
+    return _attach_request_id(response, request_id)
 
 
 # ── Public endpoint views ─────────────────────────────────────────────────────
@@ -889,27 +1150,43 @@ async def gemini_generate(request, model: str):
             {"error": {"type": "invalid_request", "message": "Invalid JSON"}}, status=400
         )
 
-    api_key, err = await sync_to_async(_authenticate, thread_sensitive=True)(request)
+    request_started = time.monotonic()
+    request_id = f"gem-{uuid.uuid4().hex[:24]}"
+    trace_id = _trace_id_from_request(request, request_id)
+    auth_started = request_started
+    api_key, err = await sync_to_async(_authenticate, thread_sensitive=False)(request)
+    auth_ms = int((time.monotonic() - auth_started) * 1000)
     if err:
-        return err
+        return _attach_request_id(err, request_id)
 
-    balance_err = await sync_to_async(_check_balance, thread_sensitive=True)(api_key)
+    balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key)
     if balance_err:
-        return balance_err
+        return _attach_request_id(balance_err, request_id)
 
-    providers = await sync_to_async(_select_providers, thread_sensitive=True)(model)
+    select_started = time.monotonic()
+    providers = await sync_to_async(_select_providers, thread_sensitive=False)(model)
+    select_ms = int((time.monotonic() - select_started) * 1000)
     if not providers:
-        return JsonResponse(
+        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(model):
+            return _attach_request_id(JsonResponse(
+                {
+                    "error": {
+                        "type": "provider_unavailable",
+                        "message": f"No available provider for model: {model}",
+                    }
+                },
+                status=503,
+            ), request_id)
+        return _attach_request_id(JsonResponse(
             {"error": {"type": "model_not_found", "message": f"No provider for model: {model}"}},
             status=404,
-        )
+        ), request_id)
 
     max_attempts = GATEWAY.get("max_provider_attempts", 4)
     max_key_attempts = GATEWAY.get("max_key_attempts_per_provider", 3)
     timeout = GATEWAY.get("request_timeout", 120)
     start = time.monotonic()
     client_ip = request.META.get("REMOTE_ADDR", "")
-    request_id = f"gem-{uuid.uuid4().hex[:24]}"
     last_error = "All providers failed"
 
     for provider in providers[:max_attempts]:
@@ -918,7 +1195,7 @@ async def gemini_generate(request, model: str):
             continue
 
         # Try provider key pool first, fall back to provider.api_key
-        pool_key = await sync_to_async(KeyPool.get_key, thread_sensitive=True)(str(provider.id))
+        pool_key = await sync_to_async(KeyPool.get_key, thread_sensitive=False)(str(provider.id))
         if pool_key:
             key = pool_key
             key_attempts = max_key_attempts
@@ -930,28 +1207,33 @@ async def gemini_generate(request, model: str):
 
         for _ in range(key_attempts):
             if pool_key:
-                key = await sync_to_async(KeyPool.get_key, thread_sensitive=True)(str(provider.id))
+                key = await sync_to_async(KeyPool.get_key, thread_sensitive=False)(str(provider.id))
                 if not key:
                     break
 
             url = f"{base}/v1beta/models/{model}:generateContent?key={key.api_key}"
             try:
-                status_code, resp_data = await _post_json(
+                upstream_started = time.monotonic()
+                result = await _post_json(
                     url, {"Content-Type": "application/json"}, body, timeout
                 )
+                status_code, resp_data = result
                 latency = int((time.monotonic() - start) * 1000)
+                upstream_ms = int((time.monotonic() - upstream_started) * 1000)
 
                 if status_code >= 400:
-                    await sync_to_async(_key_cooldown)(key, 60)
+                    cooldown_seconds = 60 if status_code != 429 else _retry_after_seconds(result, 30)
+                    await sync_to_async(_key_cooldown)(key, cooldown_seconds)
                     last_error = f"Provider error: {status_code}"
+                    await sync_to_async(_key_error)(key, last_error)
                     continue
 
                 await sync_to_async(_key_success)(key)
                 await sync_to_async(HealthService.record_success)(str(provider.id), latency)
 
-                usage_meta = (resp_data.get("usageMetadata") or {})
-                input_tokens = usage_meta.get("promptTokenCount", 0)
-                output_tokens = usage_meta.get("candidatesTokenCount", 0)
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_tokens(
+                    resp_data, "gemini"
+                )
 
                 await _record_and_bill(
                     request_id=request_id,
@@ -960,15 +1242,31 @@ async def gemini_generate(request, model: str):
                     model=model,
                     provider_model=model,
                     app_type="gemini",
+                    trace_id=trace_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    cache_read_tokens=cache_read_tokens,
+                    cache_creation_tokens=cache_creation_tokens,
                     latency_ms=latency,
                     status_code=status_code,
                     is_streaming=False,
                     client_ip=client_ip,
                 )
 
-                return JsonResponse(resp_data, status=status_code, safe=False)
+                response = JsonResponse(resp_data, status=status_code, safe=False)
+                _emit_request_trace(
+                    trace_id=trace_id,
+                    request_id=request_id,
+                    model=model,
+                    protocol="gemini",
+                    provider_name=provider.name,
+                    status_code=status_code,
+                    auth_ms=auth_ms,
+                    select_ms=select_ms,
+                    upstream_ms=upstream_ms,
+                    total_ms=int((time.monotonic() - request_started) * 1000),
+                )
+                return _attach_request_id(response, request_id)
 
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
@@ -977,9 +1275,22 @@ async def gemini_generate(request, model: str):
                 last_error = str(exc)[:200]
                 await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
 
-    return JsonResponse(
+    response = JsonResponse(
         {"error": {"type": "upstream_error", "message": last_error}}, status=503
     )
+    _emit_request_trace(
+        trace_id=trace_id,
+        request_id=request_id,
+        model=model,
+        protocol="gemini",
+        provider_name="",
+        status_code=503,
+        auth_ms=auth_ms,
+        select_ms=select_ms,
+        upstream_ms=0,
+        total_ms=int((time.monotonic() - request_started) * 1000),
+    )
+    return _attach_request_id(response, request_id)
 
 
 @require_GET

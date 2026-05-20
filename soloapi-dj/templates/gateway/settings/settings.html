@@ -1,70 +1,192 @@
 {% extends "admin_layout.html" %}
-{% block title %}Settings - SoloAPI{% endblock %}
+{% load i18n %}
+{% block title %}{% trans "Settings" %} - SoloAPI{% endblock %}
+{% block nav_settings %}nav-active{% endblock %}
 {% block content %}
-<div class="space-y-5 max-w-4xl">
+<div class="space-y-6 max-w-5xl">
     <div class="page-header">
-        <div class="page-title">Settings</div>
+        <div>
+            <div class="page-title">{% trans "Settings" %}</div>
+        </div>
     </div>
 
-    <div class="card space-y-4">
-        <h2 class="text-base font-semibold">Database Backup</h2>
-        <div class="flex items-center gap-4">
-            <div>
-                <div class="text-sm text-gray-500">Frequency</div>
-                <span class="badge badge-blue">{{ frequency|title }}</span>
-            </div>
-            <div>
-                <div class="text-sm text-gray-500">Database exists</div>
-                <span class="badge {% if db_exists %}badge-green{% else %}badge-red{% endif %}">
-                    {% if db_exists %}Yes{% else %}No{% endif %}
+    {% if runtime_success %}
+    <div class="form-banner form-banner-success">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+        <div>{{ runtime_success }}</div>
+    </div>
+    {% endif %}
+
+    {% if runtime_error %}
+    <div class="form-banner form-banner-error">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+        <div>{{ runtime_error }}</div>
+    </div>
+    {% endif %}
+
+    <div class="rounded-2xl border border-gray-200 bg-white p-2 shadow-sm" style="background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%)">
+        <div class="flex gap-2 flex-wrap">
+            <a href="{% url 'gateway:backup_settings' %}?tab=runtime"
+               class="px-4 py-2 text-sm font-medium rounded-xl transition-colors border"
+               {% if active_tab == 'runtime' %}
+               style="background:#0f172a;color:#ffffff;border-color:#0f172a"
+               {% else %}
+               style="background:#ffffff;color:#475569;border-color:#e2e8f0"
+               {% endif %}>
+                {% trans "Runtime Settings" %}
+            </a>
+            <a href="{% url 'gateway:backup_settings' %}?tab=backup"
+               class="px-4 py-2 text-sm font-medium rounded-xl transition-colors border"
+               {% if active_tab == 'backup' %}
+               style="background:#0f172a;color:#ffffff;border-color:#0f172a"
+               {% else %}
+               style="background:#ffffff;color:#475569;border-color:#e2e8f0"
+               {% endif %}>
+                {% trans "Backup" %}
+            </a>
+        </div>
+    </div>
+
+    {% if active_tab == 'backup' %}
+    <!-- Database Info -->
+    <div class="card">
+        <div class="form-section-title">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/></svg>
+            {% trans "Database" %}
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+                <div class="text-xs text-gray-500">{% trans "Engine" %}</div>
+                <div class="mt-2">
+                <span class="badge {% if db_type == 'postgres' %}badge-blue{% elif db_type == 'sqlite' %}badge-gray{% else %}badge-red{% endif %}">
+                    {% if db_type == 'postgres' %}PostgreSQL{% elif db_type == 'sqlite' %}SQLite{% else %}{{ db_type }}{% endif %}
                 </span>
+                </div>
+            </div>
+            <div class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+                <div class="text-xs text-gray-500">{% trans "Status" %}</div>
+                <div class="mt-2">
+                <span class="badge {% if db_exists %}badge-green{% else %}badge-red{% endif %}">
+                    {% if db_exists %}{% trans "Connected" %}{% else %}{% trans "Not Found" %}{% endif %}
+                </span>
+                </div>
+            </div>
+            <div class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+                <div class="text-xs text-gray-500">{% trans "Backup Frequency" %}</div>
+                <div class="mt-2">
+                <span class="badge badge-blue">{{ frequency|title }}</span>
+                </div>
             </div>
         </div>
-        <div class="flex gap-3">
-            <form method="post" action="{% url 'gateway:backup_now' %}">
+    </div>
+    {% endif %}
+
+    {% if active_tab == 'runtime' %}
+    <!-- Runtime Settings -->
+    <div class="card">
+        <div class="flex items-start justify-between gap-4 flex-wrap" style="margin-bottom:20px">
+            <div>
+                <div class="form-section-title" style="margin-bottom:8px">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                    {% trans "Runtime Settings" %}
+                </div>
+                <p class="text-sm text-gray-500 max-w-2xl">{% trans "Values are written back to .env and hot-applied to the running process." %}</p>
+            </div>
+            <div class="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900" style="min-width:220px">
+                <div class="font-semibold text-blue-900">{% trans "Backup Frequency" %}</div>
+                <div class="text-xs text-blue-700 mt-1">{{ frequency|title }}</div>
+            </div>
+        </div>
+        <form method="post" action="{% url 'gateway:runtime_settings_update' %}" class="space-y-5">
+            {% csrf_token %}
+            <input type="hidden" name="active_tab" value="runtime">
+            {% for section in runtime_sections %}
+            <div class="rounded-2xl border border-gray-200 p-5 space-y-4" style="background:linear-gradient(180deg,#f8fafc 0%,#ffffff 100%)">
+                <div class="space-y-1">
+                    <div class="text-base font-semibold text-gray-900">{{ section.title }}</div>
+                    <div class="text-sm text-gray-500">{{ section.description }}</div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {% for item in section.settings %}
+                    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm space-y-3">
+                        {% if item.type == "bool" %}
+                        <div>
+                            <label class="form-label" for="{{ item.env_name }}">{{ item.label }}</label>
+                            <div class="form-help">{{ item.help }}</div>
+                        </div>
+                        <input type="hidden" name="{{ item.env_name }}" value="false">
+                        <label class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-gray-200 bg-gray-50">
+                            <span class="text-sm font-medium text-gray-700">{% trans "Enabled" %}</span>
+                            <input id="{{ item.env_name }}" type="checkbox" name="{{ item.env_name }}" value="true" class="cb" {% if item.value %}checked{% endif %}>
+                        </label>
+                        {% elif item.type == "choice" %}
+                        <div>
+                            <label class="form-label" for="{{ item.env_name }}">{{ item.label }}</label>
+                            <div class="form-help">{{ item.help }}</div>
+                        </div>
+                        <select id="{{ item.env_name }}" name="{{ item.env_name }}" class="field">
+                            {% for option_value, option_label in item.options %}
+                            <option value="{{ option_value }}" {% if item.value == option_value %}selected{% endif %}>{{ option_label }}</option>
+                            {% endfor %}
+                        </select>
+                        {% else %}
+                        <div>
+                            <label class="form-label" for="{{ item.env_name }}">{{ item.label }}</label>
+                            <div class="form-help">{{ item.help }}</div>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <input id="{{ item.env_name }}" type="number" name="{{ item.env_name }}" value="{{ item.value }}" class="field" {% if item.min is not None %}min="{{ item.min }}"{% endif %}>
+                            {% if item.suffix %}
+                            <span class="text-xs font-medium text-gray-500 whitespace-nowrap">{{ item.suffix }}</span>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+            <div class="flex gap-3 flex-wrap items-center rounded-2xl border border-gray-200 bg-gray-50 px-4 py-4">
+                <button type="submit" class="btn btn-primary">{% trans "Save Runtime Settings" %}</button>
+                <span class="text-sm text-gray-500">{% trans "Values are written back to .env and hot-applied to the running process." %}</span>
+            </div>
+        </form>
+    </div>
+    {% endif %}
+
+    {% if active_tab == 'backup' %}
+    <!-- Backup Actions -->
+    <div class="card">
+        <div class="form-section-title">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+            {% trans "Backup Actions" %}
+        </div>
+        <div class="flex gap-3 flex-wrap">
+            <form hx-post="{% url 'gateway:backup_now' %}" hx-target="#backup-list" hx-swap="innerHTML">
                 {% csrf_token %}
-                <button type="submit" class="btn btn-primary">Backup Now</button>
+                <button type="submit" class="btn btn-primary">{% trans "Backup Now" %}</button>
             </form>
-            <a href="{% url 'gateway:backup_download' %}" class="btn btn-secondary">Download Database</a>
+            <a href="{% url 'gateway:backup_download' %}" class="btn btn-secondary">{% trans "Download Backup" %}</a>
             <label class="btn btn-secondary cursor-pointer">
-                Upload Database
-                <input type="file" name="database" accept=".db,.sqlite,.sqlite3" class="hidden"
-                       hx-post="{% url 'gateway:backup_upload' %}" hx-encoding="multipart/form-data" hx-target="#backup-list">
+                {% trans "Upload Backup" %}
+                <input type="file" name="database" accept=".json,.gz,.db"
+                       class="hidden"
+                       hx-post="{% url 'gateway:backup_upload' %}" hx-encoding="multipart/form-data" hx-target="#backup-list" hx-swap="innerHTML">
             </label>
         </div>
+        <p class="form-help rounded-xl border border-gray-200 bg-gray-50 px-4 py-3" style="margin-top:14px">{% trans "Backups are database-agnostic JSON (Django dumpdata format, gzip compressed). Works with PostgreSQL, SQLite, and any supported database." %}</p>
     </div>
 
+    <!-- Backup History -->
     <div class="card">
-        <h2 class="text-base font-semibold mb-4">Backup History</h2>
+        <div class="form-section-title" style="margin-bottom:12px">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            {% trans "Backup History" %}
+        </div>
         <div id="backup-list">
-            <table class="tbl">
-                <thead><tr><th>Filename</th><th>Size</th><th>Created</th><th class="text-right">Actions</th></tr></thead>
-                <tbody>
-                {% for b in backups %}
-                <tr>
-                    <td class="font-mono text-xs">{{ b.filename }}</td>
-                    <td class="text-xs">{{ b.size|filesizeformat }}</td>
-                    <td class="text-xs text-gray-500">{{ b.created_at|date:"Y-m-d H:i" }}</td>
-                    <td class="text-right">
-                        <div class="flex items-center justify-end gap-2">
-                            <a href="{% url 'gateway:backup_file_download' b.filename %}" class="btn btn-xs btn-ghost">Download</a>
-                            <form method="post" action="{% url 'gateway:backup_restore' b.filename %}" hx-confirm="Restore from {{ b.filename }}? Current database will be replaced.">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-xs btn-ghost" style="color:#d97706">Restore</button>
-                            </form>
-                            <form method="post" action="{% url 'gateway:backup_delete' b.filename %}" hx-confirm="Delete backup {{ b.filename }}?">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-xs btn-danger">Delete</button>
-                            </form>
-                        </div>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="4" class="text-center text-gray-400 py-4">No backups yet</td></tr>
-                {% endfor %}
-                </tbody>
-            </table>
+            {% include "gateway/settings/partials/backup_list.html" %}
         </div>
     </div>
+    {% endif %}
 </div>
 {% endblock %}

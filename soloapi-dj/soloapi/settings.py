@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -7,6 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+IS_TESTING = "PYTEST_CURRENT_TEST" in os.environ or any("pytest" in arg for arg in sys.argv)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -21,6 +23,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _build_postgres_config(parsed_url=None) -> dict:
+    conn_max_age_default = 0 if IS_TESTING else 60
     if parsed_url is not None:
         query = parse_qs(parsed_url.query)
         options = {}
@@ -34,7 +37,7 @@ def _build_postgres_config(parsed_url=None) -> dict:
             "PASSWORD": unquote(parsed_url.password or os.getenv("DB_PASSWORD", "")),
             "HOST": parsed_url.hostname or os.getenv("DB_HOST", "127.0.0.1"),
             "PORT": str(parsed_url.port or os.getenv("DB_PORT", "5432")),
-            "CONN_MAX_AGE": _env_int("DB_CONN_MAX_AGE", 60),
+            "CONN_MAX_AGE": _env_int("DB_CONN_MAX_AGE", conn_max_age_default),
             "OPTIONS": options,
         }
 
@@ -49,7 +52,7 @@ def _build_postgres_config(parsed_url=None) -> dict:
         "PASSWORD": os.getenv("DB_PASSWORD", ""),
         "HOST": os.getenv("DB_HOST", "127.0.0.1"),
         "PORT": os.getenv("DB_PORT", "5432"),
-        "CONN_MAX_AGE": _env_int("DB_CONN_MAX_AGE", 60),
+        "CONN_MAX_AGE": _env_int("DB_CONN_MAX_AGE", conn_max_age_default),
         "OPTIONS": options,
     }
 
@@ -97,6 +100,8 @@ if TASK_BACKEND.startswith("django_tasks_redis."):
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "soloapi.middleware.RequestTraceMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "soloapi.middleware.IPLanguageMiddleware",
     "django.middleware.locale.LocaleMiddleware",
@@ -162,6 +167,13 @@ GEOIP_PATH = _os.getenv("GEOIP_PATH", "") or None
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "collected_static"
+STATIC_ROOT.mkdir(parents=True, exist_ok=True)
+
+STORAGES = {
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -189,6 +201,8 @@ GATEWAY_SETTINGS = {
     "app_name": os.getenv("APP_NAME", "SoloAPI"),
     "app_version": os.getenv("APP_VERSION", "0.1.0"),
     "require_auth": _env_bool("REQUIRE_AUTH", False),
+    "provider_cache_enabled": _env_bool("PROVIDER_CACHE_ENABLED", True),
+    "provider_cache_ttl": _env_int("PROVIDER_CACHE_TTL", 30),
     "failover_enabled": _env_bool("FAILOVER_ENABLED", True),
     "failover_max_attempts": _env_int("FAILOVER_MAX_ATTEMPTS", 3),
     "circuit_breaker_failure_threshold": _env_int("CIRCUIT_BREAKER_FAILURE_THRESHOLD", 5),

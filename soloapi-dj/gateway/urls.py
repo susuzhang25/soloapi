@@ -38,8 +38,8 @@ urlpatterns = [
     # Model mappings
     path("admin/mappings/", model_mappings.mapping_list, name="mapping_list"),
     path("admin/mappings/create/", model_mappings.mapping_create, name="mapping_create"),
-    path("admin/mappings/<uuid:pk>/toggle/", model_mappings.mapping_toggle, name="mapping_toggle"),
-    path("admin/mappings/<uuid:pk>/delete/", model_mappings.mapping_delete, name="mapping_delete"),
+    path("admin/mappings/<int:pk>/toggle/", model_mappings.mapping_toggle, name="mapping_toggle"),
+    path("admin/mappings/<int:pk>/delete/", model_mappings.mapping_delete, name="mapping_delete"),
 
     # Users
     path("admin/users/", users.user_list, name="user_list"),
@@ -69,6 +69,7 @@ urlpatterns = [
 
     # Settings / Backup
     path("admin/settings/", settings.backup_settings, name="backup_settings"),
+    path("admin/settings/runtime/", settings.runtime_settings_update, name="runtime_settings_update"),
     path("admin/settings/backup/now/", settings.backup_now, name="backup_now"),
     path("admin/settings/backup/download/", settings.backup_download, name="backup_download"),
     path("admin/settings/backup/upload/", settings.backup_upload, name="backup_upload"),

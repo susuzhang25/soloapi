@@ -16,10 +16,27 @@ Setup (optional, for real IP-to-country lookup):
   5. pip install geoip2
 """
 import logging
+import uuid
 
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+
+class RequestTraceMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        incoming_trace = (
+            request.headers.get("X-Trace-ID", "")
+            or request.META.get("HTTP_X_TRACE_ID", "")
+        ).strip()
+        request.trace_id = incoming_trace or uuid.uuid4().hex
+
+        response = self.get_response(request)
+        response["X-Trace-ID"] = request.trace_id
+        return response
 
 # ISO 3166-1 alpha-2 country code → Django language code
 # Only countries/regions with a non-English preference are listed.

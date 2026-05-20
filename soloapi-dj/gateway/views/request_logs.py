@@ -1,5 +1,5 @@
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.db.models import Q, Sum, Avg
 
 from gateway.models import RequestLog
@@ -46,6 +46,25 @@ def admin_request_logs(request):
     has_next = total > end
     has_prev = page > 1
 
+    total_pages = (total + page_size - 1) // page_size if total else 1
+
+    page_numbers = []
+    if total_pages <= 7:
+        page_numbers = list(range(1, total_pages + 1))
+    else:
+        page_numbers = [1]
+        if page > 3:
+            page_numbers.append("...")
+        for i in range(max(2, page - 1), min(total_pages, page + 2)):
+            page_numbers.append(i)
+        if page < total_pages - 2:
+            page_numbers.append("...")
+        if total_pages not in page_numbers:
+            page_numbers.append(total_pages)
+
+    show_start = start + 1 if total else 0
+    show_end = min(end, total)
+
     context = {
         "logs": logs_page,
         "stats": {
@@ -63,6 +82,11 @@ def admin_request_logs(request):
         },
         "page": page,
         "page_size": page_size,
+        "total_count": total,
+        "total_pages": total_pages,
+        "page_numbers": page_numbers,
+        "show_start": show_start,
+        "show_end": show_end,
         "has_next": has_next,
         "has_prev": has_prev,
     }

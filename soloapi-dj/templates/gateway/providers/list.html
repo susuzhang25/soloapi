@@ -76,15 +76,17 @@
   <div class="flex border-b border-gray-200 gap-1">
     <a href="{% url 'gateway:provider_list' %}"
        class="px-4 py-2 text-sm font-medium rounded-t transition-colors
-              {% if active_tab == 'providers' %}bg-white border border-b-white border-gray-200 text-indigo-600 -mb-px{% else %}text-gray-500 hover:text-gray-700{% endif %}">
+         {% if active_tab == 'providers' %}bg-white border border-b-white border-gray-200 shadow-sm -mb-px{% else %}text-gray-500 hover:text-gray-700{% endif %}"
+       {% if active_tab == 'providers' %}style="color:#0f172a !important"{% endif %}>
       Providers
-      <span class="ml-1 text-xs {% if active_tab == 'providers' %}text-indigo-400{% else %}text-gray-400{% endif %}">{{ stats.total }}</span>
+        <span class="ml-1 text-xs {% if active_tab == 'providers' %}{% else %}text-gray-400{% endif %}" {% if active_tab == 'providers' %}style="color:#64748b !important"{% endif %}>{{ stats.total }}</span>
     </a>
     <a href="{% url 'gateway:provider_list_tab' tab='templates' %}"
        class="px-4 py-2 text-sm font-medium rounded-t transition-colors
-              {% if active_tab == 'templates' %}bg-white border border-b-white border-gray-200 text-indigo-600 -mb-px{% else %}text-gray-500 hover:text-gray-700{% endif %}">
+         {% if active_tab == 'templates' %}bg-white border border-b-white border-gray-200 shadow-sm -mb-px{% else %}text-gray-500 hover:text-gray-700{% endif %}"
+       {% if active_tab == 'templates' %}style="color:#0f172a !important"{% endif %}>
       Templates
-      <span class="ml-1 text-xs {% if active_tab == 'templates' %}text-indigo-400{% else %}text-gray-400{% endif %}">{{ templates|length }}</span>
+        <span class="ml-1 text-xs {% if active_tab == 'templates' %}{% else %}text-gray-400{% endif %}" {% if active_tab == 'templates' %}style="color:#64748b !important"{% endif %}>{{ templates|length }}</span>
     </a>
   </div>
 

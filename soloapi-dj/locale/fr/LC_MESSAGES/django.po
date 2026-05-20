@@ -664,3 +664,190 @@ msgstr "Copier"
 
 msgid "Back to My Keys"
 msgstr "Retour à mes clés"
+
+# Settings page
+msgid "Runtime Settings"
+msgstr "Paramètres d'exécution"
+
+msgid "Backup"
+msgstr "Sauvegarde"
+
+msgid "Database"
+msgstr "Base de données"
+
+msgid "Engine"
+msgstr "Moteur"
+
+msgid "Connected"
+msgstr "Connecté"
+
+msgid "Not Found"
+msgstr "Introuvable"
+
+msgid "Backup Frequency"
+msgstr "Fréquence de sauvegarde"
+
+msgid "Save Runtime Settings"
+msgstr "Enregistrer les paramètres d'exécution"
+
+msgid "Values are written back to .env and hot-applied to the running process."
+msgstr "Les valeurs sont réécrites dans .env et appliquées à chaud au processus en cours."
+
+msgid "Backup Actions"
+msgstr "Actions de sauvegarde"
+
+msgid "Backup Now"
+msgstr "Sauvegarder maintenant"
+
+msgid "Download Backup"
+msgstr "Télécharger la sauvegarde"
+
+msgid "Upload Backup"
+msgstr "Téléverser une sauvegarde"
+
+msgid "Backup History"
+msgstr "Historique des sauvegardes"
+
+msgid "Backups are database-agnostic JSON (Django dumpdata format, gzip compressed). Works with PostgreSQL, SQLite, and any supported database."
+msgstr "Les sauvegardes utilisent un JSON indépendant de la base (format Django dumpdata, compressé en gzip). Compatible avec PostgreSQL, SQLite et toute base prise en charge."
+
+msgid "Provider Selection"
+msgstr "Sélection des fournisseurs"
+
+msgid "Control candidate provider selection and cache behavior."
+msgstr "Contrôle la sélection des fournisseurs candidats et le comportement du cache."
+
+msgid "Enable provider cache"
+msgstr "Activer le cache des fournisseurs"
+
+msgid "Cache model -> provider candidate lists in memory."
+msgstr "Met en cache en mémoire les listes de fournisseurs candidats par modèle."
+
+msgid "Provider cache TTL"
+msgstr "TTL du cache fournisseur"
+
+msgid "How long candidate providers stay cached, in seconds."
+msgstr "Durée de conservation en cache des fournisseurs candidats, en secondes."
+
+msgid "Max provider attempts"
+msgstr "Nombre maximal d'essais fournisseur"
+
+msgid "Maximum providers to try before failing a request."
+msgstr "Nombre maximal de fournisseurs à essayer avant d'échouer une requête."
+
+msgid "Max key attempts per provider"
+msgstr "Nombre maximal d'essais de clé par fournisseur"
+
+msgid "How many provider keys may be retried before moving on."
+msgstr "Nombre de clés fournisseur pouvant être réessayées avant de passer au suivant."
+
+msgid "Enable failover"
+msgstr "Activer le basculement"
+
+msgid "Allow requests to continue on the next provider when one fails."
+msgstr "Permet de poursuivre la requête vers le fournisseur suivant en cas d'échec."
+
+msgid "Failover max attempts"
+msgstr "Nombre maximal de tentatives de basculement"
+
+msgid "Maximum provider-level failover attempts."
+msgstr "Nombre maximal de tentatives de basculement au niveau fournisseur."
+
+msgid "Gateway Runtime"
+msgstr "Exécution de la passerelle"
+
+msgid "Request and logging behavior loaded from .env and hot-applied in process."
+msgstr "Le comportement des requêtes et des journaux est chargé depuis .env et appliqué à chaud dans le processus."
+
+msgid "Request timeout"
+msgstr "Délai d'attente des requêtes"
+
+msgid "Non-streaming upstream timeout in seconds."
+msgstr "Délai d'attente des requêtes amont non streamées, en secondes."
+
+msgid "Stream timeout"
+msgstr "Délai d'attente du flux"
+
+msgid "Streaming upstream timeout in seconds."
+msgstr "Délai d'attente des requêtes amont en streaming, en secondes."
+
+msgid "Connect timeout"
+msgstr "Délai de connexion"
+
+msgid "Upstream TCP connect timeout in seconds."
+msgstr "Délai d'attente de connexion TCP amont, en secondes."
+
+msgid "Log request body"
+msgstr "Journaliser le corps de requête"
+
+msgid "Enable only when you accept the privacy and storage cost."
+msgstr "À activer uniquement si vous acceptez le coût de confidentialité et de stockage."
+
+msgid "Backup frequency"
+msgstr "Fréquence de sauvegarde"
+
+msgid "Display and policy hint for operations."
+msgstr "Indication d'affichage et de politique pour l'exploitation."
+
+msgid "Daily"
+msgstr "Quotidienne"
+
+msgid "Weekly"
+msgstr "Hebdomadaire"
+
+msgid "Monthly"
+msgstr "Mensuelle"
+
+msgid "HTTP Client Pools"
+msgstr "Pools clients HTTP"
+
+msgid "Shared httpx pool settings. Saving here will recreate clients with the new limits."
+msgstr "Paramètres partagés des pools httpx. Enregistrer ici recréera les clients avec les nouvelles limites."
+
+msgid "Max connections"
+msgstr "Connexions maximales"
+
+msgid "Global connection cap for shared upstream clients."
+msgstr "Limite globale de connexions pour les clients amont partagés."
+
+msgid "Max keepalive connections"
+msgstr "Connexions keepalive maximales"
+
+msgid "Reusable idle upstream connections kept in pool."
+msgstr "Connexions amont inactives réutilisables conservées dans le pool."
+
+msgid "Keepalive expiry"
+msgstr "Expiration keepalive"
+
+msgid "Idle connection expiry in seconds."
+msgstr "Expiration des connexions inactives, en secondes."
+
+msgid "seconds"
+msgstr "secondes"
+
+msgid "Runtime settings saved and hot-updated."
+msgstr "Les paramètres d'exécution ont été enregistrés et appliqués à chaud."
+
+msgid "Failed to save runtime settings: %(error)s"
+msgstr "Échec de l'enregistrement des paramètres d'exécution : %(error)s"
+
+msgid "Backup created: %(filename)s"
+msgstr "Sauvegarde créée : %(filename)s"
+
+msgid "Backup deleted."
+msgstr "Sauvegarde supprimée."
+
+msgid "Backup not found."
+msgstr "Sauvegarde introuvable."
+
+msgid "Unsupported backup format."
+msgstr "Format de sauvegarde non pris en charge."
+
+msgid "Database restored successfully. Restart recommended."
+msgstr "Base de données restaurée avec succès. Redémarrage recommandé."
+
+msgid "No file uploaded."
+msgstr "Aucun fichier téléversé."
+
+msgid "Uploaded: %(filename)s"
+msgstr "Téléversé : %(filename)s"

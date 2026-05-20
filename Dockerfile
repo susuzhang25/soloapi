@@ -1,3 +1,10 @@
+FROM node:20-slim AS css-build
+WORKDIR /build
+COPY package.json package-lock.json tailwind.config.js ./
+COPY soloapi-dj/static/css/src.css soloapi-dj/static/css/src.css
+COPY soloapi-dj/templates/ soloapi-dj/templates/
+RUN npm ci && npm run build:css
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -18,6 +25,11 @@ COPY soloapi-dj/soloapi/ soloapi/
 RUN mkdir -p static
 COPY soloapi-dj/templates/ templates/
 
+# Copy static assets (JS, fonts, built CSS)
+COPY soloapi-dj/static/js/ static/js/
+COPY soloapi-dj/static/fonts/ static/fonts/
+COPY --from=css-build /build/soloapi-dj/static/css/app.css static/css/app.css
+
 # Runtime directories
 RUN mkdir -p data/backups collected_static
 
@@ -25,7 +37,7 @@ RUN mkdir -p data/backups collected_static
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
 RUN uv run python manage.py collectstatic --noinput
 
-EXPOSE 8000
+EXPOSE 9090
 
 CMD ["uv", "run", "uvicorn", "soloapi.asgi:application", \
-     "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+     "--host", "0.0.0.0", "--port", "9090", "--workers", "2"]
