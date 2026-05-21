@@ -80,6 +80,3 @@ soloapi-dj/data/backups/
 
 # ── Node.js ──────────────────────────────────────────────────
 node_modules/
-
-# ── Tailwind source (build input, not served) ────────────────
-soloapi-dj/static/css/src.css
