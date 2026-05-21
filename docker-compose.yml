@@ -69,16 +69,6 @@ services:
       retries: 3
       start_period: 40s
 
-  frontend:
-    build: ./frontend
-    image: ${FRONTEND_IMAGE:-ghcr.io/jiugeli/soloapi-frontend:latest}
-    container_name: soloapi-frontend
-    ports:
-      - "127.0.0.1:3000:3000"
-    depends_on:
-      - backend
-    restart: unless-stopped
-
 volumes:
   soloapi-app-data:
   soloapi-postgres-data:

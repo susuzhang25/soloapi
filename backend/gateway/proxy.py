@@ -748,6 +748,8 @@ async def _stream_with_failover(
             )(model, str(provider.id))
             if needs_bridge and client_protocol == "anthropic" and effective_protocol == "openai":
                 send_body = AnthropicAdapter.to_openai({**body, "model": provider_model})
+            elif needs_bridge and client_protocol == "openai" and effective_protocol == "anthropic":
+                send_body = OpenAIAdapter.to_anthropic({**body, "model": provider_model})
             else:
                 send_body = {**body, "model": provider_model}
             collected_lines: list[str] = []
@@ -805,6 +807,17 @@ async def _stream_with_failover(
                                         yield line
                             async for evt in AnthropicAdapter.stream_from_openai(
                                 _raw_lines(), model=model, message_id=request_id
+                            ):
+                                yield evt.encode()
+                        elif needs_bridge and client_protocol == "openai" and effective_protocol == "anthropic":
+                            # Bridge: collect raw Anthropic SSE lines, convert to OpenAI SSE
+                            async def _raw_lines():
+                                async for line in resp.aiter_lines():
+                                    if line:
+                                        collected_lines.append(line)
+                                        yield line
+                            async for evt in OpenAIAdapter.stream_from_anthropic(
+                                _raw_lines(), model=model, completion_id=request_id
                             ):
                                 yield evt.encode()
                         else:
@@ -969,6 +982,8 @@ async def _dispatch(
             )(model, str(provider.id))
             if needs_bridge and protocol == "anthropic" and effective_protocol == "openai":
                 send_body = AnthropicAdapter.to_openai({**body, "model": provider_model})
+            elif needs_bridge and protocol == "openai" and effective_protocol == "anthropic":
+                send_body = OpenAIAdapter.to_anthropic({**body, "model": provider_model})
             else:
                 send_body = {**body, "model": provider_model}
 
@@ -1031,6 +1046,8 @@ async def _dispatch(
                 )
                 if needs_bridge and protocol == "anthropic" and effective_protocol == "openai":
                     resp_data = AnthropicAdapter.from_openai(resp_data)
+                elif needs_bridge and protocol == "openai" and effective_protocol == "anthropic":
+                    resp_data = OpenAIAdapter.from_anthropic(resp_data)
                 response = JsonResponse(resp_data, status=status_code, safe=False)
                 _emit_request_trace(
                     trace_id=trace_id,

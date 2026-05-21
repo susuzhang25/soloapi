@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -23,6 +24,8 @@ class OpenAIAdapter:
             result["system"] = system
         if "model" in body:
             result["model"] = body["model"]
+        if body.get("stream") is not None:
+            result["stream"] = body["stream"]
         if "temperature" in body:
             result["temperature"] = body["temperature"]
         if "top_p" in body:
@@ -73,6 +76,67 @@ class OpenAIAdapter:
                 "total_tokens": usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
             },
         }
+
+    @staticmethod
+    async def stream_from_anthropic(
+        stream: AsyncGenerator[str, None],
+        model: str,
+        completion_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """Convert an Anthropic streaming SSE to OpenAI chat completion SSE events."""
+        import time as _time
+
+        started = False
+        finished = False
+        output_tokens = 0
+
+        try:
+            async for line in stream:
+                line = line.strip()
+                if not line or not line.startswith("data:"):
+                    # Skip event: lines, blank lines, etc.
+                    continue
+                payload = line[5:].strip()
+                try:
+                    data = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+
+                event_type = data.get("type", "")
+
+                if not started:
+                    started = True
+                    yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': ''}, 'finish_reason': None}]})}\n\n"
+
+                if event_type == "content_block_delta":
+                    delta = data.get("delta", {})
+                    text = delta.get("text", "")
+                    if text:
+                        output_tokens += 1
+                        yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': None}]})}\n\n"
+
+                elif event_type == "message_delta":
+                    stop_reason = data.get("delta", {}).get("stop_reason", "end_turn")
+                    finish_map = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls", "stop_sequence": "stop"}
+                    finish_reason = finish_map.get(stop_reason, "stop")
+                    usage_delta = data.get("usage", {})
+                    finished = True
+                    chunk = {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": int(_time.time()),
+                        "model": model,
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+                    }
+                    if usage_delta:
+                        chunk["usage"] = {"prompt_tokens": 0, "completion_tokens": usage_delta.get("output_tokens", output_tokens), "total_tokens": usage_delta.get("output_tokens", output_tokens)}
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+        finally:
+            if started and not finished:
+                yield "data: [DONE]\n\n"
 
     @staticmethod
     def responses_to_chat(body: dict) -> dict:
