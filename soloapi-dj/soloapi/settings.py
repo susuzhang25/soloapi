@@ -68,7 +68,7 @@ def _build_database_config() -> dict:
 
     return _build_postgres_config()
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-soloapi-change-me-in-production")
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-change-me-in-production")
 
 DEBUG = _env_bool("DEBUG", True)
 
