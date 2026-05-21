@@ -24,6 +24,7 @@ RUN uv sync --no-dev --frozen
 COPY soloapi-dj/manage.py soloapi-dj/run.py ./
 COPY soloapi-dj/gateway/ gateway/
 COPY soloapi-dj/soloapi/ soloapi/
+RUN test -f /app/manage.py && test -f /app/soloapi/asgi.py
 RUN mkdir -p static
 COPY soloapi-dj/templates/ templates/
 
