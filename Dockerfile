@@ -12,11 +12,13 @@ WORKDIR /app
 # Install uv
 RUN pip install --no-cache-dir uv
 
+ENV PATH="/app/.venv/bin:${PATH}"
+
 # Copy dependency files for layer caching
 COPY soloapi-dj/pyproject.toml soloapi-dj/uv.lock ./
 
 # Install production dependencies only
-RUN uv sync --no-dev
+RUN uv sync --no-dev --frozen
 
 # Copy application code
 COPY soloapi-dj/manage.py soloapi-dj/run.py ./
@@ -35,9 +37,8 @@ RUN mkdir -p data/backups collected_static
 
 # Collect static files
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
-RUN uv run python manage.py collectstatic --noinput
+RUN python manage.py collectstatic --noinput
 
 EXPOSE 2026
 
-CMD ["uv", "run", "uvicorn", "soloapi.asgi:application", \
-     "--host", "0.0.0.0", "--port", "2026", "--workers", "2"]
+CMD ["uvicorn", "soloapi.asgi:application", "--host", "0.0.0.0", "--port", "2026", "--workers", "2"]
