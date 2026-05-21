@@ -175,3 +175,35 @@ def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str)
     except Exception as exc:
         import sys
         print(f"[billing] deduct_balance failed: {exc}", file=sys.stderr)
+
+
+async def _sync_openrouter_pricing():
+    """Internal async function to preview OpenRouter market prices."""
+    from gateway.services.openrouter_pricing import OpenRouterPricingClient, OpenRouterPricingSync
+
+    client = OpenRouterPricingClient()
+    sync = OpenRouterPricingSync(client)
+
+    return await sync.preview_all()
+
+
+@task(queue_name="default")
+def sync_openrouter_pricing():
+    """Background task to preview market prices from OpenRouter API.
+
+    This task fetches the latest market model prices from OpenRouter. It no
+    longer persists them and is intended for diagnostics or future integrations.
+
+    Returns:
+        dict: Sync statistics including counts of created/updated models.
+    """
+    import asyncio
+
+    try:
+        stats = asyncio.run(_sync_openrouter_pricing())
+        print(f"[pricing] OpenRouter sync completed: {stats}")
+        return stats
+    except Exception as exc:
+        import sys
+        print(f"[pricing] OpenRouter sync failed: {exc}", file=sys.stderr)
+        raise

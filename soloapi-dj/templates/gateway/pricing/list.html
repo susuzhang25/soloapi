@@ -1,48 +1,97 @@
 {% extends "admin_layout.html" %}
-{% block title %}Model Pricing - SoloAPI{% endblock %}
+{% load i18n %}
+{% block title %}{% trans "Model Pricing" %} - SoloAPI{% endblock %}
+{% block nav_pricing %}nav-active{% endblock %}
 {% block content %}
-<div class="space-y-4">
+<div class="space-y-5">
     <div class="page-header">
-        <div class="page-title">Model Pricing</div>
-        <div class="flex gap-2">
+        <div>
+            <div class="page-title">{% trans "Model Pricing" %}</div>
+            <div class="page-subtitle">{% trans "Review billing rates, compare market references, and inspect usage snippets for every model." %}</div>
+        </div>
+        <div class="flex items-center gap-2">
             <form method="post" action="{% url 'gateway:model_pricing_sync' %}">
                 {% csrf_token %}
-                <button type="submit" class="btn btn-secondary">Sync from Providers</button>
+                <button type="submit" class="btn btn-secondary btn-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    {% trans "Sync from Providers" %}
+                </button>
+            </form>
+            <form method="post" action="{% url 'gateway:openrouter_sync' %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>
+                    </svg>
+                    {% trans "Sync OpenRouter" %}
+                </button>
             </form>
         </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-3">
-        <div class="card">
-            <div class="flex items-center gap-3">
-                <div class="stat-icon stat-icon-blue">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-card-body">
+                <div class="stat-icon-primary">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
                 </div>
-                <div>
-                    <p class="text-xs font-medium text-gray-500">Total Models</p>
-                    <p class="text-2xl font-bold text-gray-900">{{ stats.total }}</p>
+                <div class="stat-content">
+                    <div class="stat-label">{% trans "Total Models" %}</div>
+                    <div class="stat-value">{{ stats.total }}</div>
                 </div>
             </div>
         </div>
-        <div class="card">
-            <div class="flex items-center gap-3">
-                <div class="stat-icon stat-icon-emerald">
+        <div class="stat-card">
+            <div class="stat-card-body">
+                <div class="stat-icon-success">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                 </div>
-                <div>
-                    <p class="text-xs font-medium text-gray-500">Active</p>
-                    <p class="text-2xl font-bold text-gray-900">{{ stats.active }}</p>
+                <div class="stat-content">
+                    <div class="stat-label">{% trans "Active" %}</div>
+                    <div class="stat-value">{{ stats.active }}</div>
                 </div>
             </div>
         </div>
     </div>
 
-    <input type="text" value="{{ search }}" placeholder="Search models..."
-           hx-get="{% url 'gateway:model_pricing_list' %}" hx-target="#pricing-table" hx-trigger="keyup changed delay:300ms" hx-vals="js:{search: this.value}"
-           class="field">
+    <div class="toolbar">
+        <div class="relative flex-1 max-w-md">
+            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-base-content/35" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="text" value="{{ search }}" placeholder="{% trans 'Search models...' %}"
+                   hx-get="{% url 'gateway:model_pricing_list' %}" hx-target="#pricing-table" hx-trigger="keyup changed delay:300ms" hx-vals="js:{search: this.value}"
+                   class="field pl-10">
+        </div>
+    </div>
 
     <div id="pricing-table">
         {% include "gateway/pricing/partials/table.html" %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+window.togglePricingUsage = function(rowId, button) {
+    const row = document.getElementById('pricing-usage-' + rowId);
+    if (!row) return;
+    const willOpen = row.classList.contains('hidden');
+    document.querySelectorAll('[id^="pricing-usage-"]').forEach(function(item) {
+        if (item !== row) item.classList.add('hidden');
+    });
+    document.querySelectorAll('#pricing-table button[data-usage-btn]').forEach(function(item) {
+        if (item !== button && item.textContent.trim() !== 'Use') {
+            item.textContent = 'Use';
+        }
+    });
+    row.classList.toggle('hidden');
+    if (button) {
+        button.textContent = willOpen ? 'Hide' : 'Use';
+    }
+    if (willOpen) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+};
+</script>
 {% endblock %}

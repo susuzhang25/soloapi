@@ -177,11 +177,21 @@ def provider_edit(request, pk):
     key_form = ProviderKeyForm()
     mapping_form = ModelMappingForm()
 
+    # Build mappings JSON for Alpine.js pre-population
+    import json as _json
+    existing_mappings = {}
+    if mappings:
+        for m in mappings:
+            if m.platform_model != m.provider_model:
+                existing_mappings[m.platform_model] = m.provider_model
+    mappings_json_str = _json.dumps(existing_mappings) if existing_mappings else "{}"
+
     return render(request, "gateway/providers/form.html", {
         "form": form,
         "provider": provider,
         "keys": keys,
         "mappings": mappings,
+        "mappings_json_str": mappings_json_str,
         "key_form": key_form,
         "mapping_form": mapping_form,
     })

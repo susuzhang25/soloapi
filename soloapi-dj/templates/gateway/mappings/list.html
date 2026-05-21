@@ -1,95 +1,123 @@
 {% extends "admin_layout.html" %}
 {% load i18n %}
-{% block title %}Model Mappings - SoloAPI{% endblock %}
+{% block title %}{% trans "Model Mappings" %} - SoloAPI{% endblock %}
+{% block nav_mappings %}nav-active{% endblock %}
 {% block content %}
-<div class="space-y-4">
-  <div class="page-header">
-    <div class="page-title">{% trans "Model Mappings" %}</div>
-    <button onclick="document.getElementById('add-mapping-modal').classList.remove('hidden')" class="btn btn-primary">
-      + {% trans "Add Mapping" %}
-    </button>
-  </div>
-
-  <div class="grid grid-cols-2 gap-3">
-    <div class="card text-center">
-      <div class="text-xs text-gray-500">{% trans "Total Mappings" %}</div>
-      <div class="text-lg font-bold">{{ stats.total }}</div>
+<div class="space-y-5">
+    <div class="page-header">
+        <div>
+            <div class="page-title">{% trans "Model Mappings" %}</div>
+            <div class="page-subtitle">{% trans "Map user-facing model IDs to provider-specific model names without touching routing code." %}</div>
+        </div>
+        <button onclick="document.getElementById('add-mapping-modal').classList.remove('hidden')" class="btn btn-primary btn-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            {% trans "Add Mapping" %}
+        </button>
     </div>
-    <div class="card text-center">
-      <div class="text-xs text-gray-500">{% trans "Active" %}</div>
-      <div class="text-lg font-bold text-green-600">{{ stats.active }}</div>
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-card-body">
+                <div class="stat-icon-info">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+                </div>
+                <div class="stat-content">
+                    <div class="stat-label">{% trans "Total Mappings" %}</div>
+                    <div class="stat-value">{{ stats.total }}</div>
+                </div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-card-body">
+                <div class="stat-icon-success">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                </div>
+                <div class="stat-content">
+                    <div class="stat-label">{% trans "Active" %}</div>
+                    <div class="stat-value">{{ stats.active }}</div>
+                </div>
+            </div>
+        </div>
     </div>
-  </div>
 
-  <!-- Filters -->
-  <div class="grid grid-cols-1 lg:grid-cols-[minmax(280px,420px)_220px_180px] gap-3 items-end max-w-4xl">
-    <input id="mapping-search" type="text" value="{{ search }}" placeholder="{% trans 'Search model names...' %}"
-           hx-get="{% url 'gateway:mapping_list' %}" hx-target="#mappings-table"
-           hx-trigger="keyup changed delay:300ms"
-           hx-vals="js:{search: this.value, provider: document.getElementById('provider-select').value, active: document.getElementById('active-select').value}"
-           class="field w-full">
-    <select id="provider-select"
-            hx-get="{% url 'gateway:mapping_list' %}" hx-target="#mappings-table"
-            hx-trigger="change"
-            hx-vals="js:{search: document.getElementById('mapping-search').value, provider: this.value, active: document.getElementById('active-select').value}"
-            class="field w-full">
-      <option value="">{% trans "All Providers" %}</option>
-      {% for p in providers %}
-      <option value="{{ p.id }}" {% if provider_filter == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
-      {% endfor %}
-    </select>
-    <select id="active-select"
-            hx-get="{% url 'gateway:mapping_list' %}" hx-target="#mappings-table"
-            hx-trigger="change"
-            hx-vals="js:{search: document.getElementById('mapping-search').value, provider: document.getElementById('provider-select').value, active: this.value}"
-            class="field w-full">
-      <option value="">{% trans "All Status" %}</option>
-      <option value="true" {% if active_filter == "true" %}selected{% endif %}>{% trans "Active Only" %}</option>
-      <option value="false" {% if active_filter == "false" %}selected{% endif %}>{% trans "Inactive Only" %}</option>
-    </select>
-  </div>
+    <div class="toolbar">
+        <div class="relative flex-1 max-w-sm">
+            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-base-content/35" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input id="mapping-search" type="text" value="{{ search }}" placeholder="{% trans 'Search model names...' %}"
+                   hx-get="{% url 'gateway:mapping_list' %}" hx-target="#mappings-table"
+                   hx-trigger="keyup changed delay:300ms"
+                   hx-vals="js:{search: this.value, provider: document.getElementById('provider-select').value, active: document.getElementById('active-select').value}"
+                   class="field pl-10">
+        </div>
+        <select id="provider-select"
+                hx-get="{% url 'gateway:mapping_list' %}" hx-target="#mappings-table"
+                hx-trigger="change"
+                hx-vals="js:{search: document.getElementById('mapping-search').value, provider: this.value, active: document.getElementById('active-select').value}"
+                class="field w-auto">
+            <option value="">{% trans "All Providers" %}</option>
+            {% for p in providers %}
+            <option value="{{ p.id }}" {% if provider_filter == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
+            {% endfor %}
+        </select>
+        <select id="active-select"
+                hx-get="{% url 'gateway:mapping_list' %}" hx-target="#mappings-table"
+                hx-trigger="change"
+                hx-vals="js:{search: document.getElementById('mapping-search').value, provider: document.getElementById('provider-select').value, active: this.value}"
+                class="field w-auto">
+            <option value="">{% trans "All Status" %}</option>
+            <option value="true" {% if active_filter == "true" %}selected{% endif %}>{% trans "Active Only" %}</option>
+            <option value="false" {% if active_filter == "false" %}selected{% endif %}>{% trans "Inactive Only" %}</option>
+        </select>
+    </div>
 
-  <div id="mappings-table">
-    {% include "gateway/mappings/partials/table.html" %}
-  </div>
+    <div id="mappings-table">
+        {% include "gateway/mappings/partials/table.html" %}
+    </div>
 </div>
 
 <!-- Add Mapping Modal -->
-<div id="add-mapping-modal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-  <div class="card w-full max-w-lg mx-4">
-    <div class="flex items-center justify-between mb-5">
-      <h3 class="text-lg font-semibold">{% trans "Add Model Mapping" %}</h3>
-      <button onclick="document.getElementById('add-mapping-modal').classList.add('hidden')" class="text-gray-400 hover:text-gray-600 transition-colors p-1">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-      </button>
+<div id="add-mapping-modal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50" onclick="if(event.target===this)this.classList.add('hidden')">
+    <div class="bg-base-100 border border-base-300 rounded-2xl shadow-2xl w-full max-w-lg mx-4">
+        <div class="flex items-center justify-between p-5 border-b border-base-300/60">
+            <h3 class="text-lg font-semibold text-base-content">{% trans "Add Model Mapping" %}</h3>
+            <button onclick="document.getElementById('add-mapping-modal').classList.add('hidden')" class="btn btn-ghost btn-sm btn-square">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+        <form hx-post="{% url 'gateway:mapping_create' %}" hx-target="#mappings-table"
+              hx-on::after-request="document.getElementById('add-mapping-modal').classList.add('hidden')"
+              class="p-5 space-y-4">
+            {% csrf_token %}
+            <div class="form-group">
+                <label class="form-label">{% trans "Provider" %} <span class="text-error">*</span></label>
+                <select name="provider" required class="field">
+                    <option value="">-- {% trans "select provider" %} --</option>
+                    {% for p in providers %}
+                    <option value="{{ p.id }}">{{ p.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">{% trans "Platform Model ID" %} <span class="text-error">*</span></label>
+                <input name="platform_model" required class="field" placeholder="gpt-4o">
+                <span class="form-help">{% trans "The model name your users request" %}</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label">{% trans "Provider Model Name" %} <span class="text-error">*</span></label>
+                <input name="provider_model" required class="field" placeholder="qwen-plus">
+                <span class="form-help">{% trans "The actual model name sent to the provider" %}</span>
+            </div>
+            <div class="form-actions" style="border:none;padding-top:0;margin-top:0">
+                <div></div>
+                <div class="flex gap-2">
+                    <button type="submit" class="btn btn-primary">
+                        <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                        {% trans "Save Mapping" %}
+                    </button>
+                    <button type="button" onclick="document.getElementById('add-mapping-modal').classList.add('hidden')" class="btn btn-ghost">{% trans "Cancel" %}</button>
+                </div>
+            </div>
+        </form>
     </div>
-    <form hx-post="{% url 'gateway:mapping_create' %}" hx-target="#mappings-table"
-          hx-on::after-request="document.getElementById('add-mapping-modal').classList.add('hidden')">
-      {% csrf_token %}
-      <div class="form-group">
-        <label class="form-label">{% trans "Provider" %}<span class="form-required">*</span></label>
-        <select name="provider" required class="field w-full">
-          <option value="">— {% trans "select provider" %} —</option>
-          {% for p in providers %}
-          <option value="{{ p.id }}">{{ p.name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">{% trans "Platform Model ID" %}<span class="form-required">*</span></label>
-        <input name="platform_model" required class="field w-full" placeholder="gpt-4o">
-        <span class="form-help">{% trans "The model name your users request" %}</span>
-      </div>
-      <div class="form-group">
-        <label class="form-label">{% trans "Provider Model Name" %}<span class="form-required">*</span></label>
-        <input name="provider_model" required class="field w-full" placeholder="qwen-plus">
-        <span class="form-help">{% trans "The actual model name sent to the provider" %}</span>
-      </div>
-      <div class="form-actions" style="border:none;padding-top:12px;margin-top:4px">
-        <button type="submit" class="btn btn-primary">{% trans "Save Mapping" %}</button>
-        <button type="button" onclick="document.getElementById('add-mapping-modal').classList.add('hidden')" class="btn btn-secondary">{% trans "Cancel" %}</button>
-      </div>
-    </form>
-  </div>
 </div>
 {% endblock %}

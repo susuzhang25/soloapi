@@ -22,6 +22,18 @@ _RUNTIME_SETTING_SECTIONS = [
         "description": _("Control candidate provider selection and cache behavior."),
         "settings": [
             {
+                "env_name": "PROVIDER_SELECTION_MODE",
+                "setting_key": "provider_selection_mode",
+                "target": "gateway",
+                "type": "choice",
+                "label": _("Provider selection mode"),
+                "help": _("Choose whether requests are distributed by weight or always prefer the top-ranked provider first."),
+                "options": [
+                    ("load_balance", _("Load balance")),
+                    ("performance_priority", _("Performance priority")),
+                ],
+            },
+            {
                 "env_name": "PROVIDER_CACHE_ENABLED",
                 "setting_key": "provider_cache_enabled",
                 "target": "gateway",

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import time
 import uuid
 from dataclasses import dataclass
@@ -184,7 +185,62 @@ def _select_providers(model: str) -> list[Provider]:
     if not providers:
         providers = [p for p in candidates if not (p.supported_models or [])]
 
-    return providers
+    return _order_providers_for_request(providers)
+
+
+def _provider_sort_key(provider: Provider) -> tuple[int, int, str]:
+    sort_index = getattr(provider, "sort_index", None)
+    return (
+        -int(getattr(provider, "weight", 0) or 0),
+        int(sort_index) if sort_index is not None else 0,
+        str(getattr(provider, "name", "") or ""),
+    )
+
+
+def _provider_selection_mode() -> str:
+    mode = str(GATEWAY.get("provider_selection_mode", "load_balance") or "load_balance").strip().lower()
+    if mode in {"load_balance", "performance_priority"}:
+        return mode
+    return "load_balance"
+
+
+def _weighted_provider_order(providers: list[Provider]) -> list[Provider]:
+    weighted = [p for p in providers if int(getattr(p, "weight", 0) or 0) > 0]
+    fallback = sorted(
+        [p for p in providers if int(getattr(p, "weight", 0) or 0) <= 0],
+        key=_provider_sort_key,
+    )
+    ordered: list[Provider] = []
+    remaining = list(weighted)
+
+    while remaining:
+        total_weight = sum(int(getattr(provider, "weight", 0) or 0) for provider in remaining)
+        if total_weight <= 0:
+            break
+
+        pick = random.uniform(0, total_weight)
+        cumulative = 0.0
+
+        for index, provider in enumerate(remaining):
+            cumulative += int(getattr(provider, "weight", 0) or 0)
+            if pick <= cumulative:
+                ordered.append(provider)
+                remaining.pop(index)
+                break
+
+    if remaining:
+        ordered.extend(sorted(remaining, key=_provider_sort_key))
+
+    ordered.extend(fallback)
+    return ordered
+
+
+def _order_providers_for_request(providers: list[Provider]) -> list[Provider]:
+    if len(providers) < 2:
+        return providers
+    if _provider_selection_mode() == "performance_priority":
+        return sorted(providers, key=_provider_sort_key)
+    return _weighted_provider_order(providers)
 
 
 def _has_configured_provider(model: str) -> bool:
@@ -1291,27 +1347,6 @@ async def gemini_generate(request, model: str):
         total_ms=int((time.monotonic() - request_started) * 1000),
     )
     return _attach_request_id(response, request_id)
-
-
-@require_GET
-def anthropic_models(request):
-    providers = Provider.objects.filter(is_enabled=True)
-    models = []
-    seen: set[str] = set()
-    for p in providers:
-        for m in p.supported_models or []:
-            if m not in seen:
-                seen.add(m)
-                models.append(
-                    {
-                        "id": m,
-                        "object": "model",
-                        "created_at": 0,
-                        "display_name": m,
-                        "type": "model",
-                    }
-                )
-    return JsonResponse({"object": "list", "data": models})
 
 
 @require_GET

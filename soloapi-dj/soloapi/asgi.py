@@ -1,7 +1,7 @@
 """ASGI config for soloapi project.
 
 Run with:
-    uvicorn soloapi.asgi:application --host 0.0.0.0 --port 9090 --workers 4
+    uvicorn soloapi.asgi:application --host 0.0.0.0 --port 2026 --workers 4
 """
 import logging
 import os

@@ -1,111 +1,158 @@
 {% extends "admin_layout.html" %}
 {% load i18n %}
-{% block title %}Edit Pricing - {{ pricing.model_id }} - SoloAPI{% endblock %}
+{% block title %}{% trans "Edit Pricing" %} - {{ pricing.model_id }} - SoloAPI{% endblock %}
+{% block nav_pricing %}nav-active{% endblock %}
 {% block content %}
-<div class="max-w-2xl mx-auto space-y-5">
+<div class="max-w-3xl mx-auto space-y-5">
     <div class="page-header">
         <div>
             <div class="page-title">{% trans "Edit Pricing" %}: {{ pricing.model_id }}</div>
+            <div class="page-subtitle">{% trans "Configure pricing rates, context limits, and model capabilities." %}</div>
         </div>
-        <a href="{% url 'gateway:model_pricing_list' %}" class="btn btn-ghost btn-sm">{% trans "Back" %}</a>
+        <div class="flex items-center gap-2">
+            <button type="button"
+                    class="btn btn-secondary btn-sm"
+                    hx-get="{% url 'gateway:model_pricing_market_compare' pricing.model_id %}"
+                    hx-target="#market-compare-panel"
+                    hx-swap="innerHTML">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+                {% trans "Compare Market Price" %}
+            </button>
+            <a href="{{ openrouter_lookup_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                {% trans "View Market Price" %}
+            </a>
+            <a href="{% url 'gateway:model_pricing_list' %}" class="btn btn-ghost btn-sm">{% trans "Back" %}</a>
+        </div>
     </div>
 
     {% if form.non_field_errors %}
     <div class="form-banner form-banner-error">
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+        <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
         <div>{% for err in form.non_field_errors %}<div>{{ err }}</div>{% endfor %}</div>
     </div>
     {% endif %}
 
-    <form method="post" class="card">
+    <form method="post">
         {% csrf_token %}
 
-        <!-- Display -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
-                {% trans "Display" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Display Name" %}</label>
-                    {{ form.display_name }}
-                    <span class="form-help">{% trans "Human-readable name shown in the UI" %}</span>
+        <!-- Display Section -->
+        <div class="section-card">
+            <div class="section-card-body">
+                <div class="section-title mb-5">
+                    <div class="section-icon bg-primary/8 text-primary">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
+                    </div>
+                    {% trans "Display" %}
                 </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Context Length" %}</label>
-                    {{ form.context_length }}
-                    <span class="form-help">{% trans "Maximum context window in tokens" %}</span>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Display Name" %}</label>
+                        {{ form.display_name }}
+                        <span class="form-help">{% trans "Human-readable name shown in the UI" %}</span>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Context Length" %}</label>
+                        {{ form.context_length }}
+                        <span class="form-help">{% trans "Maximum context window in tokens" %}</span>
+                    </div>
+                </div>
+                <div id="market-compare-panel" class="mt-5"></div>
+            </div>
+        </div>
+
+        <!-- Pricing Section -->
+        <div class="section-card mt-5">
+            <div class="section-card-body">
+                <div class="section-title mb-5">
+                    <div class="section-icon bg-success/8 text-success">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    </div>
+                    {% trans "Pricing (per million tokens)" %}
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Input Cost" %} <span class="text-base-content/40 font-normal">$</span></label>
+                        {{ form.input_cost_per_million }}
+                        {% if form.input_cost_per_million.errors %}
+                        <div class="form-error-text">{% for e in form.input_cost_per_million.errors %}{{ e }}{% endfor %}</div>
+                        {% endif %}
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Output Cost" %} <span class="text-base-content/40 font-normal">$</span></label>
+                        {{ form.output_cost_per_million }}
+                        {% if form.output_cost_per_million.errors %}
+                        <div class="form-error-text">{% for e in form.output_cost_per_million.errors %}{{ e }}{% endfor %}</div>
+                        {% endif %}
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Cache Read Cost" %} <span class="text-base-content/40 font-normal">$</span></label>
+                        {{ form.cache_read_cost_per_million }}
+                        {% if form.cache_read_cost_per_million.errors %}
+                        <div class="form-error-text">{% for e in form.cache_read_cost_per_million.errors %}{{ e }}{% endfor %}</div>
+                        {% endif %}
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Cache Creation Cost" %} <span class="text-base-content/40 font-normal">$</span></label>
+                        {{ form.cache_creation_cost_per_million }}
+                        {% if form.cache_creation_cost_per_million.errors %}
+                        <div class="form-error-text">{% for e in form.cache_creation_cost_per_million.errors %}{{ e }}{% endfor %}</div>
+                        {% endif %}
+                    </div>
                 </div>
             </div>
         </div>
 
-        <!-- Pricing -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                {% trans "Pricing (per million tokens)" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Input Cost" %} <span class="text-gray-400 font-normal">$</span></label>
-                    {{ form.input_cost_per_million }}
+        <!-- Capabilities Section -->
+        <div class="section-card mt-5">
+            <div class="section-card-body">
+                <div class="section-title mb-5">
+                    <div class="section-icon bg-accent/8 text-accent">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+                    </div>
+                    {% trans "Capabilities" %}
                 </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Output Cost" %} <span class="text-gray-400 font-normal">$</span></label>
-                    {{ form.output_cost_per_million }}
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
+                    <div class="form-group">
+                        <label class="form-label">{% trans "Max Output Tokens" %}</label>
+                        {{ form.max_output_tokens }}
+                        <span class="form-help">{% trans "Maximum number of tokens the model can generate" %}</span>
+                    </div>
                 </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Cache Read Cost" %} <span class="text-gray-400 font-normal">$</span></label>
-                    {{ form.cache_read_cost_per_million }}
+                <div class="flex flex-wrap gap-3">
+                    <label class="check-item">
+                        {{ form.supports_streaming }}
+                        <span class="text-sm">{% trans "Streaming" %}</span>
+                    </label>
+                    <label class="check-item">
+                        {{ form.supports_vision }}
+                        <span class="text-sm">{% trans "Vision" %}</span>
+                    </label>
+                    <label class="check-item">
+                        {{ form.supports_function_calling }}
+                        <span class="text-sm">{% trans "Function Calling" %}</span>
+                    </label>
+                    <label class="check-item">
+                        {{ form.supports_json_mode }}
+                        <span class="text-sm">{% trans "JSON Mode" %}</span>
+                    </label>
+                    <label class="check-item">
+                        {{ form.is_active }}
+                        <span class="text-sm">{% trans "Active" %}</span>
+                    </label>
                 </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Cache Creation Cost" %} <span class="text-gray-400 font-normal">$</span></label>
-                    {{ form.cache_creation_cost_per_million }}
-                </div>
-            </div>
-        </div>
-
-        <!-- Capabilities -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
-                {% trans "Capabilities" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Max Output Tokens" %}</label>
-                    {{ form.max_output_tokens }}
-                </div>
-                <div></div>
-            </div>
-            <div class="form-check-row">
-                <label class="form-check-item">
-                    {{ form.supports_streaming }}
-                    <span>{% trans "Streaming" %}</span>
-                </label>
-                <label class="form-check-item">
-                    {{ form.supports_vision }}
-                    <span>{% trans "Vision" %}</span>
-                </label>
-                <label class="form-check-item">
-                    {{ form.supports_function_calling }}
-                    <span>{% trans "Function Calling" %}</span>
-                </label>
-                <label class="form-check-item">
-                    {{ form.supports_json_mode }}
-                    <span>{% trans "JSON Mode" %}</span>
-                </label>
-                <label class="form-check-item">
-                    {{ form.is_active }}
-                    <span>{% trans "Active" %}</span>
-                </label>
             </div>
         </div>
 
-        <div class="form-actions">
-            <button type="submit" class="btn btn-primary">{% trans "Update Pricing" %}</button>
-            <a href="{% url 'gateway:model_pricing_list' %}" class="btn btn-secondary">{% trans "Cancel" %}</a>
+        <div class="form-actions mt-5">
+            <div></div>
+            <div class="flex items-center gap-3">
+                <a href="{% url 'gateway:model_pricing_list' %}" class="btn btn-ghost">{% trans "Cancel" %}</a>
+                <button type="submit" class="btn btn-primary">
+                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    {% trans "Update Pricing" %}
+                </button>
+            </div>
         </div>
     </form>
 </div>

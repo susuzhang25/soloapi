@@ -8,29 +8,61 @@ from .models import (
     ModelPricing, ApiKey, Transaction, ProviderTemplate,
 )
 
-# Shared Tailwind CSS class strings
-_INPUT = "field"
-_SELECT = "field"
-_TEXTAREA = "field"
-_CHECKBOX = "cb"
+# DaisyUI + Tailwind CSS 样式常量 — 无边框，聚焦时底部高亮
+_INPUT_CLASS = "input w-full focus:outline-none focus:bg-base-200/50 transition-all"
+_SELECT_CLASS = "select w-full focus:outline-none focus:bg-base-200/50 transition-all"
+_TEXTAREA_CLASS = "textarea w-full focus:outline-none focus:bg-base-200/50 transition-all min-h-[100px]"
+_TEXTAREA_SMALL_CLASS = "textarea w-full focus:outline-none focus:bg-base-200/50 transition-all min-h-[60px]"
+_CHECKBOX_CLASS = "checkbox checkbox-primary"
+_NUMBER_CLASS = "input w-full focus:outline-none focus:bg-base-200/50 transition-all"
+_URL_CLASS = "input w-full focus:outline-none focus:bg-base-200/50 transition-all font-mono text-sm"
 
 
 class LoginForm(AuthenticationForm):
-    username = forms.CharField(widget=forms.TextInput(attrs={"class": _INPUT, "placeholder": "Username"}))
-    password = forms.CharField(widget=forms.PasswordInput(attrs={"class": _INPUT, "placeholder": "Password"}))
+    username = forms.CharField(
+        widget=forms.TextInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Enter your username"
+        })
+    )
+    password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Enter your password"
+        })
+    )
 
 
 class SetupAdminForm(forms.ModelForm):
-    password = forms.CharField(widget=forms.PasswordInput(attrs={"class": _INPUT, "placeholder": "Password"}))
-    confirm_password = forms.CharField(widget=forms.PasswordInput(attrs={"class": _INPUT, "placeholder": "Confirm Password"}))
+    password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Create a secure password"
+        })
+    )
+    confirm_password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Confirm your password"
+        })
+    )
 
     class Meta:
         model = User
         fields = ["username", "display_name", "email"]
         widgets = {
-            "username": forms.TextInput(attrs={"class": _INPUT}),
-            "display_name": forms.TextInput(attrs={"class": _INPUT}),
-            "email": forms.EmailInput(attrs={"class": _INPUT}),
+            "username": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "admin"
+            }),
+            "display_name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "Administrator"
+            }),
+            "email": forms.EmailInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "admin@example.com"
+            }),
         }
 
     def clean(self):
@@ -53,16 +85,40 @@ class SetupAdminForm(forms.ModelForm):
 class ProviderForm(forms.ModelForm):
     supported_models_text = forms.CharField(
         required=False,
-        widget=forms.Textarea(attrs={"class": _TEXTAREA, "placeholder": "One model per line"}),
-        help_text="One model name per line",
+        widget=forms.Textarea(attrs={
+            "class": _TEXTAREA_CLASS,
+            "placeholder": "gpt-4o\nclaude-3-5-sonnet\ndeepseek-chat",
+            "rows": "4"
+        }),
+        help_text="One model name per line. Used for model listing and validation.",
     )
     model_mappings_json = forms.CharField(
         required=False,
-        widget=forms.Textarea(attrs={"class": _TEXTAREA, "placeholder": '{"gpt-4o": "qwen-plus"}'}),
-        help_text="JSON: platform_model -> provider_model",
+        widget=forms.Textarea(attrs={
+            "class": _TEXTAREA_CLASS + " font-mono text-sm",
+            "placeholder": '{\n  "gpt-4o": "qwen-plus",\n  "claude-3": "deepseek-v3"\n}',
+            "rows": "4"
+        }),
+        help_text="JSON mapping from platform model names to provider-specific names",
     )
-    config_json = forms.CharField(required=False, widget=forms.Textarea(attrs={"class": _TEXTAREA}))
-    headers_json = forms.CharField(required=False, widget=forms.Textarea(attrs={"class": _TEXTAREA}))
+    config_json = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={
+            "class": _TEXTAREA_CLASS + " font-mono text-sm",
+            "placeholder": '{\n  "timeout": 30,\n  "retries": 3\n}',
+            "rows": "4"
+        }),
+        help_text="Custom provider configuration in JSON format"
+    )
+    headers_json = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={
+            "class": _TEXTAREA_CLASS + " font-mono text-sm",
+            "placeholder": '{\n  "X-Custom-Header": "value"\n}',
+            "rows": "3"
+        }),
+        help_text="Extra HTTP headers to include in requests (JSON format)"
+    )
 
     class Meta:
         model = Provider
@@ -76,25 +132,75 @@ class ProviderForm(forms.ModelForm):
             "is_enabled", "in_failover_queue", "notes",
         ]
         widgets = {
-            "name": forms.TextInput(attrs={"class": _INPUT}),
-            "provider_type": forms.Select(attrs={"class": _SELECT}),
-            "app_type": forms.Select(attrs={"class": _SELECT}),
-            "category": forms.Select(attrs={"class": _SELECT}),
-            "base_url": forms.URLInput(attrs={"class": _INPUT}),
-            "openai_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
-            "anthropic_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
-            "api_key": forms.TextInput(attrs={"class": _INPUT}),
-            "api_key_header": forms.TextInput(attrs={"class": _INPUT}),
-            "default_model": forms.TextInput(attrs={"class": _INPUT}),
-            "weight": forms.NumberInput(attrs={"class": _INPUT}),
-            "cost_multiplier": forms.NumberInput(attrs={"class": _INPUT, "step": "0.0001"}),
-            "limit_daily_usd": forms.NumberInput(attrs={"class": _INPUT, "step": "0.01"}),
-            "limit_monthly_usd": forms.NumberInput(attrs={"class": _INPUT, "step": "0.01"}),
-            "limit_requests_per_minute": forms.NumberInput(attrs={"class": _INPUT}),
-            "limit_tokens_per_minute": forms.NumberInput(attrs={"class": _INPUT}),
-            "is_enabled": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
-            "in_failover_queue": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
-            "notes": forms.Textarea(attrs={"class": _TEXTAREA}),
+            "name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., OpenAI Production"
+            }),
+            "provider_type": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "app_type": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "category": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "base_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://api.openai.com/v1"
+            }),
+            "openai_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://api.openai.com/v1/chat/completions"
+            }),
+            "anthropic_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://api.anthropic.com/v1/messages"
+            }),
+            "api_key": forms.TextInput(attrs={
+                "class": _INPUT_CLASS + " font-mono",
+                "placeholder": "sk-..."
+            }),
+            "api_key_header": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "Authorization"
+            }),
+            "default_model": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., gpt-4o"
+            }),
+            "weight": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "100"
+            }),
+            "cost_multiplier": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.0001",
+                "placeholder": "1.0"
+            }),
+            "limit_daily_usd": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.01",
+                "placeholder": "Unlimited"
+            }),
+            "limit_monthly_usd": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.01",
+                "placeholder": "Unlimited"
+            }),
+            "limit_requests_per_minute": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "Unlimited"
+            }),
+            "limit_tokens_per_minute": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "Unlimited"
+            }),
+            "is_enabled": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
+            "in_failover_queue": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
+            "notes": forms.Textarea(attrs={
+                "class": _TEXTAREA_SMALL_CLASS,
+                "placeholder": "Optional notes about this provider...",
+                "rows": "3"
+            }),
+        }
+        help_texts = {
+            "weight": "Higher weight = more traffic. Default: 100",
+            "cost_multiplier": "Multiplier applied to all costs from this provider",
         }
 
     def __init__(self, *args, **kwargs):
@@ -136,17 +242,35 @@ class ProviderKeyForm(forms.ModelForm):
         model = ProviderKey
         fields = ["name", "api_key", "weight", "notes"]
         widgets = {
-            "name": forms.TextInput(attrs={"class": _INPUT}),
-            "api_key": forms.TextInput(attrs={"class": _INPUT, "placeholder": "sk-..."}),
-            "weight": forms.NumberInput(attrs={"class": _INPUT}),
-            "notes": forms.Textarea(attrs={"class": _TEXTAREA}),
+            "name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., Primary Key"
+            }),
+            "api_key": forms.TextInput(attrs={
+                "class": _INPUT_CLASS + " font-mono",
+                "placeholder": "sk-..."
+            }),
+            "weight": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "100"
+            }),
+            "notes": forms.Textarea(attrs={
+                "class": _TEXTAREA_SMALL_CLASS,
+                "placeholder": "Optional notes...",
+                "rows": "2"
+            }),
         }
 
 
 class ProviderTemplateForm(forms.ModelForm):
     supported_models_text = forms.CharField(
         required=False,
-        widget=forms.Textarea(attrs={"class": _TEXTAREA, "rows": "5", "placeholder": "One model per line"}),
+        widget=forms.Textarea(attrs={
+            "class": _TEXTAREA_CLASS,
+            "placeholder": "gpt-4o\nclaude-3-5-sonnet",
+            "rows": "4"
+        }),
+        help_text="One model name per line"
     )
 
     class Meta:
@@ -157,19 +281,50 @@ class ProviderTemplateForm(forms.ModelForm):
             "api_key_header", "default_model", "website_url", "sort_index",
         ]
         widgets = {
-            "name": forms.TextInput(attrs={"class": _INPUT}),
-            "slug": forms.TextInput(attrs={"class": _INPUT, "placeholder": "e.g. my-provider"}),
-            "description": forms.Textarea(attrs={"class": _TEXTAREA, "rows": "2"}),
-            "provider_type": forms.Select(attrs={"class": _SELECT}),
-            "app_type": forms.Select(attrs={"class": _SELECT}),
-            "category": forms.Select(attrs={"class": _SELECT}),
-            "base_url": forms.URLInput(attrs={"class": _INPUT}),
-            "openai_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
-            "anthropic_url": forms.URLInput(attrs={"class": _INPUT, "placeholder": "https://..."}),
-            "api_key_header": forms.TextInput(attrs={"class": _INPUT}),
-            "default_model": forms.TextInput(attrs={"class": _INPUT}),
-            "website_url": forms.URLInput(attrs={"class": _INPUT}),
-            "sort_index": forms.NumberInput(attrs={"class": _INPUT}),
+            "name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., OpenAI"
+            }),
+            "slug": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., openai"
+            }),
+            "description": forms.Textarea(attrs={
+                "class": _TEXTAREA_SMALL_CLASS,
+                "placeholder": "Brief description of this provider...",
+                "rows": "2"
+            }),
+            "provider_type": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "app_type": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "category": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "base_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://api.openai.com/v1"
+            }),
+            "openai_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://api.openai.com/v1/chat/completions"
+            }),
+            "anthropic_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://api.anthropic.com/v1/messages"
+            }),
+            "api_key_header": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "Authorization"
+            }),
+            "default_model": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., gpt-4o"
+            }),
+            "website_url": forms.URLInput(attrs={
+                "class": _URL_CLASS,
+                "placeholder": "https://openai.com"
+            }),
+            "sort_index": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "0"
+            }),
         }
 
     def __init__(self, *args, **kwargs):
@@ -192,9 +347,15 @@ class ModelMappingForm(forms.ModelForm):
         model = ModelMapping
         fields = ["platform_model", "provider_model", "is_active"]
         widgets = {
-            "platform_model": forms.TextInput(attrs={"class": _INPUT, "placeholder": "e.g. gpt-4o"}),
-            "provider_model": forms.TextInput(attrs={"class": _INPUT, "placeholder": "e.g. qwen-plus"}),
-            "is_active": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
+            "platform_model": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., gpt-4o"
+            }),
+            "provider_model": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., qwen-plus"
+            }),
+            "is_active": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
         }
 
 
@@ -209,18 +370,43 @@ class ModelPricingForm(forms.ModelForm):
             "is_active",
         ]
         widgets = {
-            "display_name": forms.TextInput(attrs={"class": _INPUT}),
-            "input_cost_per_million": forms.NumberInput(attrs={"class": _INPUT, "step": "0.000001"}),
-            "output_cost_per_million": forms.NumberInput(attrs={"class": _INPUT, "step": "0.000001"}),
-            "cache_read_cost_per_million": forms.NumberInput(attrs={"class": _INPUT, "step": "0.000001"}),
-            "cache_creation_cost_per_million": forms.NumberInput(attrs={"class": _INPUT, "step": "0.000001"}),
-            "context_length": forms.NumberInput(attrs={"class": _INPUT}),
-            "max_output_tokens": forms.NumberInput(attrs={"class": _INPUT}),
-            "supports_streaming": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
-            "supports_vision": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
-            "supports_function_calling": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
-            "supports_json_mode": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
-            "is_active": forms.CheckboxInput(attrs={"class": _CHECKBOX}),
+            "display_name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "e.g., GPT-4 Turbo"
+            }),
+            "input_cost_per_million": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.000001",
+                "placeholder": "10.00"
+            }),
+            "output_cost_per_million": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.000001",
+                "placeholder": "30.00"
+            }),
+            "cache_read_cost_per_million": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.000001",
+                "placeholder": "0.00"
+            }),
+            "cache_creation_cost_per_million": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.000001",
+                "placeholder": "0.00"
+            }),
+            "context_length": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "128000"
+            }),
+            "max_output_tokens": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "placeholder": "4096"
+            }),
+            "supports_streaming": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
+            "supports_vision": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
+            "supports_function_calling": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
+            "supports_json_mode": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
+            "is_active": forms.CheckboxInput(attrs={"class": _CHECKBOX_CLASS}),
         }
 
 
@@ -229,32 +415,61 @@ class ApiKeyForm(forms.ModelForm):
         model = ApiKey
         fields = ["name", "daily_limit_usd", "tags"]
         widgets = {
-            "name": forms.TextInput(attrs={"class": _INPUT, "placeholder": "My API Key"}),
-            "daily_limit_usd": forms.NumberInput(attrs={"class": _INPUT, "step": "0.01"}),
-            "tags": forms.TextInput(attrs={"class": _INPUT, "placeholder": "tag1, tag2"}),
+            "name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "My API Key"
+            }),
+            "daily_limit_usd": forms.NumberInput(attrs={
+                "class": _NUMBER_CLASS,
+                "step": "0.01",
+                "placeholder": "Unlimited"
+            }),
+            "tags": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "production, app-v1"
+            }),
         }
 
 
 class UserForm(forms.ModelForm):
-    password = forms.CharField(required=False, widget=forms.PasswordInput(attrs={"class": _INPUT, "placeholder": "Leave blank to keep current"}))
+    password = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Leave blank to keep current password"
+        }),
+        help_text="Leave blank to keep current password"
+    )
 
     class Meta:
         model = User
         fields = ["username", "display_name", "email", "role", "status", "notes"]
         widgets = {
-            "username": forms.TextInput(attrs={"class": _INPUT}),
-            "display_name": forms.TextInput(attrs={"class": _INPUT}),
-            "email": forms.EmailInput(attrs={"class": _INPUT}),
-            "role": forms.Select(attrs={"class": _SELECT}),
-            "status": forms.Select(attrs={"class": _SELECT}),
-            "notes": forms.Textarea(attrs={"class": _TEXTAREA}),
+            "username": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "username"
+            }),
+            "display_name": forms.TextInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "Full Name"
+            }),
+            "email": forms.EmailInput(attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "user@example.com"
+            }),
+            "role": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "status": forms.Select(attrs={"class": _SELECT_CLASS}),
+            "notes": forms.Textarea(attrs={
+                "class": _TEXTAREA_SMALL_CLASS,
+                "placeholder": "Optional notes...",
+                "rows": "3"
+            }),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             self.fields["password"].required = False
-            self.fields["password"].help_text = "Leave blank to keep current password"
 
     def save(self, commit=True):
         user = super().save(commit=False)
@@ -269,19 +484,41 @@ class UserForm(forms.ModelForm):
 class BalanceAdjustForm(forms.Form):
     amount = forms.DecimalField(
         max_digits=12, decimal_places=4,
-        widget=forms.NumberInput(attrs={"class": _INPUT, "step": "0.01"}),
-        help_text="Positive to add, negative to deduct",
+        widget=forms.NumberInput(attrs={
+            "class": _NUMBER_CLASS,
+            "step": "0.01",
+            "placeholder": "0.00"
+        }),
+        help_text="Positive to add, negative to deduct"
     )
     description = forms.CharField(
         required=False,
-        widget=forms.TextInput(attrs={"class": _INPUT, "placeholder": "Reason for adjustment"}),
+        widget=forms.TextInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Reason for adjustment"
+        })
     )
 
 
 class ChangePasswordForm(forms.Form):
-    old_password = forms.CharField(widget=forms.PasswordInput(attrs={"class": _INPUT}))
-    new_password = forms.CharField(widget=forms.PasswordInput(attrs={"class": _INPUT}))
-    confirm_password = forms.CharField(widget=forms.PasswordInput(attrs={"class": _INPUT}))
+    old_password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Current password"
+        })
+    )
+    new_password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "New password"
+        })
+    )
+    confirm_password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            "class": _INPUT_CLASS,
+            "placeholder": "Confirm new password"
+        })
+    )
 
     def clean(self):
         cleaned = super().clean()

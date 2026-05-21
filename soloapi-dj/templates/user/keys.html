@@ -1,112 +1,167 @@
 {% extends "admin_layout.html" %}
 {% load i18n %}
-{% block title %}My API Keys - SoloAPI{% endblock %}
+{% block title %}{% trans "My API Keys" %} — SoloAPI{% endblock %}
+{% block nav_user_keys %}nav-active{% endblock %}
 {% block content %}
-<div class="space-y-5 max-w-4xl">
-    <div class="page-header">
-        <div class="page-title">{% trans "My API Keys" %}</div>
-    </div>
+<div class="space-y-5">
 
-    <div class="card">
-        <div class="form-section-title">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 4v16m8-8H4"/></svg>
-            {% trans "Create New Key" %}
+  <!-- Page Header -->
+  <div class="page-header">
+    <div>
+      <div class="page-title">{% trans "API Keys" %}</div>
+      <div class="page-subtitle-soft">{% trans "Manage your API keys for programmatic access" %}</div>
+    </div>
+  </div>
+
+  <!-- Create Key Card -->
+  <div class="table-card">
+    <div class="px-6 pt-5 pb-4">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="stat-icon stat-icon-indigo">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 4v16m8-8H4"/></svg>
         </div>
-        <form method="post" id="key-form">
-            {% csrf_token %}
-            {% if form.errors %}
-            <div class="form-banner form-banner-error" style="margin-bottom:16px">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
-                <div>{% for field, errors in form.errors.items %}{% for e in errors %}<div>{{ e }}</div>{% endfor %}{% endfor %}</div>
-            </div>
-            {% endif %}
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Name" %}</label>
-                    <input type="text" name="name" placeholder="{% trans 'My API Key' %}" class="field">
-                    <span class="form-help">{% trans "A descriptive name for this key" %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Daily Limit (USD)" %}</label>
-                    <input type="number" name="daily_limit_usd" step="0.01" class="field">
-                    <span class="form-help">{% trans "Max spend per day. Leave empty for unlimited." %}</span>
-                </div>
-            </div>
-            <button type="submit" class="btn btn-primary">{% trans "Create Key" %}</button>
-        </form>
+        <div>
+          <div class="font-semibold text-base-content">{% trans "Create New Key" %}</div>
+          <div class="text-xs text-base-content/50">{% trans "Generate a new API key for your applications" %}</div>
+        </div>
+      </div>
+      <form method="post" id="key-form">
+        {% csrf_token %}
+        {% if form.errors %}
+        <div class="form-banner form-banner-error" style="margin-bottom:16px">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+          <div>{% for field, errors in form.errors.items %}{% for e in errors %}<div>{{ e }}</div>{% endfor %}{% endfor %}</div>
+        </div>
+        {% endif %}
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">{% trans "Name" %}</label>
+            <input type="text" name="name" placeholder="{% trans 'e.g. Production, Staging' %}" class="field">
+            <span class="form-help">{% trans "A descriptive name to identify this key" %}</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">{% trans "Daily Limit (USD)" %}</label>
+            <input type="number" name="daily_limit_usd" step="0.01" placeholder="{% trans 'Unlimited' %}" class="field">
+            <span class="form-help">{% trans "Max spend per day. Leave empty for unlimited." %}</span>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          {% trans "Create Key" %}
+        </button>
+      </form>
     </div>
+  </div>
 
-    <div class="table-card">
-        <table class="tbl">
-            <thead>
-                <tr>
-                    <th>{% trans "Name" %}</th>
-                    <th>{% trans "Key" %}</th>
-                    <th>{% trans "Status" %}</th>
-                    <th>{% trans "Requests" %}</th>
-                    <th>{% trans "Created" %}</th>
-                    <th class="text-right">{% trans "Actions" %}</th>
-                </tr>
-            </thead>
-            <tbody>
-            {% for key in keys %}
-            <tr id="ukey-{{ key.pk }}">
-                <td>{{ key.name|default:"-" }}</td>
-                <td class="font-mono text-xs text-gray-500" x-data="{ show: false, copied: false, fullKey: '{{ key.key_value|escapejs }}', maskedKey: '{{ key.key_prefix|escapejs }}...' }">
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <span class="break-all" x-text="show ? fullKey : maskedKey"></span>
-                        <button type="button"
-                                @click="show = !show"
-                                class="btn btn-xs btn-ghost"
-                                :title="show ? '{% trans "隐藏密钥" %}' : '{% trans "查看密钥" %}'"
-                                :aria-label="show ? '{% trans "隐藏密钥" %}' : '{% trans "查看密钥" %}'">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                <path x-show="!show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
-                                <path x-show="!show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path>
-                                <path x-show="show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 3l18 18"></path>
-                                <path x-show="show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.584 10.587a2 2 0 002.829 2.829"></path>
-                                <path x-show="show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.878 5.092A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.542 7a9.97 9.97 0 01-4.132 5.411M6.228 6.223A9.965 9.965 0 002.458 12a9.965 9.965 0 004.77 5.777"></path>
-                            </svg>
-                        </button>
-                        <button type="button"
-                                @click="navigator.clipboard.writeText(fullKey); copied = true; setTimeout(() => copied = false, 1500)"
-                                class="btn btn-xs btn-ghost"
-                                :title="copied ? '{% trans "已复制" %}' : '{% trans "复制密钥" %}'"
-                                :aria-label="copied ? '{% trans "已复制" %}' : '{% trans "复制密钥" %}'">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2"></path>
-                                <rect x="8" y="8" width="12" height="12" rx="2" stroke-width="1.8"></rect>
-                            </svg>
-                        </button>
-                    </div>
-                </td>
-                <td>
-                    <span class="badge {% if key.is_active %}badge-green{% else %}badge-red{% endif %}">
-                        {% if key.is_active %}{% trans "Active" %}{% else %}{% trans "Inactive" %}{% endif %}
-                    </span>
-                </td>
-                <td>{{ key.total_requests }}</td>
-                <td class="text-xs text-gray-500">{{ key.created_at|date:"Y-m-d" }}</td>
-                <td class="text-right">
-                    <form method="post" action="{% url 'gateway:user_key_delete' key.pk %}">
-                        {% csrf_token %}
-                        <button type="submit" hx-post="{% url 'gateway:user_key_delete' key.pk %}" hx-target="#ukey-{{ key.pk }}" hx-swap="outerHTML" hx-confirm="{% trans "Delete this key?" %}"
-                                class="btn btn-xs btn-danger" title="{% trans "删除密钥" %}" aria-label="{% trans "删除密钥" %}">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 7h12"></path>
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2"></path>
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7l1 12h6l1-12"></path>
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10 11v4M14 11v4"></path>
-                            </svg>
-                        </button>
-                    </form>
-                </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="6" class="text-center text-gray-400 py-8">{% trans "No API keys yet. Create one above." %}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
+  <!-- Keys Table -->
+  {% if keys %}
+  <div class="table-card">
+    <table class="tbl">
+      <thead>
+        <tr>
+          <th>{% trans "Name" %}</th>
+          <th>{% trans "Key" %}</th>
+          <th>{% trans "Status" %}</th>
+          <th>{% trans "Requests" %}</th>
+          <th>{% trans "Daily Limit" %}</th>
+          <th>{% trans "Created" %}</th>
+          <th class="text-right">{% trans "Actions" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for key in keys %}
+      <tr id="ukey-{{ key.pk }}">
+        <td>
+          <div class="font-medium">{{ key.name|default:"Untitled" }}</div>
+        </td>
+        <td x-data="{ show: false, copied: false, fullKey: '{{ key.key_value|escapejs }}', maskedKey: '{{ key.key_prefix|escapejs }}………' }">
+          <div class="flex items-center gap-1.5">
+            <code class="text-xs font-mono text-base-content/60 break-all" x-text="show ? fullKey : maskedKey"></code>
+            <button type="button"
+                    @click="show = !show"
+                    class="btn btn-xs btn-ghost p-1"
+                    :title="show ? '{% trans "Hide key" %}' : '{% trans "Show key" %}'">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path x-show="!show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
+                <path x-show="!show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path>
+                <path x-show="show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 3l18 18"></path>
+                <path x-show="show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.584 10.587a2 2 0 002.829 2.829"></path>
+                <path x-show="show" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.878 5.092A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.542 7a9.97 9.97 0 01-4.132 5.411M6.228 6.223A9.965 9.965 0 002.458 12a9.965 9.965 0 004.77 5.777"></path>
+              </svg>
+            </button>
+            <button type="button"
+                    @click="navigator.clipboard.writeText(fullKey); copied = true; setTimeout(() => copied = false, 1500)"
+                    class="btn btn-xs btn-ghost p-1"
+                    :title="copied ? '{% trans "Copied" %}' : '{% trans "Copy key" %}'">
+              <svg x-show="!copied" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2"></path>
+                <rect x="8" y="8" width="12" height="12" rx="2" stroke-width="1.8"></rect>
+              </svg>
+              <svg x-show="copied" class="w-3.5 h-3.5 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 13l4 4L19 7"></path>
+              </svg>
+            </button>
+          </div>
+        </td>
+        <td>
+          <span class="badge {% if key.is_active %}badge-green{% else %}badge-red{% endif %}">
+            {% if key.is_active %}{% trans "Active" %}{% else %}{% trans "Inactive" %}{% endif %}
+          </span>
+        </td>
+        <td class="font-mono text-sm">{{ key.total_requests|default:"0" }}</td>
+        <td class="text-sm">
+          {% if key.daily_limit_usd %}
+            <span class="font-mono">${{ key.daily_limit_usd|floatformat:2 }}</span>
+          {% else %}
+            <span class="text-base-content/40">{% trans "Unlimited" %}</span>
+          {% endif %}
+        </td>
+        <td class="text-sm text-base-content/50">{{ key.created_at|date:"Y-m-d" }}</td>
+        <td class="text-right">
+          <form method="post" action="{% url 'gateway:user_key_delete' key.pk %}">
+            {% csrf_token %}
+            <button type="submit"
+                    hx-post="{% url 'gateway:user_key_delete' key.pk %}"
+                    hx-target="#ukey-{{ key.pk }}"
+                    hx-swap="outerHTML"
+                    hx-confirm="{% trans "Are you sure you want to delete this key? This cannot be undone." %}"
+                    class="btn btn-xs btn-danger"
+                    title="{% trans "Delete key" %}">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+              </svg>
+            </button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <!-- Empty State -->
+  <div class="table-card">
+    <div class="flex flex-col items-center justify-center py-16 px-6">
+      <div class="stat-icon stat-icon-indigo mb-4">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+      </div>
+      <div class="font-semibold text-base-content mb-1">{% trans "No API keys yet" %}</div>
+      <div class="text-sm text-base-content/50 mb-4">{% trans "Create your first API key above to get started." %}</div>
     </div>
+  </div>
+  {% endif %}
+
+  <!-- Info Card -->
+  <div class="table-card">
+    <div class="px-6 py-4">
+      <div class="flex items-start gap-3">
+        <svg class="w-4 h-4 text-info mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <div class="text-sm text-base-content/60">
+          {% trans "Use your API key as a Bearer token in the Authorization header. Keep it secret and rotate it regularly for security." %}
+        </div>
+      </div>
+    </div>
+  </div>
+
 </div>
 {% endblock %}

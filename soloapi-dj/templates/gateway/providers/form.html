@@ -1,308 +1,381 @@
 {% extends "admin_layout.html" %}
 {% load i18n %}
-{% block title %}{% if provider %}Edit Provider{% else %}New Provider{% endif %} - SoloAPI{% endblock %}
+{% block page_title %}{% if provider %}{% trans "Edit Provider" %}{% else %}{% trans "New Provider" %}{% endif %} — SoloAPI{% endblock %}
+{% block nav_providers %}nav-active{% endblock %}
+
 {% block content %}
-<div class="max-w-4xl mx-auto space-y-6">
-    <div class="page-header">
-        <div>
-            <div class="page-title">{% if provider %}{% trans "Edit Provider" %}: {{ provider.name }}{% else %}{% trans "New Provider" %}{% endif %}</div>
+<div class="max-w-4xl mx-auto space-y-5" x-data="providerForm()">
+
+  <!-- Page Header -->
+  <div class="page-header">
+    <div>
+      <div class="flex items-center gap-3">
+        <h1 class="page-title">
+          {% if provider %}{{ provider.name }}{% else %}{% trans "New Provider" %}{% endif %}
+        </h1>
+        {% if provider %}
+          {% if provider.is_enabled %}
+          <span class="badge badge-success badge-sm">{% trans "Active" %}</span>
+          {% else %}
+          <span class="badge badge-error badge-sm">{% trans "Disabled" %}</span>
+          {% endif %}
+        {% endif %}
+      </div>
+      <p class="page-subtitle">
+        {% if provider %}{% trans "Edit upstream AI provider" %}{% else %}{% trans "Add a new AI service provider" %}{% endif %}
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="{% url 'gateway:provider_list' %}" class="btn btn-ghost btn-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
+        </svg>
+        {% trans "Back" %}
+      </a>
+      {% if provider %}
+      <button type="button" onclick="testConnection()" class="btn btn-outline btn-sm" id="test-btn">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+        </svg>
+        {% trans "Test" %}
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if form.non_field_errors %}
+  <div class="alert alert-error">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    <div>{% for err in form.non_field_errors %}<p>{{ err }}</p>{% endfor %}</div>
+  </div>
+  {% endif %}
+
+  {% if template_obj %}
+  <div class="alert alert-info text-sm">
+    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    <div>
+      <span class="font-medium">{% trans "From template:" %}</span> {{ template_obj.name }} — {% trans "Fill in the API Key below." %}
+    </div>
+  </div>
+  {% endif %}
+
+  <form method="post" id="provider-form" @submit="buildMappingsJSON()">
+    {% csrf_token %}
+
+    {# ─── Section A: Basic ─── #}
+    <div class="section-card mb-5">
+      <div class="section-card-body">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Name" %} <span class="text-error">*</span></span></label>
+            {{ form.name }}
+            {% if form.name.errors %}<label class="label"><span class="label-text-alt text-error">{{ form.name.errors.0 }}</span></label>{% endif %}
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Protocol" %}</span></label>
+            {{ form.provider_type }}
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "App Type" %}</span></label>
+            {{ form.app_type }}
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Category" %}</span></label>
+            {{ form.category }}
+          </div>
+
+          <div class="form-control md:col-span-2">
+            <label class="label"><span class="label-text font-medium">{% trans "Base URL" %}</span></label>
+            {{ form.base_url }}
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "OpenAI URL" %}</span></label>
+            {{ form.openai_url }}
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Anthropic URL" %}</span></label>
+            {{ form.anthropic_url }}
+          </div>
+
+          <div class="form-control md:col-span-2">
+            <label class="label"><span class="label-text font-medium">{% trans "API Key" %}</span></label>
+            <div class="relative">
+              {{ form.api_key }}
+              <button type="button" onclick="togglePassword('id_api_key')" class="absolute right-3 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content/70">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Key Header" %}</span></label>
+            {{ form.api_key_header }}
+          </div>
+
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Default Model" %}</span></label>
+            {{ form.default_model }}
+          </div>
         </div>
-        <a href="{% url 'gateway:provider_list' %}" class="btn btn-ghost">{% trans "Back to list" %}</a>
+      </div>
     </div>
 
-    {% if form.non_field_errors %}
-    <div class="form-banner form-banner-error">
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
-        <div>
-            {% for err in form.non_field_errors %}<div>{{ err }}</div>{% endfor %}
+    {# ─── Section B: Models ─── #}
+    <div class="section-card mb-5">
+      <div class="section-card-body">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+          <!-- Supported Models -->
+          <div>
+            <label class="label"><span class="label-text font-medium">{% trans "Supported Models" %}</span></label>
+            {{ form.supported_models_text }}
+            <div class="text-xs text-base-content/40 mt-1">{% trans "One model name per line" %}</div>
+          </div>
+
+          <!-- Model Mappings (Alpine.js key-value UI) -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="label-text font-medium">{% trans "Model Mappings" %}</label>
+              <button type="button" @click="addMapping()" class="btn btn-ghost btn-xs text-primary">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                {% trans "Add" %}
+              </button>
+            </div>
+            <div class="text-xs text-base-content/40 mb-2">{% trans "Map platform model names to provider-specific names" %}</div>
+
+            <div class="space-y-2">
+              <template x-for="(m, i) in mappings" :key="i">
+                <div class="flex items-center gap-2">
+                  <input type="text" x-model="m.platform" :placeholder="{% trans 'Platform model' %}"
+                         class="input input-bordered input-sm flex-1 font-mono text-xs">
+                  <svg class="w-4 h-4 text-base-content/30 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/>
+                  </svg>
+                  <input type="text" x-model="m.provider" :placeholder="{% trans 'Provider model' %}"
+                         class="input input-bordered input-sm flex-1 font-mono text-xs">
+                  <button type="button" @click="removeMapping(i)" class="btn btn-ghost btn-xs text-error/60 hover:text-error">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                  </button>
+                </div>
+              </template>
+              <div x-show="mappings.length === 0" class="text-xs text-base-content/30 py-3 text-center border border-dashed border-base-300 rounded-lg">
+                {% trans "No mappings — platform model names pass through unchanged" %}
+              </div>
+            </div>
+
+            <!-- Hidden field for JSON submission -->
+            <input type="hidden" name="model_mappings_json" id="id_model_mappings_json" value="">
+          </div>
         </div>
-    </div>
-    {% endif %}
 
-    {% if template_obj %}
-    <div class="form-banner form-banner-info">
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-        <span>{% trans "Creating from template:" %} <strong>{{ template_obj.name }}</strong>.
-            {% trans "Fill in the API Key below — all other fields are pre-filled." %}</span>
-        <input type="hidden" name="_template_id" value="{{ template_obj.pk }}">
+        <div class="form-control max-w-xs mt-4">
+          <label class="label"><span class="label-text font-medium">{% trans "Routing Weight" %}</span></label>
+          {{ form.weight }}
+        </div>
+      </div>
     </div>
-    {% endif %}
 
-    <form method="post" class="card">
+    {# ─── Section C: Advanced (collapsible) ─── #}
+    <details class="section-card mb-5 group">
+      <summary class="section-card-body cursor-pointer select-none flex items-center justify-between">
+        <span class="text-sm font-medium text-base-content/60">{% trans "Advanced Options" %}</span>
+        <svg class="w-4 h-4 text-base-content/30 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+        </svg>
+      </summary>
+      <div class="section-card-body pt-0 space-y-5">
+
+        <div class="flex flex-wrap gap-6">
+          <label class="check-item">
+            {{ form.is_enabled }}
+            <span class="text-sm">{% trans "Enabled" %}</span>
+          </label>
+          <label class="check-item">
+            {{ form.in_failover_queue }}
+            <span class="text-sm">{% trans "Failover Pool" %}</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4">
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Cost Multiplier" %}</span></label>
+            {{ form.cost_multiplier }}
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Daily Limit ($)" %}</span></label>
+            {{ form.limit_daily_usd }}
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Monthly Limit ($)" %}</span></label>
+            {{ form.limit_monthly_usd }}
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Req/min" %}</span></label>
+            {{ form.limit_requests_per_minute }}
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Tokens/min" %}</span></label>
+            {{ form.limit_tokens_per_minute }}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Config (JSON)" %}</span></label>
+            {{ form.config_json }}
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Headers (JSON)" %}</span></label>
+            {{ form.headers_json }}
+          </div>
+        </div>
+
+        <div class="form-control">
+          <label class="label"><span class="label-text font-medium">{% trans "Notes" %}</span></label>
+          {{ form.notes }}
+        </div>
+      </div>
+    </details>
+
+    {# ─── Actions ─── #}
+    <div class="flex items-center justify-end gap-3">
+      {% if provider %}
+      <span id="test-result" class="hidden"></span>
+      {% endif %}
+      <a href="{% url 'gateway:provider_list' %}" class="btn btn-ghost btn-sm">{% trans "Cancel" %}</a>
+      <button type="submit" class="btn btn-primary btn-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+        </svg>
+        {% if provider %}{% trans "Save" %}{% else %}{% trans "Create" %}{% endif %}
+      </button>
+    </div>
+  </form>
+
+  {# ─── Provider Keys (Edit Mode) ─── #}
+  {% if provider %}
+  <div class="section-card mt-6" id="keys-section">
+    <div class="section-card-body">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-sm font-semibold">{% trans "API Keys" %}</h2>
+        <button type="button" class="btn btn-primary btn-xs" onclick="openAddKeyModal()">
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          {% trans "Add Key" %}
+        </button>
+      </div>
+      <div id="keys-table">
+        {% include "gateway/providers/partials/keys_table.html" %}
+      </div>
+    </div>
+  </div>
+
+  <dialog id="add-key-modal" class="modal">
+    <div class="modal-box">
+      <h3 class="font-bold text-lg mb-4">{% trans "Add Provider Key" %}</h3>
+      <form method="post" action="{% url 'gateway:provider_key_add' provider.pk %}" hx-post="{% url 'gateway:provider_key_add' provider.pk %}" hx-target="#keys-table" hx-swap="innerHTML" hx-on::after-request="document.getElementById('add-key-modal').close(); this.reset();">
         {% csrf_token %}
-
-        <!-- Basic Info -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                {% trans "Basic Info" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Name" %}<span class="form-required">*</span></label>
-                    {{ form.name }}
-                    {% if form.name.errors %}<ul class="form-error-list">{% for e in form.name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Provider Type" %}</label>
-                    {{ form.provider_type }}
-                    <span class="form-help">{% trans "Protocol used to communicate with this provider" %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "App Type" %}</label>
-                    {{ form.app_type }}
-                    <span class="form-help">{% trans "Which client app will use this provider" %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Category" %}</label>
-                    {{ form.category }}
-                </div>
-            </div>
+        <div class="space-y-3">
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Name" %}</span></label>
+            <input type="text" name="name" placeholder="{% trans 'Secondary Key' %}" class="input input-bordered w-full">
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "API Key" %} <span class="text-error">*</span></span></label>
+            <input type="text" name="api_key" placeholder="sk-..." required class="input input-bordered w-full font-mono">
+          </div>
+          <div class="form-control">
+            <label class="label"><span class="label-text font-medium">{% trans "Weight" %}</span></label>
+            <input type="number" name="weight" value="100" class="input input-bordered w-full">
+          </div>
         </div>
-
-        <!-- Endpoints -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/></svg>
-                {% trans "Endpoints" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group form-row-full">
-                    <label class="form-label">{% trans "Base URL" %}</label>
-                    {{ form.base_url }}
-                    <span class="form-help">{% trans "Fallback URL for single-protocol providers" %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "OpenAI URL" %}</label>
-                    {{ form.openai_url }}
-                    <span class="form-help">{% trans "For OpenAI-protocol requests (direct passthrough)" %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Anthropic URL" %}</label>
-                    {{ form.anthropic_url }}
-                    <span class="form-help">{% trans "For Anthropic-protocol requests (direct passthrough)" %}</span>
-                </div>
-            </div>
+        <div class="modal-action">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('add-key-modal').close()">{% trans "Cancel" %}</button>
+          <button type="submit" class="btn btn-primary btn-sm">{% trans "Add" %}</button>
         </div>
-
-        <!-- Authentication -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                {% trans "Authentication" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "API Key" %}</label>
-                    {{ form.api_key }}
-                    <span class="form-help">{% trans "Primary key for this provider. Additional keys can be added below after creation." %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "API Key Header" %}</label>
-                    {{ form.api_key_header }}
-                    <span class="form-help">{% trans "HTTP header name for the key, e.g. Authorization" %}</span>
-                </div>
-            </div>
-        </div>
-
-        <!-- Model & Routing -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
-                {% trans "Model & Routing" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Default Model" %}</label>
-                    {{ form.default_model }}
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Weight" %}</label>
-                    {{ form.weight }}
-                    <span class="form-help">{% trans "Higher weight = more traffic. Default: 100" %}</span>
-                </div>
-            </div>
-            <div class="form-group">
-                <label class="form-label">{% trans "Supported Models" %}</label>
-                {{ form.supported_models_text }}
-                <span class="form-help">{% trans "One model name per line. Used for model listing and validation." %}</span>
-            </div>
-            <div class="form-group">
-                <label class="form-label">{% trans "Model Mappings (JSON)" %}</label>
-                <textarea name="model_mappings_json" class="field font-mono text-sm h-24"
-                          placeholder='{"gpt-4o": "qwen-plus", "claude-3": "deepseek-v3"}'>{% if provider %}{% for m in provider.model_mappings.all %}"{{ m.platform_model }}": "{{ m.provider_model }}"{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}</textarea>
-                <span class="form-help">{% trans "Maps platform model names to provider-specific names" %}</span>
-            </div>
-        </div>
-
-        <!-- Limits & Cost -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                {% trans "Limits & Cost" %}
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">{% trans "Cost Multiplier" %}</label>
-                    {{ form.cost_multiplier }}
-                    <span class="form-help">{% trans "Multiplier applied to all costs from this provider" %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Daily Limit (USD)" %}</label>
-                    {{ form.limit_daily_usd }}
-                    <span class="form-help">{% trans "Max spend per day. Leave empty for unlimited." %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Monthly Limit (USD)" %}</label>
-                    {{ form.limit_monthly_usd }}
-                    <span class="form-help">{% trans "Max spend per month. Leave empty for unlimited." %}</span>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Requests/min" %}</label>
-                    {{ form.limit_requests_per_minute }}
-                </div>
-                <div class="form-group">
-                    <label class="form-label">{% trans "Tokens/min" %}</label>
-                    {{ form.limit_tokens_per_minute }}
-                </div>
-            </div>
-        </div>
-
-        <!-- Advanced -->
-        <div class="form-section">
-            <div class="form-section-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                {% trans "Advanced" %}
-            </div>
-            <div class="form-check-row" style="margin-bottom:16px">
-                <label class="form-check-item">
-                    {{ form.is_enabled }}
-                    <span>{% trans "Enabled" %}</span>
-                </label>
-                <label class="form-check-item">
-                    {{ form.in_failover_queue }}
-                    <span>{% trans "Failover Pool" %}</span>
-                </label>
-            </div>
-            <div class="form-group">
-                <label class="form-label">{% trans "Config (JSON)" %}</label>
-                {{ form.config_json }}
-                <span class="form-help">{% trans "Custom provider configuration" %}</span>
-            </div>
-            <div class="form-group">
-                <label class="form-label">{% trans "Headers (JSON)" %}</label>
-                {{ form.headers_json }}
-                <span class="form-help">{% trans "Extra HTTP headers to include in requests" %}</span>
-            </div>
-            <div class="form-group">
-                <label class="form-label">{% trans "Notes" %}</label>
-                {{ form.notes }}
-            </div>
-        </div>
-
-        <!-- Actions -->
-        <div class="form-actions">
-            <button type="submit" class="btn btn-primary">
-                {% if provider %}{% trans "Update Provider" %}{% else %}{% trans "Create Provider" %}{% endif %}
-            </button>
-            <a href="{% url 'gateway:provider_list' %}" class="btn btn-secondary">{% trans "Cancel" %}</a>
-            {% if provider %}
-            <div style="flex:1"></div>
-            <button type="button" id="test-btn"
-                    onclick="testProvider('{% url 'gateway:provider_test' provider.pk %}')"
-                    class="btn btn-secondary">
-                {% trans "Test Connection" %}
-            </button>
-            <span id="test-result" class="text-sm hidden"></span>
-            {% endif %}
-        </div>
-    </form>
-
-    {% if provider %}
-    <script>
-    {% trans "Testing…" as str_testing %}{% trans "Test Connection" as str_test_conn %}
-    function testProvider(url) {
-        const btn = document.getElementById('test-btn');
-        const res = document.getElementById('test-result');
-        btn.disabled = true;
-        btn.textContent = '{{ str_testing }}';
-        res.className = 'text-sm hidden';
-        fetch(url, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
-            .then(r => r.json())
-            .then(d => {
-                btn.disabled = false;
-                btn.textContent = '{{ str_test_conn }}';
-                res.classList.remove('hidden');
-                if (d.success) {
-                    res.className = 'text-sm text-green-600';
-                    res.textContent = `✓ ${d.model} — ${d.latency_ms}ms`;
-                } else {
-                    res.className = 'text-sm text-red-500';
-                    res.textContent = `✗ ${d.message || 'Failed'} (${d.status_code})`;
-                }
-            })
-            .catch(e => {
-                btn.disabled = false;
-                btn.textContent = '{{ str_test_conn }}';
-                res.classList.remove('hidden');
-                res.className = 'text-sm text-red-500';
-                res.textContent = '✗ Network error';
-            });
-    }
-    </script>
-    <div class="card">
-        <div class="flex items-center justify-between mb-4">
-            <h2 class="text-base font-semibold">{% trans "Provider Keys" %}</h2>
-            <div x-data="{ open: false }">
-                <button @click="open = true" class="btn btn-primary btn-sm">{% trans "Add Key" %}</button>
-                <div x-show="open" x-cloak class="fixed inset-0 bg-black/50 flex items-center justify-center z-50" @click.self="open = false">
-                    <div class="card w-96" @click.stop>
-                        <h3 class="font-semibold mb-4">{% trans "Add Provider Key" %}</h3>
-                        <form method="post" action="{% url 'gateway:provider_key_add' provider.pk %}">
-                            {% csrf_token %}
-                            <div class="space-y-3">
-                                <div class="form-group">
-                                    <label class="form-label">{% trans "Key Name" %}</label>
-                                    <input type="text" name="name" placeholder="{% trans 'Key name' %}" class="field">
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label">{% trans "API Key" %}<span class="form-required">*</span></label>
-                                    <input type="text" name="api_key" placeholder="sk-..." required class="field font-mono">
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label">{% trans "Weight" %}</label>
-                                    <input type="number" name="weight" value="100" class="field">
-                                </div>
-                            </div>
-                            <div class="form-actions" style="border:none;padding-top:12px;margin-top:0">
-                                <button type="submit" class="btn btn-primary btn-sm" hx-post="{% url 'gateway:provider_key_add' provider.pk %}" hx-target="#keys-table">{% trans "Add Key" %}</button>
-                                <button type="button" @click="open = false" class="btn btn-secondary btn-sm">{% trans "Cancel" %}</button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div id="keys-table">
-            {% include "gateway/providers/partials/keys_table.html" %}
-        </div>
+      </form>
     </div>
-
-    {% if provider.model_mappings.exists %}
-    <div class="card">
-        <h2 class="text-base font-semibold mb-4">{% trans "Model Mappings" %}</h2>
-        <div class="table-card">
-            <table class="tbl">
-                <thead><tr><th>{% trans "Platform Model" %}</th><th>{% trans "Provider Model" %}</th><th>{% trans "Active" %}</th></tr></thead>
-                <tbody>
-                {% for mapping in provider.model_mappings.all %}
-                    <tr><td class="font-mono">{{ mapping.platform_model }}</td><td class="font-mono">{{ mapping.provider_model }}</td><td>{{ mapping.is_active|yesno:"Yes,No" }}</td></tr>
-                {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    {% endif %}
-    {% endif %}
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+  {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+function providerForm() {
+  const initial = {{ mappings_json_str|default:"{}"|safe }};
+  const pairs = Object.entries(initial).map(([k, v]) => ({ platform: k, provider: v }));
+  return {
+    mappings: pairs,
+    addMapping() {
+      this.mappings.push({ platform: '', provider: '' });
+    },
+    removeMapping(i) {
+      this.mappings.splice(i, 1);
+    },
+    buildMappingsJSON() {
+      const obj = {};
+      this.mappings.forEach(m => {
+        if (m.platform.trim() && m.provider.trim()) {
+          obj[m.platform.trim()] = m.provider.trim();
+        }
+      });
+      document.getElementById('id_model_mappings_json').value = JSON.stringify(obj);
+    }
+  };
+}
+
+function togglePassword(fieldId) {
+  const f = document.getElementById(fieldId);
+  f.type = f.type === 'password' ? 'text' : 'password';
+}
+
+function openAddKeyModal() {
+  document.getElementById('add-key-modal').showModal();
+}
+
+{% if provider %}
+function testConnection() {
+  const btn = document.getElementById('test-btn');
+  const result = document.getElementById('test-result');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading loading-spinner loading-xs"></span> {% trans "Testing..." %}';
+  result.className = 'hidden';
+  fetch('{% url 'gateway:provider_test' provider.pk %}', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> {% trans "Test" %}';
+      result.classList.remove('hidden');
+      if (d.success) {
+        result.className = 'badge badge-success badge-sm';
+        result.textContent = '✓ ' + d.model + ' — ' + d.latency_ms + 'ms';
+      } else {
+        result.className = 'badge badge-error badge-sm';
+        result.textContent = '✗ ' + (d.message || 'Failed') + ' (' + d.status_code + ')';
+      }
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> {% trans "Test" %}';
+      result.classList.remove('hidden');
+      result.className = 'badge badge-error badge-sm';
+      result.textContent = '✗ Network error';
+    });
+}
+{% endif %}
+</script>
 {% endblock %}

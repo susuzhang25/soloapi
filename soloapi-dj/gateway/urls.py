@@ -3,7 +3,7 @@
 from gateway.views import (
     auth, dashboard, providers, users, api_keys,
     request_logs, model_pricing, settings, user_portal,
-    model_mappings, system,
+    model_mappings, system, pricing as pricing_api,
 )
 
 app_name = "gateway"
@@ -65,6 +65,7 @@ urlpatterns = [
     path("admin/model-pricing/", model_pricing.model_pricing_list, name="model_pricing_list"),
     path("admin/model-pricing/sync/", model_pricing.model_pricing_sync, name="model_pricing_sync"),
     path("admin/model-pricing/<str:model_id>/", model_pricing.model_pricing_edit, name="model_pricing_edit"),
+    path("admin/model-pricing/<str:model_id>/market-compare/", model_pricing.model_pricing_market_compare, name="model_pricing_market_compare"),
     path("admin/model-pricing/<str:model_id>/delete/", model_pricing.model_pricing_delete, name="model_pricing_delete"),
 
     # Settings / Backup
@@ -89,4 +90,12 @@ urlpatterns = [
     path("user/models/", user_portal.user_models, name="user_models"),
     path("user/logs/", user_portal.user_logs, name="user_logs"),
     path("user/account/", user_portal.user_account, name="user_account"),
+
+    # Pricing API (OpenRouter integration)
+    path("api/pricing/", pricing_api.pricing_list, name="pricing_list"),
+    path("api/pricing/summary/", pricing_api.provider_pricing_summary, name="pricing_summary"),
+    path("api/pricing/calculate/", pricing_api.pricing_calculate, name="pricing_calculate"),
+    path("api/pricing/<str:model_id>/", pricing_api.pricing_detail, name="pricing_detail"),
+    path("api/pricing/openrouter/preview/", pricing_api.openrouter_preview, name="openrouter_preview"),
+    path("api/pricing/openrouter/sync/", pricing_api.openrouter_sync, name="openrouter_sync"),
 ]

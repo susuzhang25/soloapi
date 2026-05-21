@@ -1,20 +1,79 @@
 {% extends "admin_layout.html" %}
 {% load i18n %}
-{% block title %}Key Created - SoloAPI{% endblock %}
+{% block title %}{% trans "Key Created" %} — SoloAPI{% endblock %}
+{% block nav_user_keys %}nav-active{% endblock %}
 {% block content %}
-<div class="max-w-md mx-auto space-y-5">
-    <div class="page-header">
-        <div class="page-title text-green-600">{% trans "API Key Created!" %}</div>
+<div class="max-w-lg mx-auto space-y-5">
+
+  <!-- Page Header -->
+  <div class="page-header">
+    <div>
+      <div class="page-title">{% trans "API Key Created" %}</div>
+      <div class="page-subtitle-soft">{% trans "Your new key is ready" %}</div>
     </div>
-    <div class="card" style="background:#f0fdf4;border-color:#bbf7d0">
-        <p class="text-sm text-green-700 mb-3">{% trans "Copy your key now, or view and copy it later from My Keys." %}</p>
-        <div class="flex items-center gap-2" x-data="{ copied: false }">
-            <code class="flex-1 bg-white px-3 py-2 rounded-lg text-sm font-mono border border-green-200 select-all break-all">{{ raw_key }}</code>
-            <button @click="navigator.clipboard.writeText('{{ raw_key }}'); copied = true; setTimeout(() => copied = false, 2000)"
-                    class="btn btn-primary btn-sm"
-                    x-text="copied ? '{% trans "Copied!" %}' : '{% trans "Copy" %}'">{% trans "Copy" %}</button>
+  </div>
+
+  <!-- Success Card -->
+  <div x-data="{ copied: false }"
+       class="table-card border-success/30">
+    <div class="px-6 py-5 space-y-4">
+
+      <!-- Success indicator -->
+      <div class="flex items-center gap-3">
+        <div class="stat-icon stat-icon-emerald">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
         </div>
+        <div>
+          <div class="font-semibold text-success">{% trans "Key created successfully" %}</div>
+          <div class="text-sm text-base-content/50">{% trans "Copy your key now. You won't be able to see it again." %}</div>
+        </div>
+      </div>
+
+      <!-- Key display -->
+      <div class="bg-base-200/80 rounded-xl p-4 border border-base-300">
+        <label class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-2 block">{% trans "Your API Key" %}</label>
+        <div class="flex items-center gap-2">
+          <div class="flex-1 bg-gray-950 rounded-lg px-4 py-3 overflow-x-auto">
+            <code class="text-sm font-mono text-emerald-400 break-all select-all">{{ raw_key }}</code>
+          </div>
+          <button @click="navigator.clipboard.writeText('{{ raw_key }}'); copied = true; setTimeout(() => copied = false, 2000)"
+                  class="btn btn-primary btn-sm flex-shrink-0"
+                  :class="copied && 'btn-success'">
+            <svg x-show="!copied" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+            </svg>
+            <svg x-show="copied" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+            </svg>
+            <span x-text="copied ? '{% trans "Copied!" %}' : '{% trans "Copy" %}'">{% trans "Copy" %}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Warning -->
+      <div class="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-warning/10 border border-warning/20">
+        <svg class="w-4 h-4 text-warning flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+        <div class="text-sm text-warning/90">
+          {% trans "Make sure to copy your API key now. The full key will not be shown again for security reasons." %}
+        </div>
+      </div>
+
+      {% if api_key.name %}
+      <div class="flex items-center gap-2 text-sm text-base-content/60">
+        <span class="text-base-content/40">{% trans "Name:" %}</span>
+        <span class="font-medium">{{ api_key.name }}</span>
+      </div>
+      {% endif %}
     </div>
-    <a href="{% url 'gateway:user_keys' %}" class="block text-center text-sm text-primary-600 hover:text-primary-800">{% trans "Back to My Keys" %}</a>
+  </div>
+
+  <!-- Back link -->
+  <div class="text-center">
+    <a href="{% url 'gateway:user_keys' %}" class="btn btn-ghost btn-sm">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+      {% trans "Back to API Keys" %}
+    </a>
+  </div>
+
 </div>
 {% endblock %}

@@ -1,24 +1,36 @@
 {% load i18n %}
-<div class="table-card">
-<table class="tbl">
+<div class="table-container">
+  <table class="data-table">
     <thead>
-        <tr>
-            <th>{% trans "Username" %}</th>
-            <th>{% trans "Display Name" %}</th>
-            <th>{% trans "Email" %}</th>
-            <th>{% trans "Role" %}</th>
-            <th>{% trans "Status" %}</th>
-            <th>{% trans "Balance" %}</th>
-            <th>{% trans "Created" %}</th>
-            <th class="text-right">{% trans "Actions" %}</th>
-        </tr>
+      <tr>
+        <th>{% trans "Username" %}</th>
+        <th>{% trans "Display Name" %}</th>
+        <th>{% trans "Email" %}</th>
+        <th>{% trans "Role" %}</th>
+        <th>{% trans "Status" %}</th>
+        <th>{% trans "Balance" %}</th>
+        <th>{% trans "Created" %}</th>
+        <th class="text-right">{% trans "Actions" %}</th>
+      </tr>
     </thead>
     <tbody>
-        {% for u in users %}
+      {% for u in users %}
         {% include "gateway/users/partials/row.html" with user_obj=u %}
-        {% empty %}
-        <tr><td colspan="8" class="text-center text-gray-400 py-8">{% trans "No users found" %}</td></tr>
-        {% endfor %}
+      {% empty %}
+        <tr>
+          <td colspan="8">
+            <div class="empty-state">
+              <div class="empty-state-icon">
+                <svg class="w-6 h-6 text-base-content/30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                </svg>
+              </div>
+              <div class="empty-state-title">{% trans "No users found" %}</div>
+              <div class="empty-state-desc">{% trans "Create your first user to get started." %}</div>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
     </tbody>
-</table>
+  </table>
 </div>

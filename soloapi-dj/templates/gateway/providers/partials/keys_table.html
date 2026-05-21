@@ -1,33 +1,67 @@
 {% load i18n %}
-<div class="table-card">
-    <table class="tbl">
-        <thead><tr><th>{% trans "Name" %}</th><th>{% trans "Key" %}</th><th>{% trans "Requests" %}</th><th>{% trans "Errors" %}</th><th>{% trans "Active" %}</th><th class="text-right">{% trans "Actions" %}</th></tr></thead>
+<div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>{% trans "Name" %}</th>
+                <th>{% trans "Key" %}</th>
+                <th>{% trans "Requests" %}</th>
+                <th>{% trans "Errors" %}</th>
+                <th>{% trans "Active" %}</th>
+                <th class="text-right">{% trans "Actions" %}</th>
+            </tr>
+        </thead>
         <tbody>
         {% for key in keys %}
-        <tr id="pkey-{{ key.pk }}">
-            <td>{{ key.name|default:"-" }}</td>
-            <td class="font-mono text-xs text-gray-500">{{ key.api_key|truncatechars:20 }}</td>
-            <td>{{ key.total_requests }}</td>
-            <td class="{% if key.total_errors > 0 %}text-red-600 font-medium{% endif %}">{{ key.total_errors }}</td>
-            <td>
-                <form method="post" action="{% url 'gateway:provider_key_toggle' provider.pk key.pk %}">
-                    {% csrf_token %}
-                    <button type="submit" hx-post="{% url 'gateway:provider_key_toggle' provider.pk key.pk %}" hx-target="#keys-table"
-                            class="relative inline-flex h-4 w-7 items-center rounded-full transition-colors text-[10px] {% if key.is_active %}bg-green-500{% else %}bg-gray-300{% endif %}">
-                        <span class="inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform {% if key.is_active %}translate-x-3.5{% else %}translate-x-0.5{% endif %}"></span>
-                    </button>
-                </form>
-            </td>
-            <td class="text-right">
-                <form method="post" action="{% url 'gateway:provider_key_delete' provider.pk key.pk %}">
-                    {% csrf_token %}
-                    <button type="submit" hx-post="{% url 'gateway:provider_key_delete' provider.pk key.pk %}" hx-target="#keys-table" hx-confirm="{% trans "Delete this key?" %}"
-                            class="btn btn-danger btn-xs">{% trans "Delete" %}</button>
-                </form>
-            </td>
-        </tr>
+            <tr id="pkey-{{ key.pk }}">
+                <td>
+                    <span class="font-medium text-sm">{{ key.name|default:"--" }}</span>
+                </td>
+                <td>
+                    <span class="font-mono text-xs text-base-content/50 bg-base-200/60 px-2 py-0.5 rounded-md">{{ key.api_key|truncatechars:20 }}</span>
+                </td>
+                <td>
+                    <span class="text-sm tabular-nums">{{ key.total_requests }}</span>
+                </td>
+                <td>
+                    <span class="text-sm tabular-nums {% if key.total_errors > 0 %}text-error font-medium{% endif %}">{{ key.total_errors }}</span>
+                </td>
+                <td>
+                    <form method="post" action="{% url 'gateway:provider_key_toggle' provider.pk key.pk %}">
+                        {% csrf_token %}
+                        <button type="submit"
+                                hx-post="{% url 'gateway:provider_key_toggle' provider.pk key.pk %}"
+                                hx-target="#keys-table"
+                                class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer {% if key.is_active %}bg-success{% else %}bg-base-300{% endif %}">
+                            <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform {% if key.is_active %}translate-x-4{% else %}translate-x-0.5{% endif %}"></span>
+                        </button>
+                    </form>
+                </td>
+                <td class="text-right">
+                    <form method="post" action="{% url 'gateway:provider_key_delete' provider.pk key.pk %}">
+                        {% csrf_token %}
+                        <button type="submit"
+                                hx-post="{% url 'gateway:provider_key_delete' provider.pk key.pk %}"
+                                hx-target="#keys-table"
+                                hx-confirm="{% trans 'Delete this key?' %}"
+                                class="btn btn-xs btn-ghost text-error">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M8 7l1 12h6l1-12"/></svg>
+                        </button>
+                    </form>
+                </td>
+            </tr>
         {% empty %}
-        <tr><td colspan="6" class="text-center text-gray-400 py-8">{% trans "No keys configured" %}</td></tr>
+            <tr>
+                <td colspan="6">
+                    <div class="empty-state">
+                        <div class="empty-state-icon">
+                            <svg class="w-6 h-6 text-base-content/30" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                        </div>
+                        <div class="empty-state-title">{% trans "No keys configured" %}</div>
+                        <div class="empty-state-desc">{% trans "Add an API key to start using this provider." %}</div>
+                    </div>
+                </td>
+            </tr>
         {% endfor %}
         </tbody>
     </table>

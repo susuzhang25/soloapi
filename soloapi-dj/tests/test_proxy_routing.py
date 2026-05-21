@@ -280,6 +280,7 @@ async def test_all_providers_fail_returns_503(provider_openai):
 async def test_5xx_failover_to_second_provider(transactional_db):
     """Dead provider 5xx -> alive second provider succeeds -> 200."""
     from gateway.models import Provider
+    from gateway.api import proxy
 
     await Provider.objects.acreate(
         name="Dead Provider",
@@ -310,7 +311,12 @@ async def test_5xx_failover_to_second_provider(transactional_db):
         return 200, openai_chat_response()
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.api.proxy._post_json", side_effect=_mixed), _no_billing():
+    with (
+        patch.dict(proxy.GATEWAY, {"provider_selection_mode": "performance_priority"}, clear=False),
+        _auth_ok(),
+        patch("gateway.api.proxy._post_json", side_effect=_mixed),
+        _no_billing(),
+    ):
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),

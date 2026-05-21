@@ -37,7 +37,7 @@ RUN mkdir -p data/backups collected_static
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
 RUN uv run python manage.py collectstatic --noinput
 
-EXPOSE 9090
+EXPOSE 2026
 
 CMD ["uv", "run", "uvicorn", "soloapi.asgi:application", \
-     "--host", "0.0.0.0", "--port", "9090", "--workers", "2"]
+     "--host", "0.0.0.0", "--port", "2026", "--workers", "2"]

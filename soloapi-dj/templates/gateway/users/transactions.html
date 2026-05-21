@@ -1,44 +1,106 @@
 {% extends "admin_layout.html" %}
-{% block title %}Transactions - {{ user_obj.username }} - SoloAPI{% endblock %}
+{% load i18n %}
+{% block title %}{% trans "Transactions" %} — {{ user_obj.username }} — SoloAPI{% endblock %}
+{% block breadcrumb %}/ <a href="{% url 'gateway:user_list' %}" class="hover:text-base-content transition-colors">{% trans "Users" %}</a> / <span class="text-base-content/60">{% trans "Transactions" %}: {{ user_obj.username }}</span>{% endblock %}
+{% block nav_users %}nav-active{% endblock %}
+
 {% block content %}
-<div class="space-y-4">
-    <div class="page-header">
-        <div class="page-title">Transactions: {{ user_obj.username }}</div>
-        <a href="{% url 'gateway:user_list' %}" class="btn-ghost btn-sm">Back to users</a>
+<div class="space-y-6">
+
+  <!-- Page Header -->
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{% trans "Transactions" %}</h1>
+      <p class="page-subtitle">{{ user_obj.display_name|default:user_obj.username }} &mdash; {% trans "Balance changes, grants, and usage deductions" %}</p>
     </div>
-    <div class="table-card">
-        <table class="tbl">
-            <thead>
-                <tr>
-                    <th>Type</th>
-                    <th>Amount</th>
-                    <th>Before</th>
-                    <th>After</th>
-                    <th>Description</th>
-                    <th>Time</th>
-                </tr>
-            </thead>
-            <tbody>
-            {% for t in transactions %}
-                <tr>
-                    <td>
-                        <span class="badge {% if t.amount > 0 %}badge-green{% else %}badge-red{% endif %}">
-                            {{ t.get_type_display }}
-                        </span>
-                    </td>
-                    <td class="font-mono {% if t.amount > 0 %}text-green-600{% else %}text-red-600{% endif %}">
-                        {% if t.amount > 0 %}+{% endif %}${{ t.amount|floatformat:2 }}
-                    </td>
-                    <td class="font-mono text-gray-500">${{ t.balance_before|floatformat:2 }}</td>
-                    <td class="font-mono">${{ t.balance_after|floatformat:2 }}</td>
-                    <td class="text-gray-600">{{ t.description }}</td>
-                    <td class="text-gray-400">{{ t.created_at|date:"Y-m-d H:i" }}</td>
-                </tr>
-            {% empty %}
-                <tr><td colspan="6" class="text-center text-gray-400 py-8">No transactions</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
+    <div class="flex items-center gap-2">
+      <a href="{% url 'gateway:user_balance' user_obj.pk %}" class="btn btn-outline btn-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        {% trans "Adjust Balance" %}
+      </a>
+      <a href="{% url 'gateway:user_list' %}" class="btn btn-ghost btn-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
+        </svg>
+        {% trans "Back" %}
+      </a>
     </div>
+  </div>
+
+  <!-- Balance Card -->
+  <div class="stat-card">
+    <div class="stat-card-body">
+      <div class="stat-icon-success">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+      </div>
+      <div class="stat-content">
+        <div class="stat-label">{% trans "Current Balance" %}</div>
+        <div class="stat-value">${{ user_obj.balance|floatformat:2 }}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Transactions Table -->
+  <div class="table-container">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>{% trans "Type" %}</th>
+          <th>{% trans "Amount" %}</th>
+          <th>{% trans "Before" %}</th>
+          <th>{% trans "After" %}</th>
+          <th>{% trans "Description" %}</th>
+          <th>{% trans "Time" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in transactions %}
+        <tr>
+          <td>
+            <span class="badge badge-sm {% if t.amount > 0 %}badge-success/15 text-success{% else %}badge-error/15 text-error{% endif %}">
+              {{ t.get_type_display }}
+            </span>
+          </td>
+          <td>
+            <span class="font-mono font-medium {% if t.amount > 0 %}text-success{% else %}text-error{% endif %}">
+              {% if t.amount > 0 %}+{% endif %}${{ t.amount|floatformat:2 }}
+            </span>
+          </td>
+          <td>
+            <span class="font-mono text-base-content/40">${{ t.balance_before|floatformat:2 }}</span>
+          </td>
+          <td>
+            <span class="font-mono">${{ t.balance_after|floatformat:2 }}</span>
+          </td>
+          <td>
+            <span class="text-base-content/60">{{ t.description|default:"-" }}</span>
+          </td>
+          <td>
+            <span class="text-base-content/40 text-sm">{{ t.created_at|date:"Y-m-d H:i" }}</span>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="6">
+            <div class="empty-state">
+              <div class="empty-state-icon">
+                <svg class="w-6 h-6 text-base-content/30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                </svg>
+              </div>
+              <div class="empty-state-title">{% trans "No transactions" %}</div>
+              <div class="empty-state-desc">{% trans "Transactions will appear here when balance changes occur." %}</div>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
 </div>
 {% endblock %}
