@@ -1,0 +1,806 @@
+"""SoloAPI admin endpoints registered on the ``api`` NinjaAPI instance."""
+
+import gzip
+import io
+import time
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Optional
+
+from asgiref.sync import sync_to_async
+from django.conf import settings
+from django.core import management
+from django.db.models import Q, Sum, Count, Avg
+from django.http import FileResponse, StreamingHttpResponse
+from django.utils import timezone
+from ninja.errors import HttpError
+
+from gateway.api import api
+from gateway.api.deps import (
+    _require_admin, _require_admin_check, _ts, _provider_to_dict, _provider_key_to_dict,
+    _log_to_dict, _pricing_to_dict, _sync_model_artifacts,
+    _backup_dir, _list_backups, _user_to_dict,
+)
+from gateway.api.schemas import (
+    ProviderOut, ProviderCreateIn, ProviderUpdateIn, ProviderKeyOut, ProviderKeyIn,
+    TestResult, HealthResponse, ProviderHealthOut,
+    UserOut, UserCreateIn, BalanceIn, TransactionOut, ResetPasswordIn,
+    SyncResult, ModelPricingUpdateIn,
+    BackupStatusOut, BackupCreatedOut, BackupRecordOut,
+)
+from gateway.models import (
+    User, Transaction, Provider, ProviderKey, ProviderHealth,
+    ModelMapping, ModelPricing, ApiKey, RequestLog,
+)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN DASHBOARD
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/dashboard", tags=["Admin"])
+@_require_admin
+def admin_dashboard(request):
+    today = timezone.now().date()
+    today_start = timezone.make_aware(timezone.datetime.combine(today, timezone.datetime.min.time()))
+
+    total_users = User.objects.count()
+    admin_users = User.objects.filter(role="admin").count()
+    active_keys = ApiKey.objects.filter(is_active=True).count()
+    active_providers = Provider.objects.filter(is_enabled=True).count()
+    total_balance = float(User.objects.aggregate(total=Sum("balance"))["total"] or 0)
+
+    today_logs = RequestLog.objects.filter(created_at__gte=today_start)
+    today_requests = today_logs.count()
+    today_success = today_logs.filter(status_code__gte=200, status_code__lt=400).count()
+    today_errors = today_logs.filter(status_code__gte=400).count()
+    today_cost = float(today_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0)
+    today_input_tokens = today_logs.aggregate(total=Sum("input_tokens"))["total"] or 0
+    today_output_tokens = today_logs.aggregate(total=Sum("output_tokens"))["total"] or 0
+
+    all_logs = RequestLog.objects.all()
+    total_requests = all_logs.count()
+    total_cost = float(all_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0)
+    total_success = all_logs.filter(status_code__gte=200, status_code__lt=400).count()
+    total_errors = all_logs.filter(status_code__gte=400).count()
+    total_input_tokens = all_logs.aggregate(total=Sum("input_tokens"))["total"] or 0
+    total_output_tokens = all_logs.aggregate(total=Sum("output_tokens"))["total"] or 0
+    avg_latency = float(all_logs.aggregate(avg=Avg("latency_ms"))["avg"] or 0)
+
+    return {
+        "total_users": total_users,
+        "admin_users": admin_users,
+        "total_balance": total_balance,
+        "active_api_keys": active_keys,
+        "active_providers": active_providers,
+        "today": {
+            "requests": today_requests,
+            "success": today_success,
+            "errors": today_errors,
+            "input_tokens": today_input_tokens,
+            "output_tokens": today_output_tokens,
+            "cost_usd": today_cost,
+        },
+        "total": {
+            "requests": total_requests,
+            "success": total_success,
+            "errors": total_errors,
+            "input_tokens": total_input_tokens,
+            "output_tokens": total_output_tokens,
+            "cost_usd": total_cost,
+            "avg_latency_ms": round(avg_latency, 1),
+        },
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN PROVIDERS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/providers", response=list[ProviderOut], tags=["Admin"])
+@_require_admin
+def list_providers(request):
+    providers = Provider.objects.all().order_by("sort_index", "name")
+    return [_provider_to_dict(p) for p in providers]
+
+
+@api.post("/admin/providers", tags=["Admin"])
+@_require_admin
+def create_provider(request, payload: ProviderCreateIn):
+    provider = Provider.objects.create(
+        name=payload.name,
+        provider_type=payload.provider_type,
+        api_key=payload.api_key or "",
+        base_url=payload.base_url or "",
+        default_model=payload.default_model or "",
+        supported_models=payload.supported_models,
+        category=payload.category or "",
+        weight=payload.weight,
+        config=payload.config,
+    )
+    if payload.supported_models or payload.model_mappings:
+        _sync_model_artifacts(provider, payload.supported_models, payload.model_mappings)
+    return _provider_to_dict(provider)
+
+
+@api.put("/admin/providers/{provider_id}", tags=["Admin"])
+@_require_admin
+def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
+    try:
+        provider = Provider.objects.get(pk=provider_id)
+    except Provider.DoesNotExist:
+        raise HttpError(404, "Provider not found")
+
+    old_models = set(provider.supported_models or [])
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "cost_multiplier" and value is not None:
+            value = Decimal(str(value))
+        if field == "limit_daily_usd" and value is not None:
+            value = Decimal(str(value))
+        if field == "limit_monthly_usd" and value is not None:
+            value = Decimal(str(value))
+        setattr(provider, field, value)
+    provider.save()
+
+    if payload.supported_models is not None:
+        new_models = set(payload.supported_models)
+        added = list(new_models - old_models)
+        if added:
+            _sync_model_artifacts(provider, added)
+
+    return _provider_to_dict(provider)
+
+
+@api.post("/admin/providers/{provider_id}/enable", tags=["Admin"])
+@_require_admin
+def toggle_provider(request, provider_id: str, enabled: bool = True):
+    try:
+        provider = Provider.objects.get(pk=provider_id)
+    except Provider.DoesNotExist:
+        raise HttpError(404, "Provider not found")
+    provider.is_enabled = enabled
+    provider.save(update_fields=["is_enabled", "updated_at"])
+    return _provider_to_dict(provider)
+
+
+@api.delete("/admin/providers/{provider_id}", tags=["Admin"])
+@_require_admin
+def delete_provider(request, provider_id: str):
+    try:
+        provider = Provider.objects.get(pk=provider_id)
+    except Provider.DoesNotExist:
+        raise HttpError(404, "Provider not found")
+    provider.delete()
+    return {"detail": "Deleted"}
+
+
+@api.post("/admin/providers/{provider_id}/test", response=TestResult, tags=["Admin"])
+async def test_provider(request, provider_id: str, model: str = ""):
+    await sync_to_async(_require_admin_check)(request)
+    from gateway.services.http_client import get_async_client
+    from gateway.services.key_pool import KeyPool
+
+    try:
+        provider = await sync_to_async(Provider.objects.get)(pk=provider_id)
+    except Provider.DoesNotExist:
+        raise HttpError(404, "Provider not found")
+
+    pool_key = await sync_to_async(KeyPool.get_key)(str(provider.id))
+    api_key_value = (pool_key.api_key if pool_key else None) or provider.api_key
+    if not api_key_value:
+        return TestResult(success=False, message="No API key configured")
+
+    base_url = (provider.base_url or "").rstrip("/")
+    ptype = (provider.provider_type or "").lower()
+    is_anthropic = ptype == "anthropic" or "anthropic" in base_url
+
+    models_to_test = list(provider.supported_models or [])
+    if not models_to_test and provider.default_model:
+        models_to_test = [provider.default_model]
+    if model:
+        models_to_test = [model]
+    if not models_to_test:
+        return TestResult(success=False, message="No model configured")
+    test_model = models_to_test[0]
+
+    start = time.time()
+    try:
+        if is_anthropic:
+            url = f"{base_url}/v1/messages" if "/v1/messages" not in base_url else base_url
+            headers = {"x-api-key": api_key_value, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+            body = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
+            protocol = "anthropic"
+        else:
+            url = f"{base_url}/v1/chat/completions" if "/v1/chat/completions" not in base_url else base_url
+            key_header = provider.api_key_header or "Authorization"
+            key_val = f"Bearer {api_key_value}" if key_header.lower() == "authorization" else api_key_value
+            headers = {key_header: key_val, "content-type": "application/json"}
+            body = {"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16, "stream": False}
+            protocol = "openai"
+
+        client = get_async_client(protocol=protocol, timeout=30)
+        resp = await client.post(url, json=body, headers=headers)
+        latency_ms = int((time.time() - start) * 1000)
+        ok = resp.status_code < 400
+        try:
+            rbody = resp.json()
+        except Exception:
+            rbody = {}
+        if ok:
+            if is_anthropic:
+                blocks = rbody.get("content", [])
+                msg = blocks[0].get("text", "") if blocks else ""
+            else:
+                msg = rbody.get("choices", [{}])[0].get("message", {}).get("content", "")
+        else:
+            msg = rbody.get("error", {}).get("message") or resp.text[:200]
+        return TestResult(success=ok, status_code=resp.status_code, latency_ms=latency_ms, model=test_model, message=msg)
+    except Exception as exc:
+        latency_ms = int((time.time() - start) * 1000)
+        return TestResult(success=False, latency_ms=latency_ms, model=test_model, message=str(exc))
+
+
+# ── Provider Keys ────────────────────────────────────────────────────────────
+
+@api.get("/admin/provider-keys", response=list[ProviderKeyOut], tags=["Admin"])
+@_require_admin
+def list_provider_keys(request, provider_id: str = ""):
+    qs = ProviderKey.objects.all()
+    if provider_id:
+        qs = qs.filter(provider_id=provider_id)
+    return [_provider_key_to_dict(k) for k in qs]
+
+
+@api.post("/admin/provider-keys", response=ProviderKeyOut, tags=["Admin"])
+@_require_admin
+def add_provider_key(request, payload: ProviderKeyIn):
+    try:
+        provider = Provider.objects.get(pk=payload.provider_id)
+    except Provider.DoesNotExist:
+        raise HttpError(404, "Provider not found")
+    key = ProviderKey.objects.create(
+        provider=provider,
+        name=payload.name,
+        api_key=payload.api_key,
+        weight=payload.weight,
+    )
+    return _provider_key_to_dict(key)
+
+
+@api.delete("/admin/provider-keys/{key_id}", tags=["Admin"])
+@_require_admin
+def delete_provider_key(request, key_id: str):
+    try:
+        key = ProviderKey.objects.get(pk=key_id)
+    except ProviderKey.DoesNotExist:
+        raise HttpError(404, "Key not found")
+    key.delete()
+    return {"detail": "Deleted"}
+
+
+@api.post("/admin/provider-keys/{key_id}/enable", response=ProviderKeyOut, tags=["Admin"])
+@_require_admin
+def enable_provider_key(request, key_id: str):
+    try:
+        key = ProviderKey.objects.get(pk=key_id)
+    except ProviderKey.DoesNotExist:
+        raise HttpError(404, "Key not found")
+    key.is_active = True
+    key.save(update_fields=["is_active"])
+    return _provider_key_to_dict(key)
+
+
+@api.post("/admin/provider-keys/{key_id}/disable", response=ProviderKeyOut, tags=["Admin"])
+@_require_admin
+def disable_provider_key(request, key_id: str):
+    try:
+        key = ProviderKey.objects.get(pk=key_id)
+    except ProviderKey.DoesNotExist:
+        raise HttpError(404, "Key not found")
+    key.is_active = False
+    key.save(update_fields=["is_active"])
+    return _provider_key_to_dict(key)
+
+
+@api.get("/admin/provider-keys/{key_id}/reveal", tags=["Admin"])
+@_require_admin
+def reveal_provider_key(request, key_id: str):
+    try:
+        key = ProviderKey.objects.get(pk=key_id)
+    except ProviderKey.DoesNotExist:
+        raise HttpError(404, "Key not found")
+    return {"api_key": key.api_key}
+
+
+# ── Provider Health ──────────────────────────────────────────────────────────
+
+@api.get("/admin/health", response=HealthResponse, tags=["Admin"])
+@_require_admin
+def provider_health(request):
+    providers = Provider.objects.filter(is_enabled=True)
+    health_map = {h.provider_id: h for h in ProviderHealth.objects.all()}
+    result = []
+    for p in providers:
+        record = health_map.get(p.id)
+        status = "unknown"
+        keys_qs = p.keys.all()
+        total_keys = keys_qs.count()
+        active_keys = keys_qs.filter(is_active=True, in_cooldown=False).count()
+        cooldown_keys = keys_qs.filter(in_cooldown=True).count()
+
+        cb = {"state": "closed", "consecutive_failures": 0, "recovery_remaining_s": None,
+              "last_failure_ago_s": None, "last_success_ago_s": None}
+        probe = None
+
+        if record:
+            if not record.is_healthy:
+                if record.consecutive_failures >= 5:
+                    status = "open"
+                    cb["state"] = "open"
+                else:
+                    status = "degraded"
+                    cb["state"] = "half_open"
+            else:
+                status = "ok"
+            cb["consecutive_failures"] = record.consecutive_failures or 0
+            now = timezone.now()
+            if record.last_failure_at:
+                cb["last_failure_ago_s"] = int((now - record.last_failure_at).total_seconds())
+            if record.last_success_at:
+                cb["last_success_ago_s"] = int((now - record.last_success_at).total_seconds())
+            probe = {
+                "is_healthy": record.is_healthy,
+                "status": record.status,
+                "last_check_at": _ts(record.last_check_at),
+                "last_success_at": _ts(record.last_success_at),
+                "last_failure_at": _ts(record.last_failure_at),
+                "avg_response_time_ms": record.avg_response_time_ms,
+                "consecutive_failures": record.consecutive_failures,
+            }
+
+        if total_keys == 0 and status == "unknown":
+            status = "no_keys"
+
+        result.append({
+            "id": str(p.id),
+            "name": p.name,
+            "is_enabled": p.is_enabled,
+            "status": status,
+            "circuit_breaker": cb,
+            "keys": {"total": total_keys, "available": active_keys, "in_cooldown": cooldown_keys},
+            "last_probe": probe,
+        })
+    return {"providers": result}
+
+
+@api.post("/admin/reload", tags=["Admin"])
+@_require_admin
+def reload_providers(request):
+    from gateway.services import key_pool as _kp
+    from gateway.services.model_mapping import ModelMappingService
+    ModelMappingService.reload()
+    _kp._key_cache.clear()
+    return {"status": "ok", "message": "Provider caches reloaded"}
+
+
+@api.post("/admin/circuit-breakers/reset", tags=["Admin"])
+@_require_admin
+def reset_circuit_breakers(request):
+    updated = ProviderHealth.objects.all().update(
+        is_healthy=True, status="healthy", consecutive_failures=0
+    )
+    return {"reset": [str(p_id) for p_id in ProviderHealth.objects.values_list("provider_id", flat=True)]}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN USERS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/users", response=list[UserOut], tags=["Admin"])
+@_require_admin
+def list_users(request):
+    return [_user_to_dict(u) for u in User.objects.all()]
+
+
+@api.post("/admin/users", response=UserOut, tags=["Admin"])
+@_require_admin
+def create_user(request, payload: UserCreateIn):
+    if User.objects.filter(username=payload.username).exists():
+        raise HttpError(400, "Username already exists")
+    user = User.objects.create_user(
+        username=payload.username,
+        password=payload.password,
+        display_name=payload.display_name or payload.username,
+        email=payload.email,
+        role=payload.role,
+        notes=payload.notes,
+    )
+    return _user_to_dict(user)
+
+
+@api.put("/admin/users/{user_id}", tags=["Admin"])
+@_require_admin
+def update_user(request, user_id: str, display_name: str = "", email: str = "",
+                role: str = "", notes: str = "", status: str = ""):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+
+    if display_name:
+        user.display_name = display_name
+    if email:
+        user.email = email
+    if role:
+        user.role = role
+    if notes:
+        user.notes = notes
+    if status:
+        user.status = status
+    user.save()
+    return _user_to_dict(user)
+
+
+@api.delete("/admin/users/{user_id}", tags=["Admin"])
+@_require_admin
+def delete_user(request, user_id: str):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+    if str(user.id) == str(request.api_user.id):
+        raise HttpError(400, "Cannot delete yourself")
+    user.delete()
+    return {"detail": "Deleted"}
+
+
+@api.post("/admin/users/{user_id}/balance", tags=["Admin"])
+@_require_admin
+def adjust_balance(request, user_id: str, payload: BalanceIn):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+
+    amount = Decimal(payload.amount)
+    description = payload.description or f"Admin balance adjustment: {amount}"
+
+    Transaction.objects.create(
+        user=user,
+        type="admin_grant" if amount > 0 else "usage_deduction",
+        amount=amount,
+        balance_before=user.balance,
+        balance_after=user.balance + amount,
+        description=description,
+        operator=request.api_user,
+    )
+    user.balance += amount
+    user.save(update_fields=["balance", "updated_at"])
+    return {"balance": str(user.balance)}
+
+
+@api.get("/admin/users/{user_id}/transactions", response=list[TransactionOut], tags=["Admin"])
+@_require_admin
+def user_transactions(request, user_id: str, limit: int = 50):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+    txs = user.transactions.all()[:limit]
+    return [{
+        "id": str(tx.id),
+        "type": tx.type,
+        "amount": str(tx.amount),
+        "balance_before": str(tx.balance_before),
+        "balance_after": str(tx.balance_after),
+        "description": tx.description or None,
+        "created_at": _ts(tx.created_at),
+    } for tx in txs]
+
+
+@api.post("/admin/users/{user_id}/reset-password", tags=["Admin"])
+@_require_admin
+def reset_user_password(request, user_id: str, payload: ResetPasswordIn):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+    user.set_password(payload.new_password)
+    user.save()
+    return {"detail": "Password reset"}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN REQUEST LOGS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/request-logs", tags=["Admin"])
+@_require_admin
+def list_request_logs(request, page: int = 1, page_size: int = 20,
+                       provider_id: str = "", provider_name: str = "",
+                       model: str = "", user_id: str = "", app_type: str = "",
+                       status_code: int = 0, is_streaming: Optional[bool] = None,
+                       key_name: str = "", sort: str = "desc",
+                       start_time: int = 0, end_time: int = 0):
+    logs = RequestLog.objects.all().select_related("provider", "api_key", "user")
+
+    if model:
+        logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
+    if provider_name:
+        logs = logs.filter(provider__name__icontains=provider_name)
+    if provider_id:
+        logs = logs.filter(provider_id=provider_id)
+    if user_id:
+        logs = logs.filter(user_id=user_id)
+    if app_type:
+        logs = logs.filter(app_type=app_type)
+    if status_code:
+        if status_code < 400:
+            logs = logs.filter(status_code__gte=200, status_code__lt=400)
+        else:
+            logs = logs.filter(status_code__gte=400)
+    if is_streaming is not None:
+        logs = logs.filter(is_streaming=is_streaming)
+    if key_name:
+        logs = logs.filter(api_key__name__icontains=key_name)
+    if start_time:
+        logs = logs.filter(created_at__gte=datetime.fromtimestamp(start_time, tz=timezone.get_current_timezone()))
+    if end_time:
+        logs = logs.filter(created_at__lte=datetime.fromtimestamp(end_time, tz=timezone.get_current_timezone()))
+
+    if sort == "asc":
+        logs = logs.order_by("created_at")
+    else:
+        logs = logs.order_by("-created_at")
+
+    total = logs.count()
+    start = (page - 1) * page_size
+    end = start + page_size
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": [_log_to_dict(log) for log in logs[start:end]],
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN MODEL PRICING
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/model-pricing", tags=["Admin"])
+@_require_admin
+def list_model_pricing(request, provider_id: str = ""):
+    pricing = ModelPricing.objects.all()
+    # Build provider map: model_id -> [ProviderRef]
+    mappings = ModelMapping.objects.select_related("provider").all()
+    provider_map: dict[str, list[dict]] = {}
+    for m in mappings:
+        provider_map.setdefault(m.platform_model, []).append(
+            {"id": str(m.provider.id), "name": m.provider.name}
+        )
+    if provider_id:
+        model_ids = set(m.platform_model for m in mappings if str(m.provider_id) == provider_id)
+        pricing = pricing.filter(model_id__in=model_ids)
+    return [_pricing_to_dict(mp, provider_map.get(mp.model_id)) for mp in pricing]
+
+
+@api.post("/admin/model-pricing/sync", response=SyncResult, tags=["Admin"])
+@_require_admin
+def sync_model_pricing(request):
+    providers = Provider.objects.filter(is_enabled=True)
+    count = 0
+    for provider in providers:
+        if provider.supported_models:
+            for model_name in provider.supported_models:
+                model_id = model_name.lower().strip()
+                _, created = ModelPricing.objects.get_or_create(
+                    model_id=model_id,
+                    defaults={"display_name": model_name, "is_active": True},
+                )
+                if created:
+                    count += 1
+    return {"message": f"Synced {count} new pricing entries", "created": count}
+
+
+@api.put("/admin/model-pricing/{model_id}", tags=["Admin"])
+@_require_admin
+def update_model_pricing(request, model_id: str, payload: ModelPricingUpdateIn):
+    try:
+        mp = ModelPricing.objects.get(pk=model_id)
+    except ModelPricing.DoesNotExist:
+        raise HttpError(404, "Pricing not found")
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        if field in ("input_cost_per_million", "output_cost_per_million",
+                      "cache_read_cost_per_million", "cache_creation_cost_per_million"):
+            value = Decimal(str(value))
+        setattr(mp, field, value)
+    mp.save()
+
+    mappings = ModelMapping.objects.select_related("provider").filter(platform_model=mp.model_id)
+    providers = [{"id": str(m.provider.id), "name": m.provider.name} for m in mappings]
+    return _pricing_to_dict(mp, providers)
+
+
+@api.delete("/admin/model-pricing/{model_id}", tags=["Admin"])
+@_require_admin
+def delete_model_pricing(request, model_id: str):
+    try:
+        mp = ModelPricing.objects.get(pk=model_id)
+    except ModelPricing.DoesNotExist:
+        raise HttpError(404, "Pricing not found")
+    mp.delete()
+    return {"detail": "Deleted"}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN BACKUP / SETTINGS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/backup/status", response=BackupStatusOut, tags=["Admin"])
+@_require_admin
+def backup_status(request):
+    backups = _list_backups()
+    frequency = settings.GATEWAY_SETTINGS.get("backup_frequency", "weekly")
+    return {
+        "running": False,
+        "frequency": frequency,
+        "last_backup_at": backups[0]["created_at"] if backups else None,
+        "next_backup_at": None,
+    }
+
+
+@api.post("/admin/backup/now", response=BackupCreatedOut, tags=["Admin"])
+@_require_admin
+def backup_now(request):
+    backup_dir = _backup_dir()
+    timestamp = timezone.now().strftime("%Y%m%d_%H%M%S")
+    backup_file = backup_dir / f"backup_{timestamp}.json.gz"
+
+    buf = io.StringIO()
+    management.call_command("dumpdata", "gateway", "auth", natural_foreign=True, indent=2, stdout=buf)
+    with gzip.open(str(backup_file), "wt", encoding="utf-8") as gz:
+        gz.write(buf.getvalue())
+
+    return {
+        "filename": backup_file.name,
+        "size_bytes": backup_file.stat().st_size,
+        "created_at": int(backup_file.stat().st_mtime),
+        "reason": "Manual backup",
+    }
+
+
+@api.put("/admin/backup/frequency", tags=["Admin"])
+@_require_admin
+def set_backup_frequency(request, frequency: str):
+    if frequency not in ("daily", "weekly", "monthly"):
+        raise HttpError(400, "Invalid frequency")
+    settings.GATEWAY_SETTINGS["backup_frequency"] = frequency
+    return {"frequency": frequency}
+
+
+@api.get("/admin/backup/list", response=list[BackupRecordOut], tags=["Admin"])
+@_require_admin
+def list_backups(request):
+    return _list_backups()
+
+
+@api.delete("/admin/backup/{filename}", tags=["Admin"])
+@_require_admin
+def delete_backup(request, filename: str):
+    backup_dir = _backup_dir()
+    file_path = backup_dir / filename
+    if file_path.exists() and ".." not in filename:
+        file_path.unlink()
+    return {"detail": "Deleted"}
+
+
+@api.post("/admin/backup/{filename}/restore", tags=["Admin"])
+@_require_admin
+def restore_backup(request, filename: str):
+    backup_dir = _backup_dir()
+    file_path = backup_dir / filename
+
+    if not file_path.exists() or ".." in filename:
+        raise HttpError(404, "Backup not found")
+
+    # Create safety backup first
+    safety = None
+    try:
+        ts = timezone.now().strftime("%Y%m%d_%H%M%S")
+        safety_file = backup_dir / f"pre_restore_{ts}.json.gz"
+        buf = io.StringIO()
+        management.call_command("dumpdata", "gateway", "auth", natural_foreign=True, indent=2, stdout=buf)
+        with gzip.open(str(safety_file), "wt", encoding="utf-8") as gz:
+            gz.write(buf.getvalue())
+        safety = {
+            "filename": safety_file.name,
+            "size_bytes": safety_file.stat().st_size,
+            "created_at": int(safety_file.stat().st_mtime),
+            "reason": "Pre-restore safety backup",
+        }
+    except Exception:
+        pass
+
+    try:
+        if filename.endswith(".json.gz"):
+            with gzip.open(str(file_path), "rt", encoding="utf-8") as gz:
+                data = gz.read()
+        elif filename.endswith(".json"):
+            data = file_path.read_text(encoding="utf-8")
+        else:
+            raise HttpError(400, "Unsupported backup format")
+
+        tmp = backup_dir / "_restore_tmp.json"
+        tmp.write_text(data, encoding="utf-8")
+        management.call_command("flush", interactive=False, verbosity=0)
+        management.call_command("loaddata", str(tmp), verbosity=0)
+        tmp.unlink(missing_ok=True)
+    except Exception as e:
+        tmp = backup_dir / "_restore_tmp.json"
+        tmp.unlink(missing_ok=True)
+        raise HttpError(500, f"Restore failed: {e}")
+
+    return {
+        "filename": filename,
+        "restored_at": int(timezone.now().timestamp()),
+        "safety_backup": safety,
+    }
+
+
+@api.post("/admin/backup/upload", tags=["Admin"])
+@_require_admin
+def upload_backup(request, filename: str = "upload"):
+    body = request.body
+    if not body:
+        raise HttpError(400, "No file uploaded")
+
+    backup_dir = _backup_dir()
+    ts = timezone.now().strftime("%Y%m%d_%H%M%S")
+
+    name = filename.lower()
+    if name.endswith(".gz"):
+        ext = ".json.gz"
+    elif name.endswith(".json"):
+        ext = ".json"
+    elif name.endswith(".db"):
+        ext = ".db"
+    else:
+        ext = ".json.gz"
+
+    dest = backup_dir / f"upload_{ts}{ext}"
+    dest.write_bytes(body)
+
+    return {
+        "filename": dest.name,
+        "size_bytes": dest.stat().st_size,
+        "created_at": int(dest.stat().st_mtime),
+        "reason": "Uploaded",
+    }
+
+
+@api.get("/admin/backup/database/download", tags=["Admin"])
+@_require_admin
+def download_database(request):
+    buf = io.StringIO()
+    management.call_command("dumpdata", "gateway", "auth", natural_foreign=True, indent=2, stdout=buf)
+    content = buf.getvalue().encode("utf-8")
+
+    resp = StreamingHttpResponse(io.BytesIO(content), content_type="application/json")
+    resp["Content-Disposition"] = 'attachment; filename="soloapi_backup.json"'
+    resp["Content-Length"] = len(content)
+    return resp
+
+
+@api.get("/admin/backup/{filename}/download", tags=["Admin"])
+@_require_admin
+def download_backup(request, filename: str):
+    backup_dir = _backup_dir()
+    file_path = backup_dir / filename
+    if file_path.exists() and ".." not in filename:
+        return FileResponse(open(str(file_path), "rb"), as_attachment=True, filename=filename)
+    raise HttpError(404, "Backup not found")

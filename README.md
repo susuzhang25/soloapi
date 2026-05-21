@@ -47,7 +47,7 @@ This is the fastest way to run the project on a new machine.
 ```bash
 git clone https://github.com/JiugeLi/soloapi.git
 cd soloapi
-cp soloapi-dj/.env.example soloapi-dj/.env
+cp backend/.env.example backend/.env
 docker compose up -d
 ```
 
@@ -60,7 +60,7 @@ Default access points:
 
 Important:
 
-- Change the values in `soloapi-dj/.env` before production use.
+- Change the values in `backend/.env` before production use.
 - The shipped defaults are only for bootstrap and local testing.
 
 ### Source Development
@@ -75,7 +75,7 @@ Requirements:
 Example setup:
 
 ```bash
-cd soloapi-dj
+cd backend
 cp .env.example .env
 python3 -m pip install -e '.[dev]'
 python3 manage.py migrate --run-syncdb
@@ -150,7 +150,7 @@ Pricing endpoints:
 
 Primary configuration file:
 
-- `soloapi-dj/.env`
+- `backend/.env`
 
 Common settings:
 
@@ -173,7 +173,7 @@ Common settings:
 
 主要配置文件：
 
-- `soloapi-dj/.env`
+- `backend/.env`
 
 常用配置项：
 
@@ -200,7 +200,7 @@ soloapi/
 ├── Dockerfile               # Production image build
 ├── package.json             # Tailwind CSS build scripts
 ├── docs/                    # Design and architecture notes
-└── soloapi-dj/
+└── backend/
     ├── manage.py
     ├── dev.sh               # Local Linux/macOS startup helper
     ├── dev.bat              # Local Windows startup helper
@@ -220,7 +220,7 @@ soloapi/
 
 ### English
 
-Run the core test suite from `soloapi-dj`:
+Run the core test suite from `backend`:
 
 ```bash
 python3 -m pytest tests/test_*.py -q
@@ -228,7 +228,7 @@ python3 -m pytest tests/test_*.py -q
 
 ### 中文
 
-在 `soloapi-dj` 目录下执行核心测试：
+在 `backend` 目录下执行核心测试：
 
 ```bash
 python3 -m pytest tests/test_*.py -q

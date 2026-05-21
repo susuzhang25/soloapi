@@ -1,0 +1,193 @@
+"""User portal endpoints – API keys, models, logs, dashboard, account."""
+
+import hashlib
+import secrets
+from decimal import Decimal
+from typing import Optional
+
+from django.db.models import Q, Sum
+from django.utils import timezone
+from ninja.errors import HttpError
+
+from gateway.api import api
+from gateway.api.deps import _require_auth, _ts, _user_log_to_dict, _pricing_to_dict
+from gateway.api.schemas import (
+    UserApiKeyOut, UserApiKeyCreatedOut, UserModelOut, UserModelProvider,
+    ChangePasswordIn,
+)
+from gateway.models import ApiKey, ModelPricing, ModelMapping, RequestLog
+
+
+# ── User API Keys ────────────────────────────────────────────────────────────
+
+@api.get("/user/api-keys", response=list[UserApiKeyOut], tags=["User"])
+@_require_auth
+def list_my_keys(request):
+    keys = request.api_user.api_keys.all()
+    return [{
+        "id": str(k.id),
+        "name": k.name or None,
+        "key_prefix": k.key_prefix or None,
+        "key_value": k.key_value or None,
+        "is_active": k.is_active,
+        "expires_at": _ts(k.expires_at),
+        "daily_limit_usd": str(k.daily_limit_usd) if k.daily_limit_usd else None,
+        "total_requests": k.total_requests,
+        "total_cost_usd": str(k.total_cost_usd),
+        "created_at": _ts(k.created_at),
+        "last_used_at": _ts(k.last_used_at),
+    } for k in keys]
+
+
+@api.post("/user/api-keys", tags=["User"])
+@_require_auth
+def create_my_key(request, name: str, daily_limit_usd: str = ""):
+    raw = f"sk-solo-{secrets.token_hex(24)}"
+    key_hash = hashlib.sha256(raw.encode()).hexdigest()
+    prefix = raw[:16]
+
+    dl = None
+    if daily_limit_usd:
+        try:
+            dl = Decimal(daily_limit_usd)
+        except Exception:
+            pass
+
+    key = ApiKey.objects.create(
+        name=name,
+        key_hash=key_hash,
+        key_value=raw,
+        key_prefix=prefix,
+        user=request.api_user,
+        daily_limit_usd=dl,
+    )
+    return {
+        "id": str(key.id),
+        "name": key.name or None,
+        "key_prefix": key.key_prefix or None,
+        "key_value": key.key_value or None,
+        "is_active": key.is_active,
+        "expires_at": _ts(key.expires_at),
+        "daily_limit_usd": str(key.daily_limit_usd) if key.daily_limit_usd else None,
+        "total_requests": key.total_requests,
+        "total_cost_usd": str(key.total_cost_usd),
+        "created_at": _ts(key.created_at),
+        "last_used_at": _ts(key.last_used_at),
+        "raw_key": raw,
+    }
+
+
+@api.delete("/user/api-keys/{key_id}", tags=["User"])
+@_require_auth
+def delete_my_key(request, key_id: str):
+    key = ApiKey.objects.filter(pk=key_id, user=request.api_user).first()
+    if key:
+        key.delete()
+    return {"detail": "Deleted"}
+
+
+# ── User Models ──────────────────────────────────────────────────────────────
+
+@api.get("/user/models", response=list[UserModelOut], tags=["User"])
+@_require_auth
+def list_user_models(request):
+    pricing = ModelPricing.objects.filter(is_active=True)
+    mappings = ModelMapping.objects.select_related("provider").filter(is_active=True)
+    provider_map: dict[str, list[dict]] = {}
+    for m in mappings:
+        provider_map.setdefault(m.platform_model, []).append(
+            {"id": str(m.provider.id), "name": m.provider.name}
+        )
+    return [_pricing_to_dict(mp, provider_map.get(mp.model_id)) for mp in pricing]
+
+
+# ── User Request Logs ────────────────────────────────────────────────────────
+
+@api.get("/user/request-logs", tags=["User"])
+@_require_auth
+def list_my_logs(request, page: int = 1, page_size: int = 20, model: str = "", sort: str = "desc"):
+    logs = RequestLog.objects.filter(user=request.api_user)
+    if model:
+        logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
+
+    if sort == "asc":
+        logs = logs.order_by("created_at")
+    else:
+        logs = logs.order_by("-created_at")
+
+    total = logs.count()
+    start = (page - 1) * page_size
+    end = start + page_size
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": [_user_log_to_dict(log) for log in logs[start:end]],
+    }
+
+
+# ── User Dashboard ──────────────────────────────────────────────────────────
+
+@api.get("/user/dashboard", tags=["User"])
+@_require_auth
+def user_dashboard(request):
+    user = request.api_user
+    today = timezone.now().date()
+    today_start = timezone.make_aware(timezone.datetime.combine(today, timezone.datetime.min.time()))
+
+    today_logs = RequestLog.objects.filter(user=user, created_at__gte=today_start)
+    all_logs = RequestLog.objects.filter(user=user)
+    active_keys = ApiKey.objects.filter(user=user, is_active=True).count()
+
+    return {
+        "balance": float(user.balance),
+        "active_api_keys": active_keys,
+        "today": {
+            "requests": today_logs.count(),
+            "success": today_logs.filter(status_code__gte=200, status_code__lt=400).count(),
+            "errors": today_logs.filter(status_code__gte=400).count(),
+            "input_tokens": today_logs.aggregate(total=Sum("input_tokens"))["total"] or 0,
+            "output_tokens": today_logs.aggregate(total=Sum("output_tokens"))["total"] or 0,
+            "cost_usd": float(today_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0),
+        },
+        "total": {
+            "requests": all_logs.count(),
+            "success": all_logs.filter(status_code__gte=200, status_code__lt=400).count(),
+            "errors": all_logs.filter(status_code__gte=400).count(),
+            "input_tokens": all_logs.aggregate(total=Sum("input_tokens"))["total"] or 0,
+            "output_tokens": all_logs.aggregate(total=Sum("output_tokens"))["total"] or 0,
+            "cost_usd": float(all_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0),
+        },
+    }
+
+
+# ── User Account ────────────────────────────────────────────────────────────
+
+@api.get("/user/me", tags=["User"])
+@_require_auth
+def get_me(request):
+    u = request.api_user
+    return {
+        "id": str(u.id),
+        "username": u.username,
+        "email": u.email or None,
+        "display_name": u.display_name,
+        "role": u.role,
+        "status": u.status,
+        "balance": str(u.balance),
+        "notes": u.notes or None,
+        "created_at": _ts(u.created_at),
+        "last_login_at": _ts(u.last_login_at),
+    }
+
+
+@api.post("/user/me/password", tags=["User"])
+@_require_auth
+def change_my_password(request, payload: ChangePasswordIn):
+    user = request.api_user
+    if not user.check_password(payload.old_password):
+        raise HttpError(400, "Incorrect password")
+    user.set_password(payload.new_password)
+    user.save()
+    return {"detail": "Password changed"}

@@ -31,10 +31,10 @@ venv/
 ENV/
 
 # ── Django runtime artifacts ──────────────────────────────────
-soloapi-dj/data/
-soloapi-dj/collected_static/
-soloapi-dj/.pytest_cache/
-soloapi-dj/soloapi_dj.egg-info/
+backend/data/
+backend/collected_static/
+backend/.pytest_cache/
+backend/soloapi_dj.egg-info/
 
 # ── IDE / editor ──────────────────────────────────────────────
 .vscode/
@@ -55,8 +55,8 @@ logs/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
-soloapi-dj/test_output.txt
-soloapi-dj/test_script.py
+backend/test_output.txt
+backend/test_script.py
 
 # ── Temporary files ───────────────────────────────────────────
 /tmp/
@@ -76,7 +76,7 @@ desktop.ini
 # ── Backups ───────────────────────────────────────────────────
 *.bak
 *.backup
-soloapi-dj/data/backups/
+backend/data/backups/
 
 # ── Node.js ──────────────────────────────────────────────────
 node_modules/
