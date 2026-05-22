@@ -296,9 +296,9 @@ onMounted(fetchPricing)
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead class="w-10">#</TableHead>
                   <TableHead>{{ t('common.model') }}</TableHead>
                   <TableHead>{{ t('pricing.providers') }}</TableHead>
-                  <TableHead>{{ t('pricing.displayName') }}</TableHead>
                   <TableHead>{{ t('common.input') }} ($/M)</TableHead>
                   <TableHead>{{ t('common.output') }} ($/M)</TableHead>
                   <TableHead>{{ t('common.cacheRead') }} ($/M)</TableHead>
@@ -310,7 +310,10 @@ onMounted(fetchPricing)
                 </TableRow>
               </TableHeader>
               <TableBody>
-                <TableRow v-for="item in filteredPricing" :key="item.model_id">
+                <TableRow v-for="(item, index) in filteredPricing" :key="item.model_id">
+                  <TableCell class="align-top text-sm text-muted-foreground">
+                    {{ index + 1 }}
+                  </TableCell>
                   <TableCell class="align-top font-mono text-sm font-medium">
                     <div class="flex items-center gap-2">
                       {{ item.model_id }}
@@ -324,9 +327,6 @@ onMounted(fetchPricing)
                       </Badge>
                       <span v-if="!item.providers?.length" class="text-xs text-muted-foreground">—</span>
                     </div>
-                  </TableCell>
-                  <TableCell class="align-top text-sm">
-                    {{ item.display_name }}
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
                     {{ Number(item.input_cost_per_million).toFixed(2) }}

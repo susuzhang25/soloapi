@@ -313,7 +313,7 @@ onMounted(fetchLogs)
                     {{ log.model || '—' }}
                   </TableCell>
                   <TableCell class="align-top text-sm text-muted-foreground">
-                    {{ log.user_id || '—' }}
+                    {{ log.username || log.user_id || '—' }}
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
                     {{ log.input_tokens }}
