@@ -181,6 +181,18 @@ def test_prepare_upstream_body_keeps_thinking_for_non_qianfan_provider():
     assert send_body["thinking"] == {"type": "enabled", "budget_tokens": 1024}
 
 
+def test_detect_client_app_prefers_known_user_agent():
+    request = SimpleNamespace(headers={"User-Agent": "claude-code/2.1.140 (sdk-cli)"})
+
+    assert proxy._detect_client_app(request, "claude") == "claude-code"
+
+
+def test_detect_client_app_uses_beta_hint_for_claude_code():
+    request = SimpleNamespace(headers={"anthropic-beta": "fine-grained-tool-streaming-2025-05-14"})
+
+    assert proxy._detect_client_app(request, "claude") == "claude-code"
+
+
 def test_extract_usage_from_sse_accepts_compact_data_field():
     lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
 

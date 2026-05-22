@@ -570,6 +570,29 @@ def _client_header(request, name: str) -> str:
     return (request.headers.get(name, "") or "").strip()
 
 
+def _detect_client_app(request, fallback: str) -> str:
+    user_agent = _client_header(request, "User-Agent").lower()
+    anthropic_beta = _client_header(request, "anthropic-beta").lower()
+
+    for app_name, markers in (
+        ("claude-code", ("claude-code", "sdk-cli")),
+        ("claude-desktop", ("claude-desktop", "claude desktop")),
+        ("cline", ("cline",)),
+        ("roo", ("roo", "roo-code")),
+        ("cursor", ("cursor",)),
+        ("windsurf", ("windsurf", "codeium")),
+        ("cherry-studio", ("cherry-studio", "cherry studio")),
+        ("openwebui", ("openwebui", "open-webui")),
+    ):
+        if any(marker in user_agent for marker in markers):
+            return app_name
+
+    if "fine-grained-tool-streaming" in anthropic_beta:
+        return "claude-code"
+
+    return fallback
+
+
 def _build_headers(
     provider: Provider,
     key: object,
@@ -732,6 +755,7 @@ async def _record_and_bill(
     model: str,
     provider_model: str,
     app_type: str,
+    user_agent: str = "",
     trace_id: str = "",
     input_tokens: int,
     output_tokens: int,
@@ -769,6 +793,7 @@ async def _record_and_bill(
         model=model,
         provider_model=provider_model,
         app_type=app_type,
+        user_agent=user_agent,
         trace_id=trace_id,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
@@ -802,6 +827,7 @@ async def _stream_with_failover(
     client_protocol: str,
     api_key: Optional[ApiKey],
     app_type: str,
+    user_agent: str = "",
     request_id: str,
     request=None,
     trace_id: str = "",
@@ -995,7 +1021,8 @@ async def _stream_with_failover(
                             model=model,
                             provider_model=provider_model,
                             app_type=app_type,
-                                trace_id=trace_id,
+                            user_agent=user_agent,
+                            trace_id=trace_id,
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,
                             cache_read_tokens=cache_read_tokens,
@@ -1079,6 +1106,9 @@ async def _dispatch(
     if err:
         return _attach_request_id(err, request_id)
 
+    user_agent = _client_header(request, "User-Agent")
+    detected_app_type = _detect_client_app(request, app_type)
+
     balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
@@ -1118,7 +1148,8 @@ async def _dispatch(
             model=model,
             client_protocol=protocol,
             api_key=api_key,
-            app_type=app_type,
+            app_type=detected_app_type,
+            user_agent=user_agent,
             request_id=request_id,
             request=request,
             trace_id=trace_id,
@@ -1220,7 +1251,8 @@ async def _dispatch(
                     api_key=api_key,
                     model=model,
                     provider_model=provider_model,
-                    app_type=app_type,
+                    app_type=detected_app_type,
+                    user_agent=user_agent,
                     trace_id=trace_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,

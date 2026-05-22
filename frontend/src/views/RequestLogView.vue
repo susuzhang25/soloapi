@@ -50,7 +50,7 @@ const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null
 const searchQuery = ref('')
 const providerFilter = ref('')
 const keyNameFilter = ref('')
-const appTypeFilter = ref<'all' | 'claude' | 'codex' | 'gemini' | 'generic'>('all')
+const appTypeFilter = ref('all')
 const statusFilter = ref<'all' | 'success' | 'error'>('all')
 const streamingFilter = ref<'all' | 'streaming' | 'non-streaming'>('all')
 
@@ -149,6 +149,21 @@ function statusLabel(code: number): { label: string; color: string } {
   return { label: String(code), color: 'text-muted-foreground bg-secondary' }
 }
 
+const appTypeOptions = [
+  'claude',
+  'claude-code',
+  'claude-desktop',
+  'codex',
+  'cline',
+  'roo',
+  'cursor',
+  'windsurf',
+  'cherry-studio',
+  'openwebui',
+  'gemini',
+  'generic',
+]
+
 onMounted(fetchLogs)
 </script>
 
@@ -218,10 +233,9 @@ onMounted(fetchLogs)
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{{ t('logs.allTypes') }}</SelectItem>
-                <SelectItem value="claude">Claude</SelectItem>
-                <SelectItem value="codex">Codex</SelectItem>
-                <SelectItem value="gemini">Gemini</SelectItem>
-                <SelectItem value="generic">Generic</SelectItem>
+                <SelectItem v-for="option in appTypeOptions" :key="option" :value="option">
+                  {{ option }}
+                </SelectItem>
               </SelectContent>
             </Select>
 
@@ -307,7 +321,11 @@ onMounted(fetchLogs)
                     </Badge>
                   </TableCell>
                   <TableCell class="align-top">
-                    <Badge variant="outline" class="text-xs">
+                    <Badge
+                      variant="outline"
+                      class="text-xs"
+                      :title="log.user_agent || undefined"
+                    >
                       {{ log.app_type || '—' }}
                     </Badge>
                   </TableCell>
