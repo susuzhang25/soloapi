@@ -185,7 +185,40 @@ def _select_providers(model: str) -> list[Provider]:
     if not providers:
         providers = [p for p in candidates if not (p.supported_models or [])]
 
-    return _order_providers_for_request(providers)
+    return _order_providers_for_request(providers, model)
+
+
+def _compute_dynamic_weights(providers: list[Provider], model: str) -> dict[str, float]:
+    """Compute per-provider dynamic weights based on model-level latency.
+
+    Weight = base_weight × (min_latency / provider_latency).
+    Providers with no latency history use their static weight as base_weight.
+    """
+    latencies = ProviderStateManager.get_model_latencies(model)
+    if not latencies:
+        return {}
+
+    # Find the minimum latency among candidates as the baseline
+    candidate_latencies = []
+    for p in providers:
+        lat = latencies.get(str(p.id))
+        if lat and lat > 0:
+            candidate_latencies.append(lat)
+    if not candidate_latencies:
+        return {}
+
+    min_latency = min(candidate_latencies)
+
+    weights = {}
+    for p in providers:
+        lat = latencies.get(str(p.id))
+        if lat and lat > 0:
+            # Latency-inverse weight: faster → higher weight
+            base = int(getattr(p, "weight", 0) or 100)
+            dynamic = base * (min_latency / lat)
+            # Floor at 1 so even slow providers get a tiny chance in load_balance
+            weights[str(p.id)] = max(1.0, dynamic)
+    return weights
 
 
 def _provider_sort_key(provider: Provider) -> tuple[int, int, str]:
@@ -199,22 +232,67 @@ def _provider_sort_key(provider: Provider) -> tuple[int, int, str]:
 
 def _provider_selection_mode() -> str:
     mode = str(GATEWAY.get("provider_selection_mode", "load_balance") or "load_balance").strip().lower()
-    if mode in {"load_balance", "performance_priority"}:
+    if mode in {"load_balance", "speed_priority", "performance_priority"}:
+        # Normalize: performance_priority is the old name for speed_priority
+        if mode == "performance_priority":
+            mode = "speed_priority"
         return mode
     return "load_balance"
 
 
-def _weighted_provider_order(providers: list[Provider]) -> list[Provider]:
-    weighted = [p for p in providers if int(getattr(p, "weight", 0) or 0) > 0]
-    fallback = sorted(
-        [p for p in providers if int(getattr(p, "weight", 0) or 0) <= 0],
-        key=_provider_sort_key,
-    )
+def _model_latency_sort_key(provider: Provider, model: str, dynamic_weights: dict[str, float]) -> tuple:
+    """Sort key that prioritizes providers by model-level latency (ascending).
+
+    Providers with dynamic weights (known latency) sort first by latency.
+    Providers without data sort after, using their static weight.
+    """
+    pid = str(provider.id)
+    if pid in dynamic_weights:
+        # Higher dynamic weight = lower latency = sort first
+        return (0, -dynamic_weights[pid], str(getattr(provider, "name", "")))
+    else:
+        # No latency data: fall back to static weight
+        return (1, -int(getattr(provider, "weight", 0) or 0), str(getattr(provider, "name", "")))
+
+
+def _weighted_provider_order(providers: list[Provider], dynamic_weights: dict[str, float] | None = None) -> list[Provider]:
+    """Weighted random ordering of providers.
+
+    When dynamic_weights are provided (from model-level latency), use them
+    instead of the static provider.weight. Providers without dynamic data
+    fall back to their static weight.
+    """
+    dw = dynamic_weights or {}
+    has_dynamic = any(str(p.id) in dw for p in providers)
+
+    if has_dynamic:
+        # Use dynamic weights for providers that have latency data,
+        # static weight for the rest
+        weighted = []
+        fallback = []
+        for p in providers:
+            pid = str(p.id)
+            if pid in dw and dw[pid] > 0:
+                weighted.append(p)
+            else:
+                fallback.append(p)
+    else:
+        # No dynamic data at all: use static weights
+        weighted = [p for p in providers if int(getattr(p, "weight", 0) or 0) > 0]
+        fallback = sorted(
+            [p for p in providers if int(getattr(p, "weight", 0) or 0) <= 0],
+            key=_provider_sort_key,
+        )
+
     ordered: list[Provider] = []
     remaining = list(weighted)
 
     while remaining:
-        total_weight = sum(int(getattr(provider, "weight", 0) or 0) for provider in remaining)
+        # Compute total weight for the remaining pool
+        total_weight = 0.0
+        for p in remaining:
+            pid = str(p.id)
+            total_weight += dw.get(pid, int(getattr(p, "weight", 0) or 100))
         if total_weight <= 0:
             break
 
@@ -222,7 +300,9 @@ def _weighted_provider_order(providers: list[Provider]) -> list[Provider]:
         cumulative = 0.0
 
         for index, provider in enumerate(remaining):
-            cumulative += int(getattr(provider, "weight", 0) or 0)
+            pid = str(provider.id)
+            w = dw.get(pid, int(getattr(provider, "weight", 0) or 100))
+            cumulative += w
             if pick <= cumulative:
                 ordered.append(provider)
                 remaining.pop(index)
@@ -231,16 +311,27 @@ def _weighted_provider_order(providers: list[Provider]) -> list[Provider]:
     if remaining:
         ordered.extend(sorted(remaining, key=_provider_sort_key))
 
-    ordered.extend(fallback)
+    ordered.extend(sorted(fallback, key=_provider_sort_key))
     return ordered
 
 
-def _order_providers_for_request(providers: list[Provider]) -> list[Provider]:
+def _order_providers_for_request(providers: list[Provider], model: str = "") -> list[Provider]:
+    """Order providers for a request based on the selection mode.
+
+    - load_balance: dynamic-weight random (faster providers get higher probability)
+    - speed_priority: sort by model-level latency (fastest first)
+    """
     if len(providers) < 2:
         return providers
-    if _provider_selection_mode() == "performance_priority":
-        return sorted(providers, key=_provider_sort_key)
-    return _weighted_provider_order(providers)
+
+    mode = _provider_selection_mode()
+    dynamic_weights = _compute_dynamic_weights(providers, model) if model else {}
+
+    if mode == "speed_priority":
+        return sorted(providers, key=lambda p: _model_latency_sort_key(p, model, dynamic_weights))
+    else:
+        # load_balance (default)
+        return _weighted_provider_order(providers, dynamic_weights)
 
 
 def _has_configured_provider(model: str) -> bool:
@@ -909,9 +1000,15 @@ async def _stream_with_failover(
                             await sync_to_async(HealthService.record_failure)(
                                 str(provider.id), decision.provider_error or decision.last_error
                             )
+                            await sync_to_async(HealthService.record_model_failure)(
+                                str(provider.id), model, decision.provider_error or decision.last_error
+                            )
                         if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
                             await sync_to_async(HealthService.record_failure)(
                                 str(provider.id), decision.provider_error or decision.last_error
+                            )
+                            await sync_to_async(HealthService.record_model_failure)(
+                                str(provider.id), model, decision.provider_error or decision.last_error
                             )
                             break
                         if decision.action == "skip_provider":
@@ -943,6 +1040,9 @@ async def _stream_with_failover(
                                     await sync_to_async(HealthService.record_success)(
                                         str(provider.id), first_token_ms
                                     )
+                                    await sync_to_async(HealthService.record_model_success)(
+                                        str(provider.id), model, first_token_ms
+                                    )
                                     success_recorded = True
                         elif needs_bridge and client_protocol == "openai" and effective_protocol == "anthropic":
                             # Bridge: collect raw Anthropic SSE lines, convert to OpenAI SSE
@@ -961,6 +1061,9 @@ async def _stream_with_failover(
                                     await sync_to_async(_key_success)(key)
                                     await sync_to_async(HealthService.record_success)(
                                         str(provider.id), first_token_ms
+                                    )
+                                    await sync_to_async(HealthService.record_model_success)(
+                                        str(provider.id), model, first_token_ms
                                     )
                                     success_recorded = True
                         else:
@@ -987,6 +1090,9 @@ async def _stream_with_failover(
                                     await sync_to_async(HealthService.record_success)(
                                         str(provider.id), first_token_ms
                                     )
+                                    await sync_to_async(HealthService.record_model_success)(
+                                        str(provider.id), model, first_token_ms
+                                    )
                                     success_recorded = True
 
                             if event_lines:
@@ -996,6 +1102,9 @@ async def _stream_with_failover(
                                         await sync_to_async(_key_success)(key)
                                         await sync_to_async(HealthService.record_success)(
                                             str(provider.id), first_token_ms
+                                        )
+                                        await sync_to_async(HealthService.record_model_success)(
+                                            str(provider.id), model, first_token_ms
                                         )
                                         success_recorded = True
                     except Exception as exc:
@@ -1007,6 +1116,9 @@ async def _stream_with_failover(
                             await sync_to_async(_key_success)(key)
                             await sync_to_async(HealthService.record_success)(
                                 str(provider.id), latency
+                            )
+                            await sync_to_async(HealthService.record_model_success)(
+                                str(provider.id), model, latency
                             )
                             success_recorded = True
                         # Always record billing for what was received
@@ -1052,6 +1164,9 @@ async def _stream_with_failover(
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
                 await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
+                await sync_to_async(HealthService.record_model_failure)(
+                    str(provider.id), model, "timeout"
+                )
                 await sync_to_async(_key_cooldown)(key, 60)
                 # Try next key
             except Exception as exc:
@@ -1060,6 +1175,9 @@ async def _stream_with_failover(
                     return
                 last_error = str(exc)[:200]
                 await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
+                await sync_to_async(HealthService.record_model_failure)(
+                    str(provider.id), model, last_error
+                )
                 # Try next key
 
         # All keys for this provider exhausted without success – CB already updated per error
@@ -1227,9 +1345,15 @@ async def _dispatch(
                         await sync_to_async(HealthService.record_failure)(
                             str(provider.id), decision.provider_error or decision.last_error
                         )
+                        await sync_to_async(HealthService.record_model_failure)(
+                            str(provider.id), model, decision.provider_error or decision.last_error
+                        )
                     if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
                         await sync_to_async(HealthService.record_failure)(
                             str(provider.id), decision.provider_error or decision.last_error
+                        )
+                        await sync_to_async(HealthService.record_model_failure)(
+                            str(provider.id), model, decision.provider_error or decision.last_error
                         )
                         break
                     if decision.action == "skip_provider":
@@ -1240,6 +1364,9 @@ async def _dispatch(
                 provider_succeeded = True
                 await sync_to_async(_key_success)(key)
                 await sync_to_async(HealthService.record_success)(str(provider.id), latency)
+                await sync_to_async(HealthService.record_model_success)(
+                    str(provider.id), model, upstream_ms
+                )
 
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_tokens(
                     resp_data, effective_protocol
@@ -1289,6 +1416,9 @@ async def _dispatch(
                 await sync_to_async(_key_error)(key, "timeout")
                 if key_attempt + 1 >= max_key_attempts:
                     await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
+                    await sync_to_async(HealthService.record_model_failure)(
+                        str(provider.id), model, "timeout"
+                    )
                     break
                 continue
             except Exception as exc:
@@ -1296,6 +1426,9 @@ async def _dispatch(
                 await sync_to_async(_key_error)(key, last_error)
                 if key_attempt + 1 >= max_key_attempts:
                     await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
+                    await sync_to_async(HealthService.record_model_failure)(
+                        str(provider.id), model, last_error
+                    )
                     break
                 continue
 
@@ -1303,6 +1436,9 @@ async def _dispatch(
         # (ensures CB state is updated even when errors were purely key-level, e.g. all 401s)
         if not provider_succeeded and tried_key_ids:
             await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
+            await sync_to_async(HealthService.record_model_failure)(
+                str(provider.id), model, last_error
+            )
 
     response = JsonResponse(
         {"error": {"type": "upstream_error", "message": last_error}}, status=503
@@ -1527,6 +1663,9 @@ async def gemini_generate(request, model: str):
 
                 await sync_to_async(_key_success)(key)
                 await sync_to_async(HealthService.record_success)(str(provider.id), latency)
+                await sync_to_async(HealthService.record_model_success)(
+                    str(provider.id), model, upstream_ms
+                )
 
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_tokens(
                     resp_data, "gemini"
@@ -1569,9 +1708,15 @@ async def gemini_generate(request, model: str):
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
                 await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
+                await sync_to_async(HealthService.record_model_failure)(
+                    str(provider.id), model, "timeout"
+                )
             except Exception as exc:
                 last_error = str(exc)[:200]
                 await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
+                await sync_to_async(HealthService.record_model_failure)(
+                    str(provider.id), model, last_error
+                )
 
     response = JsonResponse(
         {"error": {"type": "upstream_error", "message": last_error}}, status=503

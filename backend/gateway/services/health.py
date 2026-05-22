@@ -1,11 +1,19 @@
-"""Provider health tracking with rolling average latency."""
+"""Provider health tracking with rolling average latency.
+
+Two levels of health tracking:
+- ProviderHealth: provider-level circuit breaker (existing)
+- ProviderModelHealth: per-provider-per-model latency for dynamic routing (new)
+"""
 from django.utils import timezone
 
-from gateway.models import ProviderHealth
+from gateway.models import ProviderHealth, ProviderModelHealth
 from gateway.services.provider_state import ProviderStateManager
 
 # Unhealthy threshold: mark provider as circuit-open after this many consecutive failures
 CIRCUIT_OPEN_THRESHOLD = 5
+
+# EMA alpha for ProviderModelHealth latency updates
+MODEL_LATENCY_ALPHA = 0.2
 
 
 class HealthService:
@@ -67,4 +75,72 @@ class HealthService:
 
         h.save()
         ProviderStateManager.invalidate(provider_id)
+
+    # ── Per-provider-per-model health tracking ─────────────────────────────────
+
+    @classmethod
+    def get_model_latency(cls, provider_id: str, model_id: str) -> int | None:
+        """Return the EMA latency (ms) for a provider+model combo, or None if no data."""
+        try:
+            mh = ProviderModelHealth.objects.get(provider_id=provider_id, model_id=model_id)
+            return mh.latency_ms
+        except ProviderModelHealth.DoesNotExist:
+            return None
+
+    @classmethod
+    def get_model_latencies(cls, model_id: str) -> dict[str, int]:
+        """Return {provider_id_str: latency_ms} for all providers of a model.
+
+        Used by the routing layer to compute dynamic weights.
+        """
+        rows = ProviderModelHealth.objects.filter(
+            model_id=model_id, is_healthy=True, latency_ms__isnull=False
+        ).values_list("provider_id", "latency_ms")
+        return {str(pid): lat for pid, lat in rows}
+
+    @classmethod
+    def record_model_success(
+        cls, provider_id: str, model_id: str, latency_ms: int = 0
+    ) -> None:
+        """Record a successful request for a provider+model combo.
+
+        Updates EMA latency and marks the combo as healthy.
+        """
+        mh, _ = ProviderModelHealth.objects.get_or_create(
+            provider_id=provider_id, model_id=model_id
+        )
+        mh.is_healthy = True
+        mh.error_message = ""
+        mh.last_check_at = timezone.now()
+        mh.checked_by = "request"
+
+        # EMA update: new_avg = (1-α) * old + α * sample
+        if mh.latency_ms is None:
+            mh.latency_ms = latency_ms
+        else:
+            mh.latency_ms = int(
+                (1 - MODEL_LATENCY_ALPHA) * mh.latency_ms
+                + MODEL_LATENCY_ALPHA * latency_ms
+            )
+
+        mh.save()
+        ProviderStateManager.invalidate_model_health(provider_id, model_id)
+
+    @classmethod
+    def record_model_failure(
+        cls, provider_id: str, model_id: str, error: str = ""
+    ) -> None:
+        """Record a failed request for a provider+model combo.
+
+        Marks the combo as unhealthy so it gets de-prioritized in routing.
+        """
+        mh, _ = ProviderModelHealth.objects.get_or_create(
+            provider_id=provider_id, model_id=model_id
+        )
+        mh.is_healthy = False
+        mh.error_message = (error or "")[:500]
+        mh.last_check_at = timezone.now()
+        mh.checked_by = "request"
+        mh.save()
+        ProviderStateManager.invalidate_model_health(provider_id, model_id)
 
