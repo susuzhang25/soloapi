@@ -616,9 +616,9 @@ def _extract_usage_from_sse(
     """Best-effort extraction of usage tokens from SSE lines."""
     input_tokens = output_tokens = cache_read_tokens = cache_creation_tokens = 0
     for line in lines:
-        if not line.startswith("data: "):
+        if not line.startswith("data:"):
             continue
-        payload = line[6:].strip()
+        payload = line[5:].strip()
         if not payload or payload == "[DONE]":
             continue
         try:
@@ -643,6 +643,15 @@ def _extract_usage_from_sse(
 
 
 # ── Balance / billing helpers ─────────────────────────────────────────────────
+
+
+def _normalize_sse_line(line: str) -> str:
+    """Normalize SSE field formatting while preserving the event payload."""
+    if line.startswith("event:") and not line.startswith("event: "):
+        return f"event: {line[6:].lstrip()}"
+    if line.startswith("data:") and not line.startswith("data: "):
+        return f"data: {line[5:].lstrip()}"
+    return line
 
 
 def _check_balance(api_key: Optional[ApiKey]) -> Optional[JsonResponse]:
@@ -877,6 +886,7 @@ async def _stream_with_failover(
                         else:
                             async for line in resp.aiter_lines():
                                 if line:
+                                    line = _normalize_sse_line(line)
                                     collected_lines.append(line)
                                     if first_token_ms is None:
                                         first_token_ms = int((time.monotonic() - start) * 1000)

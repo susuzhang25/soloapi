@@ -119,6 +119,25 @@ def test_anthropic_headers_keep_default_version_without_client_header():
     assert headers["anthropic-version"] == "2023-06-01"
 
 
+def test_normalize_sse_line_adds_space_after_field_separator():
+    assert proxy._normalize_sse_line("event:message_start") == "event: message_start"
+    assert proxy._normalize_sse_line('data:{"type":"ping"}') == 'data: {"type":"ping"}'
+    assert proxy._normalize_sse_line("event: message_start") == "event: message_start"
+
+
+def test_extract_usage_from_sse_accepts_compact_data_field():
+    lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
+
+    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = (
+        proxy._extract_usage_from_sse(lines, "openai")
+    )
+
+    assert input_tokens == 3
+    assert output_tokens == 5
+    assert cache_read_tokens == 0
+    assert cache_creation_tokens == 0
+
+
 def test_sync_model_artifacts_updates_existing_custom_mapping(db):
     from gateway.api.deps import _sync_model_artifacts
     from gateway.models import ModelMapping, Provider
