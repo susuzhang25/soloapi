@@ -64,14 +64,14 @@ export async function deleteBackup(config: AdminConnectionConfig, filename: stri
 
 export async function restoreBackup(config: AdminConnectionConfig, filename: string): Promise<BackupRestoreResult> {
   try {
-    const r = await apiClient(config).post<BackupRestoreResult>(`/admin/backup/${encodeURIComponent(filename)}/restore`)
+    const r = await apiClient(config, { timeout: 300_000 }).post<BackupRestoreResult>(`/admin/backup/${encodeURIComponent(filename)}/restore`)
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function uploadDatabaseBackup(config: AdminConnectionConfig, file: File): Promise<BackupCreated> {
   try {
-    const r = await apiClient(config).post<BackupCreated>(
+    const r = await apiClient(config, { timeout: 300_000 }).post<BackupCreated>(
       '/admin/backup/upload',
       await file.arrayBuffer(),
       {
