@@ -659,6 +659,11 @@ def _encode_sse_event(lines: list[str]) -> bytes:
     return ("\n".join(lines) + "\n\n").encode()
 
 
+def _sse_event_has_data(lines: list[str]) -> bool:
+    """Claude Code expects named SSE events to include a data field."""
+    return any(line.startswith("data:") for line in lines)
+
+
 def _check_balance(api_key: Optional[ApiKey]) -> Optional[JsonResponse]:
     """Return 402 if the user has no balance (or no user attached)."""
     user = getattr(api_key, "user", None)
@@ -902,6 +907,9 @@ async def _stream_with_failover(
                                 if not event_lines:
                                     continue
 
+                                if not _sse_event_has_data(event_lines):
+                                    continue
+
                                 yield _encode_sse_event(event_lines)
                                 event_lines = []
                                 if not success_recorded:
@@ -912,13 +920,14 @@ async def _stream_with_failover(
                                     success_recorded = True
 
                             if event_lines:
-                                yield _encode_sse_event(event_lines)
-                                if not success_recorded:
-                                    await sync_to_async(_key_success)(key)
-                                    await sync_to_async(HealthService.record_success)(
-                                        str(provider.id), first_token_ms
-                                    )
-                                    success_recorded = True
+                                if _sse_event_has_data(event_lines):
+                                    yield _encode_sse_event(event_lines)
+                                    if not success_recorded:
+                                        await sync_to_async(_key_success)(key)
+                                        await sync_to_async(HealthService.record_success)(
+                                            str(provider.id), first_token_ms
+                                        )
+                                        success_recorded = True
                     except Exception as exc:
                         stream_ok = False
                         stream_error = str(exc)[:200]

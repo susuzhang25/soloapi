@@ -133,6 +133,13 @@ def test_encode_sse_event_keeps_event_and_data_in_same_block():
     assert event == b'event: message_start\ndata: {"type":"message_start"}\n\n'
 
 
+def test_sse_event_has_data_detects_payload_field():
+    assert proxy._sse_event_has_data(["event: message_start"]) is False
+    assert proxy._sse_event_has_data(
+        ["event: message_start", 'data: {"type":"message_start"}']
+    ) is True
+
+
 def test_extract_usage_from_sse_accepts_compact_data_field():
     lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
 
