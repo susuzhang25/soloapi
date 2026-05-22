@@ -1130,6 +1130,9 @@ async def openai_chat_completions(request):
         return JsonResponse(
             {"error": {"type": "invalid_request", "message": "Invalid JSON"}}, status=400
         )
+    from gateway.adapters.anthropic_adapter import AnthropicAdapter
+    for msg in body.get("messages", []):
+        msg["content"] = AnthropicAdapter._normalize_content(msg.get("content", ""))
     model = body.get("model", "")
     if not model:
         return JsonResponse(

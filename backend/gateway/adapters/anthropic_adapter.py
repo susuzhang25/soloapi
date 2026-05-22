@@ -7,18 +7,39 @@ from typing import Any, AsyncGenerator
 
 class AnthropicAdapter:
     @staticmethod
+    def _normalize_content(content):
+        """Normalize non-standard content blocks into plain text or Anthropic blocks."""
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            if len(content) == 1 and content[0].get("type") == "text" and "text" in content[0]:
+                return content  # already standard
+            parts = []
+            for block in content:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict):
+                    text = block.get("text", "")
+                    if text:
+                        parts.append(text)
+            if parts:
+                return " ".join(parts)
+        return str(content)
+
+    @staticmethod
     def normalize_request(body: dict) -> dict:
         messages = body.get("messages", [])
         system_parts = []
         cleaned = []
         for msg in messages:
+            content = msg.get("content", "")
             if msg.get("role") == "system":
-                content = msg.get("content", "")
                 if isinstance(content, list):
-                    system_parts.extend(c.get("text", "") for c in content if c.get("type") == "text")
+                    system_parts.extend(c.get("text", "") for c in content if c.get("type") in ("text", "input_text"))
                 else:
                     system_parts.append(str(content))
             else:
+                msg["content"] = AnthropicAdapter._normalize_content(content)
                 cleaned.append(msg)
         if system_parts and "system" not in body:
             body["system"] = "\n".join(system_parts)
