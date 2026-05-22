@@ -30,22 +30,30 @@ def _resolve_token(request):
     return None
 
 
-# Simple in-memory token store: token -> user_id
-# In production, use Redis or DB-backed tokens
-_token_store: dict[str, str] = {}
+_fallback_store: dict[str, str] = {}
+
+_TOKEN_TTL = 7 * 24 * 3600  # 7 days
 
 
 def _store_token(token: str, user_id: str) -> None:
-    _token_store[token] = str(user_id)
+    from gateway.services.redis_client import safe_set
+    key = f"gateway:session:{token}"
+    if not safe_set(key, str(user_id), ex=_TOKEN_TTL):
+        _fallback_store[token] = str(user_id)
 
 
 def _get_user_from_store(token: str) -> User:
-    uid = _token_store.get(token)
+    from gateway.services.redis_client import safe_get, safe_delete
+    key = f"gateway:session:{token}"
+    uid = safe_get(key)
+    if not uid and token in _fallback_store:
+        uid = _fallback_store[token]
     if not uid:
         raise AuthError("Invalid token")
     try:
         user = User.objects.get(pk=uid)
     except User.DoesNotExist:
+        safe_delete(key)
         raise AuthError("Invalid token")
     if user.status != "active":
         raise AuthError("Account disabled")
