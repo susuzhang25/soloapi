@@ -11,6 +11,7 @@ export interface RequestLogRecord {
   endpoint_id: number | null
   api_key_id: string | null
   user_id: string | null
+  username: string | null
   app_type: string | null
   model: string | null
   request_model: string | null
