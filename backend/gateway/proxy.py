@@ -688,9 +688,12 @@ async def _record_and_bill(
     )
 
     try:
-        await _billing_task.aenqueue(**payload)
-    except Exception:
         await sync_to_async(process_record_and_bill, thread_sensitive=True)(**payload)
+    except Exception:
+        try:
+            await _billing_task.aenqueue(**payload)
+        except Exception:
+            pass
 
 
 # ── Streaming response wrapper ────────────────────────────────────────────────
