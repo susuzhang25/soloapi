@@ -662,7 +662,7 @@ def backup_now(request):
     backup_file = backup_dir / f"backup_{timestamp}.json.gz"
 
     buf = io.StringIO()
-    management.call_command("dumpdata", "gateway", natural_foreign=True, indent=2, stdout=buf)
+    management.call_command("dumpdata", "gateway", indent=2, stdout=buf)
     with gzip.open(str(backup_file), "wt", encoding="utf-8") as gz:
         gz.write(buf.getvalue())
 
@@ -745,7 +745,7 @@ def restore_backup(request, filename: str):
         ts = timezone.now().strftime("%Y%m%d_%H%M%S")
         safety_file = backup_dir / f"pre_restore_{ts}.json.gz"
         buf = io.StringIO()
-        management.call_command("dumpdata", "gateway", natural_foreign=True, indent=2, stdout=buf)
+        management.call_command("dumpdata", "gateway", indent=2, stdout=buf)
         with gzip.open(str(safety_file), "wt", encoding="utf-8") as gz:
             gz.write(buf.getvalue())
         safety = {
@@ -788,7 +788,7 @@ def restore_backup(request, filename: str):
 @_require_admin
 def download_database(request):
     buf = io.StringIO()
-    management.call_command("dumpdata", "gateway", natural_foreign=True, indent=2, stdout=buf)
+    management.call_command("dumpdata", "gateway", indent=2, stdout=buf)
     content = buf.getvalue().encode("utf-8")
 
     resp = StreamingHttpResponse(io.BytesIO(content), content_type="application/json")
