@@ -111,6 +111,20 @@ function parseOptionalNumber(input: string): number | undefined {
   return input.trim() ? Number(input) : undefined
 }
 
+function buildModelMappings(values: ProviderFormValues, supportedModels: string[]): Record<string, string> {
+  const modelMappings: Record<string, string> = {}
+  for (const m of values.model_mappings) {
+    const platformModel = m.platform_model.trim().toLowerCase()
+    const providerModel = m.provider_model.trim()
+    if (platformModel && providerModel) modelMappings[platformModel] = providerModel
+  }
+  for (const model of supportedModels) {
+    const key = model.toLowerCase().trim()
+    if (!modelMappings[key]) modelMappings[key] = model.trim()
+  }
+  return modelMappings
+}
+
 export function createDefaultProviderForm(): ProviderFormValues {
   return {
     name: '',
@@ -156,14 +170,7 @@ export function toProviderFormValues(provider: ProviderRecord): ProviderFormValu
 
 export function buildCreatePayload(values: ProviderFormValues) {
   const supportedModels = parseModelList(values.supported_models_text)
-  const modelMappings: Record<string, string> = {}
-  for (const m of values.model_mappings) {
-    if (m.platform_model && m.provider_model) modelMappings[m.platform_model] = m.provider_model
-  }
-  for (const model of supportedModels) {
-    const key = model.toLowerCase().trim()
-    if (!modelMappings[key]) modelMappings[key] = model.trim()
-  }
+  const modelMappings = buildModelMappings(values, supportedModels)
   const config = parseJsonObject(values.config_text)
   if (values.openai_url.trim()) config.openai_url = values.openai_url.trim()
   if (values.anthropic_url.trim()) config.anthropic_url = values.anthropic_url.trim()
@@ -184,6 +191,8 @@ export function buildCreatePayload(values: ProviderFormValues) {
 }
 
 export function buildUpdatePayload(values: ProviderFormValues) {
+  const supportedModels = parseModelList(values.supported_models_text)
+  const modelMappings = buildModelMappings(values, supportedModels)
   const config = parseJsonObject(values.config_text)
   if (values.openai_url.trim()) config.openai_url = values.openai_url.trim()
   if (values.anthropic_url.trim()) config.anthropic_url = values.anthropic_url.trim()
@@ -194,13 +203,14 @@ export function buildUpdatePayload(values: ProviderFormValues) {
     openai_url: values.openai_url.trim() || null,
     anthropic_url: values.anthropic_url.trim() || null,
     default_model: values.default_model.trim() || null,
-    supported_models: parseModelList(values.supported_models_text),
+    supported_models: supportedModels,
     weight: Number(values.weight || 100),
     cost_multiplier: parseOptionalNumber(values.cost_multiplier),
     limit_daily_usd: parseOptionalNumber(values.limit_daily_usd),
     limit_monthly_usd: parseOptionalNumber(values.limit_monthly_usd),
     in_failover_queue: values.in_failover_queue,
     config,
+    model_mappings: modelMappings,
   }
 }
 

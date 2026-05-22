@@ -252,11 +252,14 @@ def _pricing_to_dict(mp: ModelPricing, providers: list[ProviderRef] | None = Non
 
 
 def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
-    """Auto-create ModelMapping + ModelPricing for supported_models."""
+    """Synchronize provider model mappings and pricing artifacts."""
     mappings_to_create = {}
     if custom_mappings:
         for platform_model, provider_model in custom_mappings.items():
-            mappings_to_create[platform_model.lower().strip()] = provider_model.strip()
+            platform = platform_model.lower().strip()
+            provider_name = provider_model.strip()
+            if platform and provider_name:
+                mappings_to_create[platform] = provider_name
     for m in (supported_models or []):
         platform = m.lower().strip()
         if platform and platform not in mappings_to_create:
@@ -266,11 +269,14 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
     created_pricings = []
 
     for platform_model, provider_model in mappings_to_create.items():
-        _, created = ModelMapping.objects.get_or_create(
+        mapping, created = ModelMapping.objects.update_or_create(
             platform_model=platform_model,
             provider=provider,
-            defaults={"provider_model": provider_model, "is_active": True,
-                      "notes": f"Auto-created from provider {provider.name}"},
+            defaults={
+                "provider_model": provider_model,
+                "is_active": True,
+                "notes": f"Synced from provider {provider.name}",
+            },
         )
         if created:
             created_mappings.append(platform_model)
@@ -281,6 +287,10 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
         )
         if pricing_created:
             created_pricings.append(platform_model)
+
+    ModelMapping.objects.filter(provider=provider).exclude(
+        platform_model__in=mappings_to_create.keys()
+    ).update(is_active=False)
 
     return created_mappings, created_pricings
 

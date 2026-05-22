@@ -117,3 +117,33 @@ def test_anthropic_headers_keep_default_version_without_client_header():
 
     assert headers["x-api-key"] == "provider-key"
     assert headers["anthropic-version"] == "2023-06-01"
+
+
+def test_sync_model_artifacts_updates_existing_custom_mapping(db):
+    from gateway.api.deps import _sync_model_artifacts
+    from gateway.models import ModelMapping, Provider
+
+    provider = Provider.objects.create(
+        name="OpenRouter",
+        provider_type="openai_compatible",
+        base_url="https://openrouter.ai/api/v1",
+        supported_models=["deepseek-v4-flash"],
+    )
+    ModelMapping.objects.create(
+        provider=provider,
+        platform_model="deepseek-v4-flash",
+        provider_model="deepseek-v4-flash",
+    )
+
+    _sync_model_artifacts(
+        provider,
+        ["deepseek-v4-flash"],
+        {"deepseek-v4-flash": "deepseek/deepseek-v4-flash"},
+    )
+
+    mapping = ModelMapping.objects.get(
+        provider=provider,
+        platform_model="deepseek-v4-flash",
+    )
+    assert mapping.provider_model == "deepseek/deepseek-v4-flash"
+    assert mapping.is_active is True

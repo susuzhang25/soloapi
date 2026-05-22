@@ -85,6 +85,7 @@ class ProviderUpdateIn(Schema):
     limit_monthly_usd: Optional[float] = None
     in_failover_queue: Optional[bool] = None
     config: Optional[dict] = None
+    model_mappings: Optional[dict[str, str]] = None
 
 class ProviderKeyOut(Schema):
     id: str

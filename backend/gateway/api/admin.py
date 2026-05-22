@@ -146,8 +146,9 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
         setattr(provider, field, value)
     provider.save()
 
-    if payload.supported_models is not None:
-        _sync_model_artifacts(provider, payload.supported_models)
+    if payload.supported_models is not None or payload.model_mappings is not None:
+        supported_models = payload.supported_models if payload.supported_models is not None else provider.supported_models
+        _sync_model_artifacts(provider, supported_models, payload.model_mappings)
 
     return _provider_to_dict(provider)
 
