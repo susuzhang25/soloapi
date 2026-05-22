@@ -158,7 +158,7 @@ class OpenAIAdapter:
                 msg["content"] = AnthropicAdapter._normalize_content(msg.get("content", ""))
                 messages.append(msg)
         result = {"messages": messages, "model": body.get("model", "")}
-        for key in ("temperature", "top_p", "max_output_tokens"):
+        for key in ("temperature", "top_p", "stream", "max_output_tokens"):
             if key in body:
                 result[key] = body[key]
         if "max_output_tokens" in result:
