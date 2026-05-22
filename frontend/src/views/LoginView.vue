@@ -165,27 +165,6 @@ async function handleSubmit() {
         </div>
 
         <div class="space-y-5">
-          <!-- Backend URL — collapsed by default, expand to configure -->
-          <div class="space-y-2">
-            <button
-              type="button"
-              class="flex w-full items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-700"
-              @click="showServerConfig = !showServerConfig"
-            >
-              <component :is="showServerConfig ? ChevronUp : ChevronDown" class="size-3.5" />
-              {{ t('login.serverUrl') }}
-            </button>
-            <div v-if="showServerConfig" class="space-y-1.5">
-              <Input
-                v-model="baseUrl"
-                class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
-                :placeholder="t('settings.backendUrlPlaceholder')"
-                @change="detectSetupState"
-              />
-              <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
-            </div>
-          </div>
-
           <div class="space-y-1.5">
             <label for="username" class="block text-xs font-medium text-slate-600">{{ t('login.username') }}</label>
             <Input
@@ -242,6 +221,27 @@ async function handleSubmit() {
                   : t('login.signIn')
             }}
           </Button>
+
+          <!-- Server URL — collapsed by default, expand to configure -->
+          <div class="space-y-2">
+            <button
+              type="button"
+              class="flex w-full items-center justify-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-slate-600"
+              @click="showServerConfig = !showServerConfig"
+            >
+              <component :is="showServerConfig ? ChevronUp : ChevronDown" class="size-3.5" />
+              {{ t('login.serverUrl') }}
+            </button>
+            <div v-if="showServerConfig" class="space-y-1.5">
+              <Input
+                v-model="baseUrl"
+                class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
+                :placeholder="t('settings.backendUrlPlaceholder')"
+                @change="detectSetupState"
+              />
+              <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
+            </div>
+          </div>
         </div>
 
         <p class="text-center text-xs text-slate-400">SoloAPI &mdash; Open Source Product Backend for AI Apps</p>

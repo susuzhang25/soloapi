@@ -90,7 +90,7 @@ export const messages = {
       firstAdminDescription: '检测到这是首次启动，请创建第一个管理员账号。',
       createAdmin: '创建管理员',
       registerFailed: '注册管理员失败',
-      serverUrl: '服务地址',
+      serverUrl: '服务器地址',
       username: '用户名',
       password: '密码',
       usernamePlaceholder: '输入用户名',
