@@ -524,7 +524,7 @@ def list_request_logs(request, page: int = 1, page_size: int = 20,
                        status_code: int = 0, is_streaming: Optional[bool] = None,
                        key_name: str = "", sort: str = "desc",
                        start_time: int = 0, end_time: int = 0):
-    logs = RequestLog.objects.all().select_related("provider", "api_key", "user")
+    logs = RequestLog.objects.all()
 
     if model:
         logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
@@ -557,13 +557,13 @@ def list_request_logs(request, page: int = 1, page_size: int = 20,
 
     total = logs.count()
     start = (page - 1) * page_size
-    end = start + page_size
+    page_logs = logs.select_related("provider", "api_key", "user")[start:start + page_size]
 
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [_log_to_dict(log) for log in logs[start:end]],
+        "items": [_log_to_dict(log) for log in page_logs],
     }
 
 
