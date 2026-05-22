@@ -1,10 +1,20 @@
 """SoloAPI URL Configuration."""
 from django.contrib import admin
-from django.urls import path
-from django.http import JsonResponse
+from django.urls import path, re_path
+from django.http import JsonResponse, FileResponse
+from django.conf import settings
 
 from gateway import proxy
 from gateway.api import api, auth_api
+
+
+def serve_spa(request, **kwargs):
+    response = FileResponse(
+        open(settings.WHITENOISE_ROOT / "index.html", "rb"),
+        content_type="text/html",
+    )
+    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
 
 urlpatterns = [
     path("admin/django/", admin.site.urls),
@@ -24,4 +34,6 @@ urlpatterns = [
     path("v1/messages", proxy.anthropic_messages, name="anthropic_messages"),
     path("v1beta/models", proxy.gemini_models, name="gemini_models"),
     path("v1beta/models/<str:model>:generateContent", proxy.gemini_generate, name="gemini_generate"),
+
+    re_path(r"^.*$", serve_spa, name="spa-fallback"),
 ]
