@@ -433,9 +433,10 @@ def _emit_request_trace(
     select_ms: int,
     upstream_ms: int,
     total_ms: int,
+    first_token_ms: int | None = None,
 ) -> None:
     logger.info(
-        "gateway_request trace_id=%s request_id=%s model=%s protocol=%s provider=%s status=%s auth_ms=%s select_ms=%s upstream_ms=%s total_ms=%s",
+        "gateway_request trace_id=%s request_id=%s model=%s protocol=%s provider=%s status=%s auth_ms=%s select_ms=%s upstream_ms=%s total_ms=%s first_token_ms=%s",
         trace_id,
         request_id,
         model,
@@ -446,6 +447,7 @@ def _emit_request_trace(
         select_ms,
         upstream_ms,
         total_ms,
+        first_token_ms,
     )
 
 
@@ -645,6 +647,7 @@ async def _record_and_bill(
     cache_read_tokens: int = 0,
     cache_creation_tokens: int = 0,
     latency_ms: int,
+    first_token_ms: int | None = None,
     status_code: int,
     is_streaming: bool,
     client_ip: str,
@@ -681,6 +684,7 @@ async def _record_and_bill(
         cache_read_tokens=cache_read_tokens,
         cache_creation_tokens=cache_creation_tokens,
         latency_ms=latency_ms,
+        first_token_ms=first_token_ms,
         status_code=status_code,
         is_streaming=is_streaming,
         client_ip=client_ip,
@@ -709,6 +713,9 @@ async def _stream_with_failover(
     app_type: str,
     request_id: str,
     trace_id: str = "",
+    auth_ms: int = 0,
+    select_ms: int = 0,
+    request_started: float | None = None,
     start: float,
     client_ip: str,
     max_attempts: int,
@@ -721,6 +728,7 @@ async def _stream_with_failover(
     are counted even if the stream terminates mid-flight.
     """
     last_error = "All providers failed"
+    request_started = request_started or start
 
     for provider in providers[:max_attempts]:
         effective_protocol, url = _select_protocol_and_url(provider, client_protocol)
@@ -792,14 +800,10 @@ async def _stream_with_failover(
 
                     # ── First byte OK: commit to this stream ───────────
                     committed = True
-                    await sync_to_async(_key_success)(key)
-                    latency = int((time.monotonic() - start) * 1000)
-                    await sync_to_async(HealthService.record_success)(
-                        str(provider.id), latency
-                    )
-
                     stream_ok = True
                     stream_error = ""
+                    first_token_ms: int | None = None
+                    success_recorded = False
                     try:
                         if needs_bridge and client_protocol == "anthropic" and effective_protocol == "openai":
                             # Bridge: collect raw OpenAI SSE lines, convert to Anthropic SSE
@@ -811,7 +815,15 @@ async def _stream_with_failover(
                             async for evt in AnthropicAdapter.stream_from_openai(
                                 _raw_lines(), model=model, message_id=request_id
                             ):
+                                if first_token_ms is None:
+                                    first_token_ms = int((time.monotonic() - start) * 1000)
                                 yield evt.encode()
+                                if not success_recorded:
+                                    await sync_to_async(_key_success)(key)
+                                    await sync_to_async(HealthService.record_success)(
+                                        str(provider.id), first_token_ms
+                                    )
+                                    success_recorded = True
                         elif needs_bridge and client_protocol == "openai" and effective_protocol == "anthropic":
                             # Bridge: collect raw Anthropic SSE lines, convert to OpenAI SSE
                             async def _raw_lines():
@@ -822,16 +834,39 @@ async def _stream_with_failover(
                             async for evt in OpenAIAdapter.stream_from_anthropic(
                                 _raw_lines(), model=model, completion_id=request_id
                             ):
+                                if first_token_ms is None:
+                                    first_token_ms = int((time.monotonic() - start) * 1000)
                                 yield evt.encode()
+                                if not success_recorded:
+                                    await sync_to_async(_key_success)(key)
+                                    await sync_to_async(HealthService.record_success)(
+                                        str(provider.id), first_token_ms
+                                    )
+                                    success_recorded = True
                         else:
                             async for line in resp.aiter_lines():
                                 if line:
                                     collected_lines.append(line)
+                                    if first_token_ms is None:
+                                        first_token_ms = int((time.monotonic() - start) * 1000)
                                     yield (line + "\n\n").encode()
+                                    if not success_recorded:
+                                        await sync_to_async(_key_success)(key)
+                                        await sync_to_async(HealthService.record_success)(
+                                            str(provider.id), first_token_ms
+                                        )
+                                        success_recorded = True
                     except Exception as exc:
                         stream_ok = False
                         stream_error = str(exc)[:200]
                     finally:
+                        if committed and not success_recorded:
+                            latency = int((time.monotonic() - start) * 1000)
+                            await sync_to_async(_key_success)(key)
+                            await sync_to_async(HealthService.record_success)(
+                                str(provider.id), latency
+                            )
+                            success_recorded = True
                         # Always record billing for what was received
                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_from_sse(
                             collected_lines, effective_protocol
@@ -850,10 +885,24 @@ async def _stream_with_failover(
                             cache_read_tokens=cache_read_tokens,
                             cache_creation_tokens=cache_creation_tokens,
                             latency_ms=latency_ms,
+                            first_token_ms=first_token_ms,
                             status_code=200 if stream_ok else 502,
                             is_streaming=True,
                             client_ip=client_ip,
                             error_message=stream_error,
+                        )
+                        _emit_request_trace(
+                            trace_id=trace_id,
+                            request_id=request_id,
+                            model=model,
+                            protocol=client_protocol,
+                            provider_name=provider.name,
+                            status_code=200 if stream_ok else 502,
+                            auth_ms=auth_ms,
+                            select_ms=select_ms,
+                            upstream_ms=latency_ms,
+                            total_ms=int((time.monotonic() - request_started) * 1000),
+                            first_token_ms=first_token_ms,
                         )
                     return  # Stream done (success or mid-flight error) – exit generator
 
@@ -877,6 +926,19 @@ async def _stream_with_failover(
         f'data: {{"error": {{"type": "upstream_error", "message": "{last_error}"}}}}\n\n'
         f"data: [DONE]\n\n"
     ).encode()
+    _emit_request_trace(
+        trace_id=trace_id,
+        request_id=request_id,
+        model=model,
+        protocol=client_protocol,
+        provider_name="",
+        status_code=503,
+        auth_ms=auth_ms,
+        select_ms=select_ms,
+        upstream_ms=0,
+        total_ms=int((time.monotonic() - request_started) * 1000),
+        first_token_ms=None,
+    )
 
 
 # ── Core failover dispatcher ──────────────────────────────────────────────────
@@ -943,6 +1005,9 @@ async def _dispatch(
             app_type=app_type,
             request_id=request_id,
             trace_id=trace_id,
+            auth_ms=auth_ms,
+            select_ms=select_ms,
+            request_started=request_started,
             start=start,
             client_ip=client_ip,
             max_attempts=max_attempts,
@@ -1063,6 +1128,7 @@ async def _dispatch(
                     select_ms=select_ms,
                     upstream_ms=upstream_ms,
                     total_ms=int((time.monotonic() - request_started) * 1000),
+                    first_token_ms=None,
                 )
                 return _attach_request_id(response, request_id)
 
@@ -1101,6 +1167,7 @@ async def _dispatch(
         select_ms=select_ms,
         upstream_ms=0,
         total_ms=int((time.monotonic() - request_started) * 1000),
+        first_token_ms=None,
     )
     return _attach_request_id(response, request_id)
 
@@ -1344,6 +1411,7 @@ async def gemini_generate(request, model: str):
                     select_ms=select_ms,
                     upstream_ms=upstream_ms,
                     total_ms=int((time.monotonic() - request_started) * 1000),
+                    first_token_ms=None,
                 )
                 return _attach_request_id(response, request_id)
 
@@ -1368,6 +1436,7 @@ async def gemini_generate(request, model: str):
         select_ms=select_ms,
         upstream_ms=0,
         total_ms=int((time.monotonic() - request_started) * 1000),
+        first_token_ms=None,
     )
     return _attach_request_id(response, request_id)
 
