@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { Eye, EyeOff, LoaderCircle, Zap } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Eye, EyeOff, LoaderCircle, Zap } from 'lucide-vue-next'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -20,6 +20,7 @@ const password = ref('')
 const isSubmitting = ref(false)
 const error = ref('')
 const showPassword = ref(false)
+const showServerConfig = ref(!!baseUrl.value)
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
 // the first visitor of a fresh install gets to create the root account.
@@ -164,16 +165,25 @@ async function handleSubmit() {
         </div>
 
         <div class="space-y-5">
-          <!-- Backend URL — always visible so first-time cross-origin users can configure it -->
-          <div class="space-y-1.5">
-            <label class="block text-xs font-medium text-slate-600">{{ t('login.serverUrl') }}</label>
-            <Input
-              v-model="baseUrl"
-              class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
-              :placeholder="t('settings.backendUrlPlaceholder')"
-              @change="detectSetupState"
-            />
-            <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
+          <!-- Backend URL — collapsed by default, expand to configure -->
+          <div class="space-y-2">
+            <button
+              type="button"
+              class="flex w-full items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-700"
+              @click="showServerConfig = !showServerConfig"
+            >
+              <component :is="showServerConfig ? ChevronUp : ChevronDown" class="size-3.5" />
+              {{ t('login.serverUrl') }}
+            </button>
+            <div v-if="showServerConfig" class="space-y-1.5">
+              <Input
+                v-model="baseUrl"
+                class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
+                :placeholder="t('settings.backendUrlPlaceholder')"
+                @change="detectSetupState"
+              />
+              <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
+            </div>
           </div>
 
           <div class="space-y-1.5">
