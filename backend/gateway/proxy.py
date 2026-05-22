@@ -201,7 +201,7 @@ def _compute_dynamic_weights(providers: list[Provider], model: str) -> dict[str,
     # Find the minimum latency among candidates as the baseline
     candidate_latencies = []
     for p in providers:
-        lat = latencies.get(str(p.id))
+        lat = latencies.get(str(getattr(p, "id", "") or ""))
         if lat and lat > 0:
             candidate_latencies.append(lat)
     if not candidate_latencies:
@@ -211,13 +211,14 @@ def _compute_dynamic_weights(providers: list[Provider], model: str) -> dict[str,
 
     weights = {}
     for p in providers:
-        lat = latencies.get(str(p.id))
+        pid = str(getattr(p, "id", "") or "")
+        lat = latencies.get(pid)
         if lat and lat > 0:
             # Latency-inverse weight: faster → higher weight
             base = int(getattr(p, "weight", 0) or 100)
             dynamic = base * (min_latency / lat)
             # Floor at 1 so even slow providers get a tiny chance in load_balance
-            weights[str(p.id)] = max(1.0, dynamic)
+            weights[pid] = max(1.0, dynamic)
     return weights
 
 
@@ -246,7 +247,7 @@ def _model_latency_sort_key(provider: Provider, model: str, dynamic_weights: dic
     Providers with dynamic weights (known latency) sort first by latency.
     Providers without data sort after, using their static weight.
     """
-    pid = str(provider.id)
+    pid = str(getattr(provider, "id", "") or "")
     if pid in dynamic_weights:
         # Higher dynamic weight = lower latency = sort first
         return (0, -dynamic_weights[pid], str(getattr(provider, "name", "")))
@@ -263,7 +264,7 @@ def _weighted_provider_order(providers: list[Provider], dynamic_weights: dict[st
     fall back to their static weight.
     """
     dw = dynamic_weights or {}
-    has_dynamic = any(str(p.id) in dw for p in providers)
+    has_dynamic = any(str(getattr(p, "id", "") or "") in dw for p in providers)
 
     if has_dynamic:
         # Use dynamic weights for providers that have latency data,
@@ -271,7 +272,7 @@ def _weighted_provider_order(providers: list[Provider], dynamic_weights: dict[st
         weighted = []
         fallback = []
         for p in providers:
-            pid = str(p.id)
+            pid = str(getattr(p, "id", "") or "")
             if pid in dw and dw[pid] > 0:
                 weighted.append(p)
             else:
@@ -291,7 +292,7 @@ def _weighted_provider_order(providers: list[Provider], dynamic_weights: dict[st
         # Compute total weight for the remaining pool
         total_weight = 0.0
         for p in remaining:
-            pid = str(p.id)
+            pid = str(getattr(p, "id", "") or "")
             total_weight += dw.get(pid, int(getattr(p, "weight", 0) or 100))
         if total_weight <= 0:
             break

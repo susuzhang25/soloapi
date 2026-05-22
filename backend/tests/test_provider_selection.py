@@ -5,7 +5,7 @@ from gateway import proxy
 
 
 def _provider(name: str, weight: int, sort_index: int = 0):
-    return SimpleNamespace(name=name, weight=weight, sort_index=sort_index)
+    return SimpleNamespace(id=name, name=name, weight=weight, sort_index=sort_index)
 
 
 def test_performance_priority_orders_by_weight_then_sort_index_then_name():
