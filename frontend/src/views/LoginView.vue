@@ -27,7 +27,7 @@ const mode = ref<'login' | 'register'>('login')
 const initialised = ref(false)
 
 function apiBase(): string {
-  return baseUrl.value || window.location.origin
+  return baseUrl.value.trim().replace(/\/+$/, '') || window.location.origin
 }
 
 async function detectSetupState() {
