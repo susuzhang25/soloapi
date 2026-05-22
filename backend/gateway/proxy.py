@@ -464,8 +464,9 @@ def _select_protocol_and_url(provider: Provider, client_protocol: str) -> tuple[
 
     Returns ("", "") when no usable URL is found.
     """
-    oai = (provider.openai_url or "").rstrip("/")
-    ant = (provider.anthropic_url or "").rstrip("/")
+    config = provider.config or {}
+    oai = (provider.openai_url or config.get("openai_url") or "").rstrip("/")
+    ant = (provider.anthropic_url or config.get("anthropic_url") or "").rstrip("/")
 
     if client_protocol == "openai":
         if oai:
@@ -488,10 +489,11 @@ def _select_protocol_and_url(provider: Provider, client_protocol: str) -> tuple[
     if not base:
         return "", ""
     base_lower = base.lower()
+    provider_type = (getattr(provider, "provider_type", "") or "").lower()
     if client_protocol == "gemini" or "gemini" in base_lower or "/v1beta" in base_lower:
         u = base if "/v1beta" in base else f"{base}/v1beta/models"
         return "gemini", u
-    if "anthropic" in base_lower or "/v1/messages" in base_lower:
+    if provider_type == "anthropic" or "anthropic" in base_lower or "/v1/messages" in base_lower:
         u = base if "/v1/messages" in base else f"{base}/v1/messages"
         return "anthropic", u
     u = base if "/v1/chat/completions" in base else f"{base}/v1/chat/completions"
@@ -501,7 +503,8 @@ def _select_protocol_and_url(provider: Provider, client_protocol: str) -> tuple[
 # Keep old functions as thin wrappers so any external call sites still work.
 def _classify_provider(provider: Provider) -> str:
     base = (provider.base_url or "").lower()
-    if "anthropic" in base or "/v1/messages" in base:
+    provider_type = (getattr(provider, "provider_type", "") or "").lower()
+    if provider_type == "anthropic" or "anthropic" in base or "/v1/messages" in base:
         return "anthropic"
     if "gemini" in base or "/v1beta" in base:
         return "gemini"

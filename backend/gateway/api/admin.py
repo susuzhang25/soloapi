@@ -113,6 +113,8 @@ def create_provider(request, payload: ProviderCreateIn):
         provider_type=payload.provider_type,
         api_key=payload.api_key or "",
         base_url=payload.base_url or "",
+        openai_url=payload.openai_url or (payload.config or {}).get("openai_url", "") or "",
+        anthropic_url=payload.anthropic_url or (payload.config or {}).get("anthropic_url", "") or "",
         default_model=payload.default_model or "",
         supported_models=payload.supported_models,
         category=payload.category or "",

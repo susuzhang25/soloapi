@@ -22,6 +22,8 @@ export interface ProviderRecord {
   api_key?: string | null
   api_key_header?: string | null
   base_url?: string | null
+  openai_url?: string | null
+  anthropic_url?: string | null
   default_model?: string | null
   supported_models?: string[] | null
   category?: ProviderCategory | null
@@ -137,8 +139,8 @@ export function toProviderFormValues(provider: ProviderRecord): ProviderFormValu
     provider_type: provider.provider_type ?? 'custom',
     api_key: provider.api_key ?? '',
     base_url: provider.base_url ?? '',
-    openai_url: (config as Record<string, string>).openai_url ?? '',
-    anthropic_url: (config as Record<string, string>).anthropic_url ?? '',
+    openai_url: provider.openai_url ?? (config as Record<string, string>).openai_url ?? '',
+    anthropic_url: provider.anthropic_url ?? (config as Record<string, string>).anthropic_url ?? '',
     default_model: provider.default_model ?? '',
     supported_models_text: (provider.supported_models ?? []).join('\n'),
     category: provider.category || '__none__',
@@ -170,6 +172,8 @@ export function buildCreatePayload(values: ProviderFormValues) {
     provider_type: values.provider_type,
     api_key: values.api_key.trim() || null,
     base_url: values.base_url.trim() || null,
+    openai_url: values.openai_url.trim() || null,
+    anthropic_url: values.anthropic_url.trim() || null,
     default_model: values.default_model.trim() || null,
     supported_models: supportedModels,
     category: (values.category && values.category !== '__none__') ? values.category : null,
@@ -187,6 +191,8 @@ export function buildUpdatePayload(values: ProviderFormValues) {
     name: values.name.trim(),
     api_key: values.api_key.trim() || null,
     base_url: values.base_url.trim() || null,
+    openai_url: values.openai_url.trim() || null,
+    anthropic_url: values.anthropic_url.trim() || null,
     default_model: values.default_model.trim() || null,
     supported_models: parseModelList(values.supported_models_text),
     weight: Number(values.weight || 100),

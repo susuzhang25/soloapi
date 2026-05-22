@@ -122,6 +122,8 @@ def _provider_to_dict(p: Provider) -> dict:
         "api_key": p.api_key or None,
         "api_key_header": p.api_key_header or None,
         "base_url": p.base_url or None,
+        "openai_url": p.openai_url or None,
+        "anthropic_url": p.anthropic_url or None,
         "default_model": p.default_model or None,
         "supported_models": p.supported_models or None,
         "category": p.category or None,

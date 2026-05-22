@@ -41,6 +41,8 @@ class ProviderOut(Schema):
     api_key: Optional[str] = None
     api_key_header: Optional[str] = None
     base_url: Optional[str] = None
+    openai_url: Optional[str] = None
+    anthropic_url: Optional[str] = None
     default_model: Optional[str] = None
     supported_models: Optional[list[str]] = None
     category: Optional[str] = None
@@ -60,6 +62,8 @@ class ProviderCreateIn(Schema):
     provider_type: str = "custom"
     api_key: Optional[str] = None
     base_url: Optional[str] = None
+    openai_url: Optional[str] = None
+    anthropic_url: Optional[str] = None
     default_model: Optional[str] = None
     supported_models: list[str] = []
     category: Optional[str] = None
@@ -71,6 +75,8 @@ class ProviderUpdateIn(Schema):
     name: Optional[str] = None
     api_key: Optional[str] = None
     base_url: Optional[str] = None
+    openai_url: Optional[str] = None
+    anthropic_url: Optional[str] = None
     default_model: Optional[str] = None
     supported_models: Optional[list[str]] = None
     weight: Optional[int] = None

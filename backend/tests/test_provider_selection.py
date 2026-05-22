@@ -51,3 +51,36 @@ def test_load_balance_appends_zero_weight_providers_as_failover():
         ordered = proxy._order_providers_for_request(providers)
 
     assert [provider.name for provider in ordered] == ["Alpha", "Beta", "Zero"]
+
+
+def test_protocol_url_uses_legacy_config_urls():
+    provider = SimpleNamespace(
+        openai_url="",
+        anthropic_url="",
+        base_url="https://example.invalid",
+        provider_type="openai_compatible",
+        config={
+            "openai_url": "https://openai.example.invalid",
+            "anthropic_url": "https://anthropic.example.invalid",
+        },
+    )
+
+    protocol, url = proxy._select_protocol_and_url(provider, "anthropic")
+
+    assert protocol == "anthropic"
+    assert url == "https://anthropic.example.invalid/v1/messages"
+
+
+def test_anthropic_provider_type_prefers_messages_endpoint_for_base_url():
+    provider = SimpleNamespace(
+        openai_url="",
+        anthropic_url="",
+        base_url="https://provider.example.invalid",
+        provider_type="anthropic",
+        config=None,
+    )
+
+    protocol, url = proxy._select_protocol_and_url(provider, "anthropic")
+
+    assert protocol == "anthropic"
+    assert url == "https://provider.example.invalid/v1/messages"
