@@ -30,8 +30,8 @@ services:
 
   backend:
     build: .
-    image: ${BACKEND_IMAGE:-ghcr.io/jiugeli/soloapi-backend:latest}
-    container_name: soloapi-backend
+    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:-latest}
+    container_name: soloapi-web
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
