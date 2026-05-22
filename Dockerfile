@@ -1,15 +1,4 @@
-# ── Stage 1: Build frontend ─────────────────────────────────────────
-FROM node:20-slim AS frontend-build
-
-WORKDIR /app/frontend
-
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
-
-COPY frontend/ ./
-RUN npm run build
-
-# ── Stage 2: Install Python dependencies ────────────────────────────
+# ── Stage 1: Install Python dependencies ─────────────────────────────
 FROM python:3.12-slim AS python-deps
 
 WORKDIR /app
@@ -21,7 +10,7 @@ ENV PATH="/app/.venv/bin:${PATH}"
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --no-dev --frozen
 
-# ── Stage 3: Runtime image ──────────────────────────────────────────
+# ── Stage 2: Runtime image ──────────────────────────────────────────
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -36,7 +25,8 @@ COPY backend/manage.py ./
 COPY backend/gateway/ gateway/
 COPY backend/soloapi/ soloapi/
 
-COPY --from=frontend-build /app/frontend/dist ./frontend_dist/
+# Frontend static files (pre-built by CI or locally via: cd frontend && npm ci && npm run build)
+COPY frontend/dist/ ./frontend_dist/
 
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
 RUN python manage.py collectstatic --noinput
