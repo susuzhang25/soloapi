@@ -140,19 +140,23 @@ class OpenAIAdapter:
 
     @staticmethod
     def responses_to_chat(body: dict) -> dict:
+        from gateway.adapters.anthropic_adapter import AnthropicAdapter
         messages = []
         if "instructions" in body:
             messages.append({"role": "system", "content": body["instructions"]})
         for item in body.get("input", []):
             if isinstance(item, dict):
                 if item.get("role"):
+                    item["content"] = AnthropicAdapter._normalize_content(item.get("content", ""))
                     messages.append(item)
                 elif item.get("type") == "message":
-                    messages.append({"role": item.get("role", "user"), "content": item.get("content", "")})
+                    messages.append({"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(item.get("content", ""))})
             elif isinstance(item, str):
                 messages.append({"role": "user", "content": item})
         if "messages" in body:
-            messages.extend(body["messages"])
+            for msg in body["messages"]:
+                msg["content"] = AnthropicAdapter._normalize_content(msg.get("content", ""))
+                messages.append(msg)
         result = {"messages": messages, "model": body.get("model", "")}
         for key in ("temperature", "top_p", "max_output_tokens"):
             if key in body:
