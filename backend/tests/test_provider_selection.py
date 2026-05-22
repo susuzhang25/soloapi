@@ -84,3 +84,36 @@ def test_anthropic_provider_type_prefers_messages_endpoint_for_base_url():
 
     assert protocol == "anthropic"
     assert url == "https://provider.example.invalid/v1/messages"
+
+
+def test_anthropic_headers_forward_client_identity_hints():
+    provider = SimpleNamespace(api_key="provider-key", api_key_header="Authorization")
+    key = SimpleNamespace(api_key="pool-key")
+    request = SimpleNamespace(headers={
+        "Authorization": "Bearer platform-key",
+        "Host": "api.example.invalid",
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "fine-grained-tool-streaming-2025-05-14",
+        "User-Agent": "claude-code/1.0 test",
+        "X-Stainless-Lang": "js",
+    })
+
+    headers = proxy._build_headers(provider, key, "anthropic", request)
+
+    assert headers["x-api-key"] == "pool-key"
+    assert headers["anthropic-version"] == "2023-06-01"
+    assert headers["anthropic-beta"] == "fine-grained-tool-streaming-2025-05-14"
+    assert headers["User-Agent"] == "claude-code/1.0 test"
+    assert headers["X-Stainless-Lang"] == "js"
+    assert "Authorization" not in headers
+    assert "Host" not in headers
+
+
+def test_anthropic_headers_keep_default_version_without_client_header():
+    provider = SimpleNamespace(api_key="provider-key", api_key_header="Authorization")
+    request = SimpleNamespace(headers={})
+
+    headers = proxy._build_headers(provider, provider, "anthropic", request)
+
+    assert headers["x-api-key"] == "provider-key"
+    assert headers["anthropic-version"] == "2023-06-01"

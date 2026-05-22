@@ -522,16 +522,43 @@ def _resolve_url(provider: Provider, protocol: str) -> str:
     return base if "/v1/chat/completions" in base else f"{base}/v1/chat/completions"
 
 
-def _build_headers(provider: Provider, key: object, protocol: str = "openai") -> dict:
+def _client_header(request, name: str) -> str:
+    if request is None:
+        return ""
+    return (request.headers.get(name, "") or "").strip()
+
+
+def _build_headers(
+    provider: Provider,
+    key: object,
+    protocol: str = "openai",
+    request=None,
+) -> dict:
     api_key_value = getattr(key, "api_key", "") or provider.api_key or ""
     header_name = provider.api_key_header or "Authorization"
 
     if protocol == "anthropic":
-        return {
+        headers = {
             "Content-Type": "application/json",
             "x-api-key": api_key_value,
-            "anthropic-version": "2023-06-01",
+            "anthropic-version": _client_header(request, "anthropic-version") or "2023-06-01",
         }
+        # Keep legitimate client identity/capability hints for Claude Code-style
+        # traffic without forwarding auth, Host, or connection-level headers.
+        for incoming, outgoing in (
+            ("anthropic-beta", "anthropic-beta"),
+            ("User-Agent", "User-Agent"),
+            ("X-Stainless-Lang", "X-Stainless-Lang"),
+            ("X-Stainless-Package-Version", "X-Stainless-Package-Version"),
+            ("X-Stainless-OS", "X-Stainless-OS"),
+            ("X-Stainless-Arch", "X-Stainless-Arch"),
+            ("X-Stainless-Runtime", "X-Stainless-Runtime"),
+            ("X-Stainless-Runtime-Version", "X-Stainless-Runtime-Version"),
+        ):
+            value = _client_header(request, incoming)
+            if value:
+                headers[outgoing] = value
+        return headers
 
     if header_name.lower() == "authorization":
         return {
@@ -756,7 +783,7 @@ async def _stream_with_failover(
                 break  # pool returned same key twice – no more options
             tried_key_ids.append(key_id)
 
-            headers = _build_headers(provider, key, effective_protocol)
+            headers = _build_headers(provider, key, effective_protocol, request)
             provider_model = await sync_to_async(
                 ModelMappingService.resolve, thread_sensitive=False
             )(model, str(provider.id))
@@ -1047,7 +1074,7 @@ async def _dispatch(
                 break  # pool returned same key twice – no more options
             tried_key_ids.append(key_id)
 
-            headers = _build_headers(provider, key, effective_protocol)
+            headers = _build_headers(provider, key, effective_protocol, request)
             provider_model = await sync_to_async(
                 ModelMappingService.resolve, thread_sensitive=False
             )(model, str(provider.id))
