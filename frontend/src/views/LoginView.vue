@@ -110,26 +110,30 @@ async function handleSubmit() {
         </div>
 
         <h1 class="text-4xl leading-tight font-bold text-slate-800">
-          Unified AI<br>
-          <span class="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">Provider Gateway</span>
+          Product Backend<br>
+          <span class="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">for AI Apps</span>
         </h1>
 
         <p class="text-lg leading-relaxed text-slate-500">
-          One endpoint for Claude, OpenAI, Gemini and more. Transparent proxy with load balancing, failover and cost tracking.
+          SoloAPI is more than an API gateway — it's an open-source product backend for AI apps. Users, credits, model gateway, usage billing, task tracking and artifact management.
         </p>
 
-        <div class="flex gap-6 pt-4">
+        <div class="flex flex-wrap gap-x-6 gap-y-3 pt-4">
           <div class="space-y-1">
-            <div class="text-2xl font-bold text-slate-800">Anthropic</div>
-            <div class="text-xs text-slate-400">Claude Code / SDK</div>
+            <div class="text-sm font-semibold text-slate-700">模型网关</div>
+            <div class="text-xs text-slate-400">Multi-provider routing</div>
           </div>
           <div class="space-y-1">
-            <div class="text-2xl font-bold text-slate-800">OpenAI</div>
-            <div class="text-xs text-slate-400">Responses / Chat</div>
+            <div class="text-sm font-semibold text-slate-700">用量计费</div>
+            <div class="text-xs text-slate-400">Usage &amp; billing</div>
           </div>
           <div class="space-y-1">
-            <div class="text-2xl font-bold text-slate-800">Gemini</div>
-            <div class="text-xs text-slate-400">Google AI</div>
+            <div class="text-sm font-semibold text-slate-700">用户管理</div>
+            <div class="text-xs text-slate-400">Credits &amp; keys</div>
+          </div>
+          <div class="space-y-1">
+            <div class="text-sm font-semibold text-slate-700">开源</div>
+            <div class="text-xs text-slate-400">AGPL + Commercial</div>
           </div>
         </div>
       </div>
@@ -230,7 +234,7 @@ async function handleSubmit() {
           </Button>
         </div>
 
-        <p class="text-center text-xs text-slate-400">SoloAPI &mdash; Open Source AI Gateway</p>
+        <p class="text-center text-xs text-slate-400">SoloAPI &mdash; Open Source Product Backend for AI Apps</p>
       </div>
     </div>
   </div>
