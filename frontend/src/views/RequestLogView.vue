@@ -282,6 +282,8 @@ onMounted(fetchLogs)
                   <TableHead>{{ t('common.user') }}</TableHead>
                   <TableHead>{{ t('logs.inputTokens') }}</TableHead>
                   <TableHead>{{ t('logs.outputTokens') }}</TableHead>
+                  <TableHead>Cache Read</TableHead>
+                  <TableHead>Cache Write</TableHead>
                   <TableHead>{{ t('logs.costUsd') }}</TableHead>
                   <TableHead>{{ t('logs.latency') }}</TableHead>
                   <TableHead>{{ t('common.status') }}</TableHead>
@@ -320,6 +322,12 @@ onMounted(fetchLogs)
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
                     {{ log.output_tokens }}
+                  </TableCell>
+                  <TableCell class="align-top font-mono text-sm">
+                    {{ log.cache_read_tokens || 0 }}
+                  </TableCell>
+                  <TableCell class="align-top font-mono text-sm">
+                    {{ log.cache_creation_tokens || 0 }}
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
                     ${{ Number(log.total_cost_usd || 0).toFixed(4) }}
