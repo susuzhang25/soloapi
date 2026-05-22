@@ -145,10 +145,7 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
     provider.save()
 
     if payload.supported_models is not None:
-        new_models = set(payload.supported_models)
-        added = list(new_models - old_models)
-        if added:
-            _sync_model_artifacts(provider, added)
+        _sync_model_artifacts(provider, payload.supported_models)
 
     return _provider_to_dict(provider)
 
