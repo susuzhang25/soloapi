@@ -160,6 +160,18 @@ async function handleSubmit() {
         </div>
 
         <div class="space-y-5">
+          <!-- Backend URL — always visible so first-time cross-origin users can configure it -->
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-slate-600">{{ t('login.serverUrl') }}</label>
+            <Input
+              v-model="baseUrl"
+              class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
+              :placeholder="t('settings.backendUrlPlaceholder')"
+              @change="detectSetupState"
+            />
+            <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
+          </div>
+
           <div class="space-y-1.5">
             <label for="username" class="block text-xs font-medium text-slate-600">{{ t('login.username') }}</label>
             <Input

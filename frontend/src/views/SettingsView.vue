@@ -10,12 +10,16 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  Link,
+  Eye,
+  EyeOff,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import {
@@ -230,6 +234,36 @@ function formatSize(bytes: number): string {
 }
 
 onMounted(fetchAll)
+
+// ── Connection config ─────────────────────────────────────────────────────────
+const pendingBaseUrl = ref(adminBaseUrl.value)
+const showToken = ref(false)
+const isTesting = ref(false)
+const testResult = ref<{ ok: boolean; msg: string } | null>(null)
+
+function saveBaseUrl() {
+  adminBaseUrl.value = pendingBaseUrl.value.trim().replace(/\/+$/, '')
+  testResult.value = null
+  setFeedback('success', t('settings.urlSaved'))
+}
+
+async function testConnection() {
+  isTesting.value = true
+  testResult.value = null
+  const base = pendingBaseUrl.value.trim().replace(/\/+$/, '') || window.location.origin
+  try {
+    const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(6000) })
+    if (r.ok) {
+      testResult.value = { ok: true, msg: t('settings.testOk') }
+    } else {
+      testResult.value = { ok: false, msg: t('settings.testFailed', { msg: `HTTP ${r.status}` }) }
+    }
+  } catch (e) {
+    testResult.value = { ok: false, msg: t('settings.testFailed', { msg: e instanceof Error ? e.message : String(e) }) }
+  } finally {
+    isTesting.value = false
+  }
+}
 </script>
 
 <template>
@@ -238,6 +272,78 @@ onMounted(fetchAll)
       <h1 class="text-xl font-semibold tracking-tight">{{ t('settings.title') }}</h1>
       <p class="mt-0.5 text-sm text-muted-foreground">{{ t('settings.description') }}</p>
     </div>
+
+    <!-- Connection config card -->
+    <Card class="border-border/60 shadow-sm">
+      <CardHeader>
+        <div class="flex items-center gap-2">
+          <Link class="size-4 text-muted-foreground" />
+          <CardTitle class="text-base font-medium">{{ t('settings.connectionTitle') }}</CardTitle>
+        </div>
+        <p class="text-sm text-muted-foreground">{{ t('settings.connectionDescription') }}</p>
+      </CardHeader>
+      <CardContent class="space-y-4">
+        <!-- Backend URL -->
+        <div class="space-y-1.5">
+          <label class="text-sm font-medium">{{ t('settings.backendUrl') }}</label>
+          <div class="flex gap-2">
+            <Input
+              v-model="pendingBaseUrl"
+              class="flex-1"
+              :placeholder="t('settings.backendUrlPlaceholder')"
+              @keydown.enter="saveBaseUrl"
+            />
+            <Button variant="outline" size="sm" @click="saveBaseUrl">
+              {{ t('common.saveChanges') }}
+            </Button>
+            <Button
+              variant="outline" size="sm"
+              :disabled="isTesting"
+              @click="testConnection"
+            >
+              <LoaderCircle v-if="isTesting" class="mr-1.5 size-3.5 animate-spin" />
+              {{ isTesting ? t('settings.testingConnection') : t('settings.testConnection') }}
+            </Button>
+          </div>
+          <p class="text-xs text-muted-foreground">{{ t('settings.backendUrlHelp') }}</p>
+          <div
+            v-if="testResult"
+            :class="[
+              'mt-1 flex items-center gap-1.5 text-xs',
+              testResult.ok ? 'text-emerald-600' : 'text-rose-600',
+            ]"
+          >
+            <CheckCircle2 v-if="testResult.ok" class="size-3.5" />
+            <AlertTriangle v-else class="size-3.5" />
+            {{ testResult.msg }}
+          </div>
+        </div>
+
+        <!-- Current token (read-only) -->
+        <div class="space-y-1.5">
+          <label class="text-sm font-medium">{{ t('settings.adminToken') }}</label>
+          <div class="flex items-center gap-2">
+            <div
+              class="flex-1 truncate rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground"
+            >
+              <template v-if="adminToken">
+                {{ showToken ? adminToken : adminToken.slice(0, 8) + '••••••••••••••••••••' }}
+              </template>
+              <span v-else class="text-slate-400">{{ t('settings.noToken') }}</span>
+            </div>
+            <Button
+              v-if="adminToken"
+              variant="ghost" size="sm"
+              class="shrink-0"
+              @click="showToken = !showToken"
+            >
+              <Eye v-if="!showToken" class="size-4" />
+              <EyeOff v-else class="size-4" />
+            </Button>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
 
     <!-- Feedback -->
     <div
