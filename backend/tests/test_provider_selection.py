@@ -125,6 +125,14 @@ def test_normalize_sse_line_adds_space_after_field_separator():
     assert proxy._normalize_sse_line("event: message_start") == "event: message_start"
 
 
+def test_encode_sse_event_keeps_event_and_data_in_same_block():
+    event = proxy._encode_sse_event(
+        ["event: message_start", 'data: {"type":"message_start"}']
+    )
+
+    assert event == b'event: message_start\ndata: {"type":"message_start"}\n\n'
+
+
 def test_extract_usage_from_sse_accepts_compact_data_field():
     lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
 
