@@ -132,7 +132,7 @@ async function handleDownloadCurrent() {
   feedback.value = null
   try {
     const blob = await downloadCurrentDatabase(connection.value)
-    saveBlob(blob, 'api_gateway.db')
+    saveBlob(blob, `soloapi_backup_${new Date().toISOString().slice(0, 10)}.json`)
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
