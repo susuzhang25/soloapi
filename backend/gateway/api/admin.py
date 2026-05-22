@@ -689,6 +689,37 @@ def list_backups(request):
     return _list_backups()
 
 
+@api.post("/admin/backup/upload", tags=["Admin"])
+@_require_admin
+def upload_backup(request, filename: str = "upload"):
+    body = request.body
+    if not body:
+        raise HttpError(400, "No file uploaded")
+
+    backup_dir = _backup_dir()
+    ts = timezone.now().strftime("%Y%m%d_%H%M%S")
+
+    name = filename.lower()
+    if name.endswith(".gz"):
+        ext = ".json.gz"
+    elif name.endswith(".json"):
+        ext = ".json"
+    elif name.endswith(".db"):
+        ext = ".db"
+    else:
+        ext = ".json.gz"
+
+    dest = backup_dir / f"upload_{ts}{ext}"
+    dest.write_bytes(body)
+
+    return {
+        "filename": dest.name,
+        "size_bytes": dest.stat().st_size,
+        "created_at": int(dest.stat().st_mtime),
+        "reason": "Uploaded",
+    }
+
+
 @api.delete("/admin/backup/{filename}", tags=["Admin"])
 @_require_admin
 def delete_backup(request, filename: str):
@@ -749,37 +780,6 @@ def restore_backup(request, filename: str):
         "filename": filename,
         "restored_at": int(timezone.now().timestamp()),
         "safety_backup": safety,
-    }
-
-
-@api.post("/admin/backup/upload", tags=["Admin"])
-@_require_admin
-def upload_backup(request, filename: str = "upload"):
-    body = request.body
-    if not body:
-        raise HttpError(400, "No file uploaded")
-
-    backup_dir = _backup_dir()
-    ts = timezone.now().strftime("%Y%m%d_%H%M%S")
-
-    name = filename.lower()
-    if name.endswith(".gz"):
-        ext = ".json.gz"
-    elif name.endswith(".json"):
-        ext = ".json"
-    elif name.endswith(".db"):
-        ext = ".db"
-    else:
-        ext = ".json.gz"
-
-    dest = backup_dir / f"upload_{ts}{ext}"
-    dest.write_bytes(body)
-
-    return {
-        "filename": dest.name,
-        "size_bytes": dest.stat().st_size,
-        "created_at": int(dest.stat().st_mtime),
-        "reason": "Uploaded",
     }
 
 
