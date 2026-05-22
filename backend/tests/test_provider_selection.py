@@ -140,6 +140,47 @@ def test_sse_event_has_data_detects_payload_field():
     ) is True
 
 
+def test_prepare_upstream_body_disables_qianfan_deepseek_thinking():
+    provider = SimpleNamespace(
+        name="百度千帆",
+        base_url="",
+        openai_url="",
+        anthropic_url="https://qianfan.baidubce.com/anthropic/coding",
+    )
+    body = {"messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}
+
+    send_body = proxy._prepare_upstream_body(
+        body,
+        provider,
+        "https://qianfan.baidubce.com/anthropic/coding/v1/messages",
+        "anthropic",
+        "deepseek-v4-flash",
+    )
+
+    assert send_body["model"] == "deepseek-v4-flash"
+    assert send_body["thinking"] == {"type": "disabled"}
+
+
+def test_prepare_upstream_body_keeps_thinking_for_non_qianfan_provider():
+    provider = SimpleNamespace(
+        name="联通",
+        base_url="",
+        openai_url="",
+        anthropic_url="https://example.invalid/anthropic",
+    )
+    body = {"messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}
+
+    send_body = proxy._prepare_upstream_body(
+        body,
+        provider,
+        "https://example.invalid/anthropic/v1/messages",
+        "anthropic",
+        "deepseek-v4-flash",
+    )
+
+    assert send_body["thinking"] == {"type": "enabled", "budget_tokens": 1024}
+
+
 def test_extract_usage_from_sse_accepts_compact_data_field():
     lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
 

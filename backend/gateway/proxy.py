@@ -522,6 +522,48 @@ def _resolve_url(provider: Provider, protocol: str) -> str:
     return base if "/v1/chat/completions" in base else f"{base}/v1/chat/completions"
 
 
+def _provider_looks_like_qianfan(provider: Provider, url: str) -> bool:
+    text = " ".join(
+        [
+            getattr(provider, "name", "") or "",
+            getattr(provider, "base_url", "") or "",
+            getattr(provider, "openai_url", "") or "",
+            getattr(provider, "anthropic_url", "") or "",
+            url or "",
+        ]
+    ).lower()
+    return any(marker in text for marker in ("qianfan", "baidu", "baidubce", "百度"))
+
+
+def _should_disable_qianfan_thinking(
+    provider: Provider,
+    url: str,
+    protocol: str,
+    model: str,
+) -> bool:
+    return (
+        protocol == "anthropic"
+        and "deepseek" in (model or "").lower()
+        and _provider_looks_like_qianfan(provider, url)
+    )
+
+
+def _prepare_upstream_body(
+    body: dict,
+    provider: Provider,
+    url: str,
+    protocol: str,
+    model: str,
+) -> dict:
+    send_body = {**body, "model": model}
+    if _should_disable_qianfan_thinking(provider, url, protocol, model):
+        # Qianfan's Anthropic-compatible coding endpoint may auto-inject
+        # extended thinking for DeepSeek models; Claude Code only needs the
+        # final answer and pays a large latency/token penalty for the block.
+        send_body["thinking"] = {"type": "disabled"}
+    return send_body
+
+
 def _client_header(request, name: str) -> str:
     if request is None:
         return ""
@@ -812,7 +854,9 @@ async def _stream_with_failover(
             elif needs_bridge and client_protocol == "openai" and effective_protocol == "anthropic":
                 send_body = OpenAIAdapter.to_anthropic({**body, "model": provider_model})
             else:
-                send_body = {**body, "model": provider_model}
+                send_body = _prepare_upstream_body(
+                    body, provider, url, effective_protocol, provider_model
+                )
             collected_lines: list[str] = []
 
             try:
@@ -1126,7 +1170,9 @@ async def _dispatch(
             elif needs_bridge and protocol == "openai" and effective_protocol == "anthropic":
                 send_body = OpenAIAdapter.to_anthropic({**body, "model": provider_model})
             else:
-                send_body = {**body, "model": provider_model}
+                send_body = _prepare_upstream_body(
+                    body, provider, url, effective_protocol, provider_model
+                )
 
             try:
                 upstream_started = time.monotonic()
