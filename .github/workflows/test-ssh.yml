@@ -1,14 +1,15 @@
-name: Test SSH Connection
+name: Deploy Staging
 
 on:
   workflow_dispatch:
 
 jobs:
-  test-ssh:
+  deploy-staging:
+    name: Deploy Staging
     runs-on: ubuntu-latest
 
     steps:
-      - name: Test SSH to company server
+      - name: Deploy to staging server
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.STAGING_HOST }}
@@ -16,7 +17,32 @@ jobs:
           key: ${{ secrets.STAGING_SSH_KEY }}
           port: ${{ secrets.STAGING_PORT }}
           script: |
-            whoami
-            hostname
-            pwd
-            ls -la /opt
+            set -e
+
+            cd /opt/soloapi-staging
+
+            echo "1. Pull latest dev code"
+            git fetch origin
+            git reset --hard origin/dev
+
+            echo "2. Install backend dependencies"
+            cd /opt/soloapi-staging/backend
+            uv sync --locked --all-extras
+
+            echo "3. Run migrations"
+            uv run python manage.py migrate
+
+            echo "4. Build frontend"
+            cd /opt/soloapi-staging/frontend
+            npm ci
+            npm run build
+
+            echo "5. Collect static files"
+            cd /opt/soloapi-staging/backend
+            uv run python manage.py collectstatic --noinput
+
+            echo "6. Restart backend service"
+            systemctl restart soloapi-staging
+
+            echo "7. Show service status"
+            systemctl status soloapi-staging --no-pager
