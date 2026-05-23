@@ -19,6 +19,10 @@ jobs:
           script: |
             set -e
 
+            # Load user env (non-interactive SSH skips .bashrc)
+            source ~/.profile 2>/dev/null || true
+            export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
             if [ ! -d /opt/soloapi-staging/.git ]; then
               echo "=== First run: init git repo ==="
               cd /opt/soloapi-staging
@@ -49,7 +53,7 @@ jobs:
             uv run python manage.py collectstatic --noinput
 
             echo "6. Restart backend service"
-            systemctl restart soloapi-staging
+            sudo systemctl restart soloapi-staging
 
             echo "7. Show service status"
-            systemctl status soloapi-staging --no-pager
+            sudo systemctl status soloapi-staging --no-pager
