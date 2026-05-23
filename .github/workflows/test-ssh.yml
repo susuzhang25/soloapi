@@ -19,6 +19,12 @@ jobs:
           script: |
             set -e
 
+            if [ ! -d /opt/soloapi-staging/.git ]; then
+              echo "=== First run: cloning repo ==="
+              rm -rf /opt/soloapi-staging
+              git clone https://github.com/JiugeLi/soloapi.git /opt/soloapi-staging
+            fi
+
             cd /opt/soloapi-staging
 
             echo "1. Pull latest dev code"
