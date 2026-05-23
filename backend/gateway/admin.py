@@ -3,7 +3,7 @@ from django.utils.html import format_html
 from .models import (
     User, Provider, ProviderKey, ProviderEndpoint,
     ModelMapping, ModelPricing, ApiKey, RequestLog,
-    UsageDailyRollup, ProviderHealth, Transaction,
+    UsageDailyRollup, ProviderHealth, Transaction, UserRequestQuota,
 )
 
 
@@ -62,10 +62,10 @@ class ApiKeyAdmin(admin.ModelAdmin):
 
 @admin.register(RequestLog)
 class RequestLogAdmin(admin.ModelAdmin):
-    list_display = ["request_id", "model", "provider", "status_code", "total_cost_usd", "latency_ms", "created_at"]
-    list_filter = ["status_code", "app_type", "is_streaming"]
+    list_display = ["request_id", "model", "provider", "status_code", "charge_mode", "charged_credits", "total_cost_usd", "latency_ms", "created_at"]
+    list_filter = ["status_code", "app_type", "charge_mode", "is_streaming"]
     search_fields = ["request_id", "model"]
-    raw_id_fields = ["provider", "api_key", "user"]
+    raw_id_fields = ["provider", "api_key", "user", "charged_quota"]
     readonly_fields = ["created_at"]
 
 
@@ -74,6 +74,14 @@ class TransactionAdmin(admin.ModelAdmin):
     list_display = ["user", "type", "amount", "balance_before", "balance_after", "created_at"]
     list_filter = ["type"]
     raw_id_fields = ["user", "operator"]
+
+
+@admin.register(UserRequestQuota)
+class UserRequestQuotaAdmin(admin.ModelAdmin):
+    list_display = ["user", "model_scope", "remaining_count", "total_count", "status", "expires_at", "created_at"]
+    list_filter = ["status"]
+    search_fields = ["user__username", "model_scope"]
+    raw_id_fields = ["user"]
 
 
 @admin.register(UsageDailyRollup)

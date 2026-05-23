@@ -640,9 +640,69 @@ async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_k
     assert log.cache_read_cost_usd == Decimal("0.000020")
     assert log.cache_creation_cost_usd == Decimal("0.000015")
     assert log.total_cost_usd == Decimal("0.000635")
+    assert log.charge_mode == "credit"
+    assert log.charged_credits == Decimal("1.097280")
 
     refreshed = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
-    assert refreshed.user.balance == before_balance - Decimal("0.000635")
+    assert refreshed.user.balance == before_balance - Decimal("1.097280")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_record_and_bill_uses_request_quota_before_credits(provider_openai, api_key_user):
+    from gateway.proxy import _record_and_bill
+    from gateway.models import ApiKey, ModelPricing, RequestLog, UserRequestQuota
+    from gateway.services.cost import CostService
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    _, api_key_obj = api_key_user
+    await ModelPricing.objects.acreate(
+        model_id="quota-model",
+        input_cost_per_million=Decimal("2.000000"),
+        output_cost_per_million=Decimal("8.000000"),
+        request_quota_supported=True,
+        is_active=True,
+    )
+    CostService._loaded = False
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    before_balance = api_key.user.balance
+    quota = await UserRequestQuota.objects.acreate(
+        user=api_key.user,
+        model_scope="quota-*",
+        total_count=2,
+        used_count=0,
+        remaining_count=2,
+        status="active",
+    )
+
+    with patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        await _record_and_bill(
+            request_id="req-quota-cost",
+            provider=provider_openai,
+            api_key=MagicMock(pk=str(api_key.pk), user=MagicMock(id=str(api_key.user_id))),
+            model="quota-model",
+            provider_model="quota-model",
+            app_type="codex",
+            input_tokens=100,
+            output_tokens=50,
+            latency_ms=123,
+            status_code=200,
+            is_streaming=False,
+            client_ip="127.0.0.1",
+        )
+
+    log = await RequestLog.objects.aget(request_id="req-quota-cost")
+    refreshed_quota = await UserRequestQuota.objects.aget(pk=quota.pk)
+    refreshed_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+
+    assert log.charge_mode == "request_quota"
+    assert log.charged_credits == Decimal("0.000000")
+    assert log.charged_quota_id == quota.pk
+    assert refreshed_quota.used_count == 1
+    assert refreshed_quota.remaining_count == 1
+    assert refreshed_key.user.balance == before_balance
 
 
 @pytest.mark.django_db(transaction=True)
@@ -700,6 +760,8 @@ async def test_openai_streaming_records_output_and_costs(provider_openai, api_ke
     assert log.cache_read_tokens == 4
     assert log.cache_creation_tokens == 0
     assert log.total_cost_usd == Decimal("0.000023")
+    assert log.charge_mode == "credit"
+    assert log.charged_credits == Decimal("0.039744")
 
 
 @pytest.mark.django_db(transaction=True)

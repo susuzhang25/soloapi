@@ -162,6 +162,30 @@ class BalanceIn(Schema):
     amount: str
     description: str = ""
 
+
+class RequestQuotaIn(Schema):
+    model_scope: str
+    total_count: int
+    starts_at: Optional[int] = None
+    expires_at: Optional[int] = None
+    notes: str = ""
+
+
+class RequestQuotaOut(Schema):
+    id: str
+    user_id: str
+    model_scope: str
+    total_count: int
+    used_count: int
+    remaining_count: int
+    starts_at: Optional[int] = None
+    expires_at: Optional[int] = None
+    status: str = "active"
+    notes: Optional[str] = None
+    created_at: Optional[int] = None
+    updated_at: Optional[int] = None
+
+
 class TransactionOut(Schema):
     id: str
     type: str
@@ -198,6 +222,12 @@ class RequestLogOut(Schema):
     cache_creation_cost_usd: str = "0"
     total_cost_usd: str = "0"
     cost_multiplier: str = "1"
+    charge_mode: Optional[str] = None
+    charged_credits: str = "0"
+    charged_quota_id: Optional[str] = None
+    credit_balance_before: Optional[str] = None
+    credit_balance_after: Optional[str] = None
+    is_refunded: bool = False
     latency_ms: Optional[int] = None
     first_token_ms: Optional[int] = None
     status_code: int = 0
@@ -224,6 +254,13 @@ class ModelPricingOut(Schema):
     output_cost_per_million: str = "0"
     cache_read_cost_per_million: str = "0"
     cache_creation_cost_per_million: str = "0"
+    fixed_request_cost_usd: str = "0"
+    usd_cny_rate: str = "7.2"
+    cost_buffer: str = "1.2"
+    markup: str = "2.0"
+    credits_per_cny: str = "100"
+    min_charge_credits: str = "0.01"
+    request_quota_supported: bool = True
     context_length: Optional[int] = None
     max_output_tokens: Optional[int] = None
     supports_streaming: bool = True
@@ -240,6 +277,13 @@ class ModelPricingUpdateIn(Schema):
     output_cost_per_million: Optional[str] = None
     cache_read_cost_per_million: Optional[str] = None
     cache_creation_cost_per_million: Optional[str] = None
+    fixed_request_cost_usd: Optional[str] = None
+    usd_cny_rate: Optional[str] = None
+    cost_buffer: Optional[str] = None
+    markup: Optional[str] = None
+    credits_per_cny: Optional[str] = None
+    min_charge_credits: Optional[str] = None
+    request_quota_supported: Optional[bool] = None
     context_length: Optional[int] = None
     max_output_tokens: Optional[int] = None
     supports_streaming: Optional[bool] = None
@@ -316,6 +360,8 @@ class UserRequestLogOut(Schema):
     input_tokens: int = 0
     output_tokens: int = 0
     total_cost_usd: str = "0"
+    charge_mode: Optional[str] = None
+    charged_credits: str = "0"
     latency_ms: Optional[int] = None
     status_code: int = 0
     error_message: Optional[str] = None

@@ -9,11 +9,14 @@ queue-backed backend such as django-tasks-scheduler.
 """
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 from decimal import Decimal
 
+from django.db.models import Q
 from django.tasks import task  # type: ignore[import-untyped]
+from django.utils import timezone
 
-from gateway.models import ApiKey, Provider, RequestLog
+from gateway.models import ApiKey, Provider, RequestLog, UserRequestQuota
 from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
 
@@ -64,6 +67,17 @@ def process_record_and_bill(
         multiplier=multiplier,
     )
     total_cost = costs["total_cost_usd"]
+    charged_credits = costs["charged_credits"]
+    request_quota_supported = costs.get("request_quota_supported", True)
+
+    charge = _settle_usage_charge(
+        api_key=api_key,
+        model=model,
+        request_id=request_id,
+        charged_credits=charged_credits,
+        request_quota_supported=request_quota_supported,
+        status_code=status_code,
+    )
 
     RequestLog.objects.create(
         request_id=request_id,
@@ -84,6 +98,11 @@ def process_record_and_bill(
         cache_creation_cost_usd=costs["cache_creation_cost_usd"],
         total_cost_usd=total_cost,
         cost_multiplier=multiplier,
+        charge_mode=charge["charge_mode"],
+        charged_credits=charge["charged_credits"],
+        charged_quota=charge["charged_quota"],
+        credit_balance_before=charge["credit_balance_before"],
+        credit_balance_after=charge["credit_balance_after"],
         latency_ms=latency_ms,
         first_token_ms=first_token_ms,
         status_code=status_code,
@@ -92,9 +111,6 @@ def process_record_and_bill(
         session_id=(trace_id or "")[:100],
         error_message=error_message[:500] if error_message else "",
     )
-
-    if api_key and total_cost > 0:
-        _deduct_balance(api_key, total_cost, request_id, model)
 
 
 @task(queue_name="billing")
@@ -147,8 +163,90 @@ def record_and_bill(
     )
 
 
-def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str) -> None:
-    """Deduct cost from the owner's balance inside an atomic transaction."""
+def _model_scope_matches(scope: str, model: str) -> bool:
+    model_value = (model or "").lower()
+    for item in (scope or "").split(","):
+        pattern = item.strip().lower()
+        if pattern and (pattern == "*" or pattern == model_value or fnmatchcase(model_value, pattern)):
+            return True
+    return False
+
+
+def _consume_request_quota(api_key: ApiKey, model: str) -> UserRequestQuota | None:
+    user = api_key.user
+    if not user:
+        return None
+
+    from django.db import transaction as db_transaction
+
+    now = timezone.now()
+    with db_transaction.atomic():
+        quotas = (
+            UserRequestQuota.objects.select_for_update()
+            .filter(user=user, status="active", remaining_count__gt=0)
+            .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .order_by("expires_at", "created_at")
+        )
+        for quota in quotas:
+            if not _model_scope_matches(quota.model_scope, model):
+                continue
+            quota.used_count += 1
+            quota.remaining_count = max(quota.remaining_count - 1, 0)
+            if quota.remaining_count <= 0:
+                quota.status = "depleted"
+            quota.save(update_fields=["used_count", "remaining_count", "status", "updated_at"])
+            return quota
+    return None
+
+
+def _settle_usage_charge(
+    *,
+    api_key: ApiKey | None,
+    model: str,
+    request_id: str,
+    charged_credits: Decimal,
+    request_quota_supported: bool,
+    status_code: int,
+) -> dict:
+    empty = {
+        "charge_mode": "free",
+        "charged_credits": Decimal("0"),
+        "charged_quota": None,
+        "credit_balance_before": None,
+        "credit_balance_after": None,
+    }
+    if not api_key or not api_key.user:
+        return empty
+
+    user = api_key.user
+    if 200 <= status_code < 400 and request_quota_supported:
+        quota = _consume_request_quota(api_key, model)
+        if quota:
+            balance = AccountStateService.get_balance(str(user.pk), user.balance)
+            return {
+                "charge_mode": "request_quota",
+                "charged_credits": Decimal("0"),
+                "charged_quota": quota,
+                "credit_balance_before": balance,
+                "credit_balance_after": balance,
+            }
+
+    if charged_credits <= 0:
+        return empty
+
+    before, after = _deduct_credits(api_key, charged_credits, request_id, model)
+    return {
+        "charge_mode": "credit",
+        "charged_credits": charged_credits,
+        "charged_quota": None,
+        "credit_balance_before": before,
+        "credit_balance_after": after,
+    }
+
+
+def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: str) -> tuple[Decimal | None, Decimal | None]:
+    """Deduct credits from the owner's balance inside an atomic transaction."""
     import sys
 
     from django.db import transaction as db_transaction
@@ -157,7 +255,7 @@ def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str)
 
     user = api_key.user
     if not user:
-        return
+        return None, None
 
     try:
         with db_transaction.atomic():
@@ -165,24 +263,26 @@ def _deduct_balance(api_key: ApiKey, cost: Decimal, request_id: str, model: str)
             from gateway.models import User
             locked_user = User.objects.select_for_update().get(pk=user.pk)
             balance_before = locked_user.balance
-            balance_after = balance_before - cost
+            balance_after = balance_before - credits
             locked_user.balance = balance_after
             locked_user.save(update_fields=["balance", "updated_at"])
             AccountStateService.set_balance(str(locked_user.pk), balance_after)
 
             TxModel.objects.create(
                 user=locked_user,
-                type="usage_deduction",
-                amount=-cost,
+                type="credit_consume",
+                amount=-credits,
                 balance_before=balance_before,
                 balance_after=balance_after,
-                description=f"API usage: {model}",
+                description=f"API usage credits: {model}",
                 reference_type="request_log",
                 reference_id=request_id,
             )
+            return balance_before, balance_after
     except Exception as exc:
         import sys
         print(f"[billing] deduct_balance failed: {exc}", file=sys.stderr)
+    return None, None
 
 
 async def _sync_openrouter_pricing():
