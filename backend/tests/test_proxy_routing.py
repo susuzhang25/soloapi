@@ -706,6 +706,98 @@ async def test_record_and_bill_uses_request_quota_before_credits(provider_openai
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_record_and_bill_does_not_overdraw_credit_balance(provider_openai, api_key_user):
+    from gateway.proxy import _record_and_bill
+    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.services.cost import CostService
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    _, api_key_obj = api_key_user
+    user = api_key_obj.user
+    user.balance = Decimal("0.500000")
+    await user.asave(update_fields=["balance"])
+    await ModelPricing.objects.acreate(
+        model_id="expensive-model",
+        input_cost_per_million=Decimal("2.000000"),
+        output_cost_per_million=Decimal("8.000000"),
+        is_active=True,
+    )
+    CostService._loaded = False
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+
+    with patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        await _record_and_bill(
+            request_id="req-no-overdraw",
+            provider=provider_openai,
+            api_key=MagicMock(pk=str(api_key.pk), user=MagicMock(id=str(api_key.user_id))),
+            model="expensive-model",
+            provider_model="expensive-model",
+            app_type="codex",
+            input_tokens=100,
+            output_tokens=50,
+            latency_ms=123,
+            status_code=200,
+            is_streaming=False,
+            client_ip="127.0.0.1",
+        )
+
+    log = await RequestLog.objects.aget(request_id="req-no-overdraw")
+    refreshed = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    assert log.charge_mode == "insufficient_balance"
+    assert log.charged_credits == Decimal("0.000000")
+    assert refreshed.user.balance == Decimal("0.500000")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_record_and_bill_does_not_charge_failed_requests(provider_openai, api_key_user):
+    from gateway.proxy import _record_and_bill
+    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.services.cost import CostService
+
+    class _TaskFailure:
+        async def aenqueue(self, **kwargs):
+            raise RuntimeError("queue unavailable")
+
+    _, api_key_obj = api_key_user
+    await ModelPricing.objects.acreate(
+        model_id="failed-model",
+        input_cost_per_million=Decimal("2.000000"),
+        output_cost_per_million=Decimal("8.000000"),
+        fixed_request_cost_usd=Decimal("0.01000000"),
+        is_active=True,
+    )
+    CostService._loaded = False
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    before_balance = api_key.user.balance
+
+    with patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+        await _record_and_bill(
+            request_id="req-failed-free",
+            provider=provider_openai,
+            api_key=MagicMock(pk=str(api_key.pk), user=MagicMock(id=str(api_key.user_id))),
+            model="failed-model",
+            provider_model="failed-model",
+            app_type="codex",
+            input_tokens=100,
+            output_tokens=50,
+            latency_ms=123,
+            status_code=500,
+            is_streaming=False,
+            client_ip="127.0.0.1",
+        )
+
+    log = await RequestLog.objects.aget(request_id="req-failed-free")
+    refreshed = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    assert log.total_cost_usd > Decimal("0")
+    assert log.charge_mode == "free"
+    assert log.charged_credits == Decimal("0.000000")
+    assert refreshed.user.balance == before_balance
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_openai_streaming_records_output_and_costs(provider_openai, api_key_user):
     from gateway.proxy import _stream_with_failover
     from gateway.models import ApiKey, ModelPricing, RequestLog

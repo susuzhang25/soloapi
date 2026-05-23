@@ -9,16 +9,15 @@ queue-backed backend such as django-tasks-scheduler.
 """
 from __future__ import annotations
 
-from fnmatch import fnmatchcase
 from decimal import Decimal
 
-from django.db.models import Q
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
 
 from gateway.models import ApiKey, Provider, RequestLog, UserRequestQuota
 from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
+from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
 
 
 def process_record_and_bill(
@@ -163,15 +162,6 @@ def record_and_bill(
     )
 
 
-def _model_scope_matches(scope: str, model: str) -> bool:
-    model_value = (model or "").lower()
-    for item in (scope or "").split(","):
-        pattern = item.strip().lower()
-        if pattern and (pattern == "*" or pattern == model_value or fnmatchcase(model_value, pattern)):
-            return True
-    return False
-
-
 def _consume_request_quota(api_key: ApiKey, model: str) -> UserRequestQuota | None:
     user = api_key.user
     if not user:
@@ -179,17 +169,15 @@ def _consume_request_quota(api_key: ApiKey, model: str) -> UserRequestQuota | No
 
     from django.db import transaction as db_transaction
 
-    now = timezone.now()
-    with db_transaction.atomic():
-        quotas = (
-            UserRequestQuota.objects.select_for_update()
-            .filter(user=user, status="active", remaining_count__gt=0)
-            .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
-            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
-            .order_by("expires_at", "created_at")
-        )
-        for quota in quotas:
-            if not _model_scope_matches(quota.model_scope, model):
+    user_id = str(user.pk)
+    expire_stale_quotas(user_id=user_id)
+    candidates = list(active_quota_queryset(user_id).only("id", "model_scope").order_by("expires_at", "created_at"))
+    for candidate in candidates:
+        if not model_scope_matches(candidate.model_scope, model):
+            continue
+        with db_transaction.atomic():
+            quota = active_quota_queryset(user_id, lock=True).filter(pk=candidate.pk).first()
+            if not quota or not model_scope_matches(quota.model_scope, model):
                 continue
             quota.used_count += 1
             quota.remaining_count = max(quota.remaining_count - 1, 0)
@@ -220,6 +208,16 @@ def _settle_usage_charge(
         return empty
 
     user = api_key.user
+    if not (200 <= status_code < 400):
+        balance = AccountStateService.get_balance(str(user.pk), user.balance)
+        return {
+            "charge_mode": "free",
+            "charged_credits": Decimal("0"),
+            "charged_quota": None,
+            "credit_balance_before": balance,
+            "credit_balance_after": balance,
+        }
+
     if 200 <= status_code < 400 and request_quota_supported:
         quota = _consume_request_quota(api_key, model)
         if quota:
@@ -235,7 +233,15 @@ def _settle_usage_charge(
     if charged_credits <= 0:
         return empty
 
-    before, after = _deduct_credits(api_key, charged_credits, request_id, model)
+    before, after, deducted = _deduct_credits(api_key, charged_credits, request_id, model)
+    if not deducted:
+        return {
+            "charge_mode": "insufficient_balance",
+            "charged_credits": Decimal("0"),
+            "charged_quota": None,
+            "credit_balance_before": before,
+            "credit_balance_after": after,
+        }
     return {
         "charge_mode": "credit",
         "charged_credits": charged_credits,
@@ -245,7 +251,7 @@ def _settle_usage_charge(
     }
 
 
-def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: str) -> tuple[Decimal | None, Decimal | None]:
+def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: str) -> tuple[Decimal | None, Decimal | None, bool]:
     """Deduct credits from the owner's balance inside an atomic transaction."""
     import sys
 
@@ -255,7 +261,7 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
 
     user = api_key.user
     if not user:
-        return None, None
+        return None, None, False
 
     try:
         with db_transaction.atomic():
@@ -263,6 +269,9 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
             from gateway.models import User
             locked_user = User.objects.select_for_update().get(pk=user.pk)
             balance_before = locked_user.balance
+            if balance_before < credits:
+                AccountStateService.set_balance(str(locked_user.pk), balance_before)
+                return balance_before, balance_before, False
             balance_after = balance_before - credits
             locked_user.balance = balance_after
             locked_user.save(update_fields=["balance", "updated_at"])
@@ -278,11 +287,10 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
                 reference_type="request_log",
                 reference_id=request_id,
             )
-            return balance_before, balance_after
+            return balance_before, balance_after, True
     except Exception as exc:
-        import sys
         print(f"[billing] deduct_balance failed: {exc}", file=sys.stderr)
-    return None, None
+    return None, None, False
 
 
 async def _sync_openrouter_pricing():

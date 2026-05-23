@@ -10,7 +10,12 @@ class User(AbstractUser):
     display_name = models.CharField(max_length=200, blank=True, default="")
     role = models.CharField(max_length=20, choices=[("admin", "Admin"), ("user", "User")], default="user")
     status = models.CharField(max_length=20, choices=[("active", "Active"), ("disabled", "Disabled"), ("suspended", "Suspended")], default="active")
-    balance = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    balance = models.DecimalField(
+        max_digits=16,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Credit balance. Legacy field name kept for upgrade compatibility.",
+    )
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -281,6 +286,10 @@ class UserRequestQuota(models.Model):
     class Meta:
         db_table = "user_request_quotas"
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "remaining_count"], name="quota_user_status_rem_idx"),
+            models.Index(fields=["user", "expires_at"], name="quota_user_expires_idx"),
+        ]
 
     def __str__(self):
         return f"{self.user.username} {self.model_scope} {self.remaining_count}/{self.total_count}"

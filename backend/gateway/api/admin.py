@@ -11,6 +11,7 @@ from typing import Optional
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core import management
+from django.db import transaction as db_transaction
 from django.db.models import Q, Sum, Count, Avg
 from django.http import FileResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -33,6 +34,9 @@ from gateway.models import (
     User, Transaction, Provider, ProviderKey, ProviderHealth,
     ModelMapping, ModelPricing, ApiKey, RequestLog, UserRequestQuota,
 )
+from gateway.services.account_state import AccountStateService
+from gateway.services.cost import CostService
+from gateway.services.quota import expire_stale_quotas, normalize_model_scope
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -465,20 +469,27 @@ def adjust_balance(request, user_id: str, payload: BalanceIn):
         raise HttpError(404, "User not found")
 
     amount = Decimal(payload.amount)
-    description = payload.description or f"Admin balance adjustment: {amount}"
+    description = payload.description or f"Admin credit adjustment: {amount}"
 
-    Transaction.objects.create(
-        user=user,
-        type="admin_grant" if amount > 0 else "usage_deduction",
-        amount=amount,
-        balance_before=user.balance,
-        balance_after=user.balance + amount,
-        description=description,
-        operator=request.api_user,
-    )
-    user.balance += amount
-    user.save(update_fields=["balance", "updated_at"])
-    return {"balance": str(user.balance)}
+    with db_transaction.atomic():
+        locked_user = User.objects.select_for_update().get(pk=user.pk)
+        balance_before = locked_user.balance
+        balance_after = balance_before + amount
+        if balance_after < 0:
+            raise HttpError(400, "Credit balance cannot be negative")
+        Transaction.objects.create(
+            user=locked_user,
+            type="admin_adjustment",
+            amount=amount,
+            balance_before=balance_before,
+            balance_after=balance_after,
+            description=description,
+            operator=request.api_user,
+        )
+        locked_user.balance = balance_after
+        locked_user.save(update_fields=["balance", "updated_at"])
+        AccountStateService.set_balance(str(locked_user.pk), balance_after)
+    return {"balance": str(balance_after)}
 
 
 @api.get("/admin/users/{user_id}/transactions", response=list[TransactionOut], tags=["Admin"])
@@ -524,6 +535,7 @@ def user_request_quotas(request, user_id: str):
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
         raise HttpError(404, "User not found")
+    expire_stale_quotas(user_id=str(user.id))
     return [_quota_to_dict(quota) for quota in user.request_quotas.all()]
 
 
@@ -536,13 +548,16 @@ def grant_request_quota(request, user_id: str, payload: RequestQuotaIn):
         raise HttpError(404, "User not found")
     if payload.total_count <= 0:
         raise HttpError(400, "total_count must be positive")
-    model_scope = payload.model_scope.strip().lower()
-    if not model_scope:
-        raise HttpError(400, "model_scope is required")
+    try:
+        model_scope = normalize_model_scope(payload.model_scope)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
 
     tz = timezone.get_current_timezone()
     starts_at = datetime.fromtimestamp(payload.starts_at, tz=tz) if payload.starts_at else timezone.now()
     expires_at = datetime.fromtimestamp(payload.expires_at, tz=tz) if payload.expires_at else None
+    if expires_at and expires_at <= starts_at:
+        raise HttpError(400, "expires_at must be after starts_at")
     quota = UserRequestQuota.objects.create(
         user=user,
         model_scope=model_scope,
@@ -679,6 +694,7 @@ def update_model_pricing(request, model_id: str, payload: ModelPricingUpdateIn):
             value = Decimal(str(value))
         setattr(mp, field, value)
     mp.save()
+    CostService.reload()
 
     mappings = ModelMapping.objects.select_related("provider").filter(platform_model=mp.model_id)
     providers = [{"id": str(m.provider.id), "name": m.provider.name} for m in mappings]

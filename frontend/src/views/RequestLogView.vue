@@ -356,7 +356,13 @@ onMounted(fetchLogs)
                       :variant="log.charge_mode === 'request_quota' ? 'secondary' : 'outline'"
                       class="font-mono text-xs"
                     >
-                      {{ log.charge_mode === 'request_quota' ? 'quota' : Number(log.charged_credits || 0).toFixed(3) }}
+                      {{
+                        log.charge_mode === 'request_quota'
+                          ? 'quota'
+                          : log.charge_mode === 'credit'
+                            ? Number(log.charged_credits || 0).toFixed(3)
+                            : (log.charge_mode || 'free')
+                      }}
                     </Badge>
                   </TableCell>
                   <TableCell class="align-top whitespace-nowrap text-sm">

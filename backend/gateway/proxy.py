@@ -14,7 +14,6 @@ import logging
 import random
 import time
 import uuid
-from fnmatch import fnmatchcase
 from dataclasses import dataclass
 from asgiref.sync import sync_to_async
 from decimal import Decimal
@@ -22,7 +21,7 @@ from typing import AsyncGenerator, Optional
 
 import httpx
 from django.conf import settings
-from django.db.models import Q, Sum
+from django.db.models import Sum
 from django.http import JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -30,7 +29,7 @@ from django.views.decorators.http import require_GET
 
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
-from gateway.models import ApiKey, Provider, ProviderHealth, ProviderKey, RequestLog, UserRequestQuota
+from gateway.models import ApiKey, Provider, ProviderHealth, ProviderKey, RequestLog
 from gateway.services.account_state import AccountStateService
 from gateway.services.auth_state import AuthStateService
 from gateway.services.cost import CostService
@@ -39,6 +38,7 @@ from gateway.services.http_client import get_async_client
 from gateway.services.key_pool import KeyPool
 from gateway.services.model_mapping import ModelMappingService
 from gateway.services.provider_state import ProviderStateManager
+from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
 
 GATEWAY = settings.GATEWAY_SETTINGS
@@ -822,28 +822,6 @@ def _sse_event_has_data(lines: list[str]) -> bool:
     return any(line.startswith("data:") for line in lines)
 
 
-def _model_scope_matches(scope: str, model: str) -> bool:
-    model_value = (model or "").lower()
-    for item in (scope or "").split(","):
-        pattern = item.strip().lower()
-        if pattern and (pattern == "*" or pattern == model_value or fnmatchcase(model_value, pattern)):
-            return True
-    return False
-
-
-def _has_usable_request_quota(user_id: str | None, model: str) -> bool:
-    if not user_id:
-        return False
-    now = timezone.now()
-    quotas = (
-        UserRequestQuota.objects.filter(user_id=user_id, status="active", remaining_count__gt=0)
-        .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
-        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
-        .only("model_scope")
-    )
-    return any(_model_scope_matches(quota.model_scope, model) for quota in quotas)
-
-
 def _check_balance(api_key: Optional[ApiKey], model: str = "") -> Optional[JsonResponse]:
     """Return 402 when the user has neither credits nor a usable quota."""
     user = getattr(api_key, "user", None)
@@ -855,7 +833,7 @@ def _check_balance(api_key: Optional[ApiKey], model: str = "") -> Optional[JsonR
     if balance is None:
         return None
     if balance <= Decimal("0"):
-        if _has_usable_request_quota(str(getattr(user, "id", "") or ""), model):
+        if has_usable_request_quota(str(getattr(user, "id", "") or ""), model):
             return None
         return JsonResponse(
             {"error": {"type": "insufficient_balance", "message": "Insufficient balance"}},
