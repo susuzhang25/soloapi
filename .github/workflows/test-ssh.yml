@@ -20,9 +20,10 @@ jobs:
             set -e
 
             if [ ! -d /opt/soloapi-staging/.git ]; then
-              echo "=== First run: cloning repo ==="
-              rm -rf /opt/soloapi-staging
-              git clone https://github.com/JiugeLi/soloapi.git /opt/soloapi-staging
+              echo "=== First run: init git repo ==="
+              cd /opt/soloapi-staging
+              git init
+              git remote add origin https://github.com/JiugeLi/soloapi.git
             fi
 
             cd /opt/soloapi-staging
