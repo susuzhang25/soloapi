@@ -344,6 +344,8 @@ class RequestLog(models.Model):
     charge_mode = models.CharField(max_length=30, blank=True, default="")
     charged_credits = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
     charged_quota = models.ForeignKey(UserRequestQuota, on_delete=models.SET_NULL, null=True, blank=True)
+    quota_count_before = models.IntegerField(null=True, blank=True)
+    quota_count_after = models.IntegerField(null=True, blank=True)
     credit_balance_before = models.DecimalField(max_digits=16, decimal_places=6, null=True, blank=True)
     credit_balance_after = models.DecimalField(max_digits=16, decimal_places=6, null=True, blank=True)
     is_refunded = models.BooleanField(default=False)

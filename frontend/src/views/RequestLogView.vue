@@ -358,7 +358,7 @@ onMounted(fetchLogs)
                     >
                       {{
                         log.charge_mode === 'request_quota'
-                          ? 'quota'
+                          ? `quota ${log.quota_count_before ?? '?'}→${log.quota_count_after ?? '?'}`
                           : log.charge_mode === 'credit'
                             ? Number(log.charged_credits || 0).toFixed(3)
                             : (log.charge_mode || 'free')

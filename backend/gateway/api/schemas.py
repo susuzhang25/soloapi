@@ -225,6 +225,8 @@ class RequestLogOut(Schema):
     charge_mode: Optional[str] = None
     charged_credits: str = "0"
     charged_quota_id: Optional[str] = None
+    quota_count_before: Optional[int] = None
+    quota_count_after: Optional[int] = None
     credit_balance_before: Optional[str] = None
     credit_balance_after: Optional[str] = None
     is_refunded: bool = False
@@ -362,6 +364,8 @@ class UserRequestLogOut(Schema):
     total_cost_usd: str = "0"
     charge_mode: Optional[str] = None
     charged_credits: str = "0"
+    quota_count_before: Optional[int] = None
+    quota_count_after: Optional[int] = None
     latency_ms: Optional[int] = None
     status_code: int = 0
     error_message: Optional[str] = None

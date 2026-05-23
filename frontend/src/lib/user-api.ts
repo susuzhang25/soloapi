@@ -68,6 +68,8 @@ export interface UserRequestLog {
   total_cost_usd: string
   charge_mode: string | null
   charged_credits: string
+  quota_count_before: number | null
+  quota_count_after: number | null
   latency_ms: number | null
   status_code: number
   error_message: string | null

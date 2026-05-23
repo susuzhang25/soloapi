@@ -700,6 +700,8 @@ async def test_record_and_bill_uses_request_quota_before_credits(provider_openai
     assert log.charge_mode == "request_quota"
     assert log.charged_credits == Decimal("0.000000")
     assert log.charged_quota_id == quota.pk
+    assert log.quota_count_before == 2
+    assert log.quota_count_after == 1
     assert refreshed_quota.used_count == 1
     assert refreshed_quota.remaining_count == 1
     assert refreshed_key.user.balance == before_balance

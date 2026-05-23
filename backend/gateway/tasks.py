@@ -100,6 +100,8 @@ def process_record_and_bill(
         charge_mode=charge["charge_mode"],
         charged_credits=charge["charged_credits"],
         charged_quota=charge["charged_quota"],
+        quota_count_before=charge["quota_count_before"],
+        quota_count_after=charge["quota_count_after"],
         credit_balance_before=charge["credit_balance_before"],
         credit_balance_after=charge["credit_balance_after"],
         latency_ms=latency_ms,
@@ -162,7 +164,7 @@ def record_and_bill(
     )
 
 
-def _consume_request_quota(api_key: ApiKey, model: str) -> UserRequestQuota | None:
+def _consume_request_quota(api_key: ApiKey, model: str) -> tuple[UserRequestQuota, int, int] | None:
     user = api_key.user
     if not user:
         return None
@@ -179,12 +181,14 @@ def _consume_request_quota(api_key: ApiKey, model: str) -> UserRequestQuota | No
             quota = active_quota_queryset(user_id, lock=True).filter(pk=candidate.pk).first()
             if not quota or not model_scope_matches(quota.model_scope, model):
                 continue
+            before = quota.remaining_count
             quota.used_count += 1
             quota.remaining_count = max(quota.remaining_count - 1, 0)
+            after = quota.remaining_count
             if quota.remaining_count <= 0:
                 quota.status = "depleted"
             quota.save(update_fields=["used_count", "remaining_count", "status", "updated_at"])
-            return quota
+            return quota, before, after
     return None
 
 
@@ -201,6 +205,8 @@ def _settle_usage_charge(
         "charge_mode": "free",
         "charged_credits": Decimal("0"),
         "charged_quota": None,
+        "quota_count_before": None,
+        "quota_count_after": None,
         "credit_balance_before": None,
         "credit_balance_after": None,
     }
@@ -214,18 +220,23 @@ def _settle_usage_charge(
             "charge_mode": "free",
             "charged_credits": Decimal("0"),
             "charged_quota": None,
+            "quota_count_before": None,
+            "quota_count_after": None,
             "credit_balance_before": balance,
             "credit_balance_after": balance,
         }
 
     if 200 <= status_code < 400 and request_quota_supported:
-        quota = _consume_request_quota(api_key, model)
-        if quota:
+        quota_result = _consume_request_quota(api_key, model)
+        if quota_result:
+            quota, quota_before, quota_after = quota_result
             balance = AccountStateService.get_balance(str(user.pk), user.balance)
             return {
                 "charge_mode": "request_quota",
                 "charged_credits": Decimal("0"),
                 "charged_quota": quota,
+                "quota_count_before": quota_before,
+                "quota_count_after": quota_after,
                 "credit_balance_before": balance,
                 "credit_balance_after": balance,
             }
@@ -239,6 +250,8 @@ def _settle_usage_charge(
             "charge_mode": "insufficient_balance",
             "charged_credits": Decimal("0"),
             "charged_quota": None,
+            "quota_count_before": None,
+            "quota_count_after": None,
             "credit_balance_before": before,
             "credit_balance_after": after,
         }
@@ -246,6 +259,8 @@ def _settle_usage_charge(
         "charge_mode": "credit",
         "charged_credits": charged_credits,
         "charged_quota": None,
+        "quota_count_before": None,
+        "quota_count_after": None,
         "credit_balance_before": before,
         "credit_balance_after": after,
     }
