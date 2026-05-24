@@ -53,11 +53,15 @@ jobs:
             npm ci
             npm run build
 
-            echo "6. Collect static files"
+            echo "6. Copy frontend dist to backend"
+            rm -rf /opt/soloapi-staging/backend/frontend_dist
+            cp -r /opt/soloapi-staging/frontend/dist /opt/soloapi-staging/backend/frontend_dist
+
+            echo "7. Collect static files"
             cd /opt/soloapi-staging/backend
             uv run python manage.py collectstatic --noinput
 
-            echo "7. Restart backend service"
+            echo "8. Restart backend service"
             sudo systemctl stop soloapi-staging || true
             sleep 2
             # Kill any lingering process on port 8000
@@ -65,6 +69,6 @@ jobs:
             sleep 1
             sudo systemctl start soloapi-staging
 
-            echo "8. Show service status"
+            echo "9. Show service status"
             sleep 2
             sudo systemctl status soloapi-staging --no-pager
