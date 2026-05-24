@@ -58,7 +58,13 @@ jobs:
             uv run python manage.py collectstatic --noinput
 
             echo "7. Restart backend service"
-            sudo systemctl restart soloapi-staging
+            sudo systemctl stop soloapi-staging || true
+            sleep 2
+            # Kill any lingering process on port 8000
+            fuser -k 8000/tcp 2>/dev/null || true
+            sleep 1
+            sudo systemctl start soloapi-staging
 
             echo "8. Show service status"
+            sleep 2
             sudo systemctl status soloapi-staging --no-pager
