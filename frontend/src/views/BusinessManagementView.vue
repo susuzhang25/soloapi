@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
+import {
+  CategoryScale,
+  Chart as ChartJS,
+  Filler,
+  Legend,
+  LinearScale,
+  LineElement,
+  PointElement,
+  Tooltip,
+  type ActiveElement,
+  type ChartData,
+  type ChartEvent,
+  type ChartOptions,
+} from 'chart.js'
 import { BarChart3, CircleDollarSign, LoaderCircle, RefreshCw, TrendingDown, WalletCards } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
+import { Line } from 'vue-chartjs'
 import { useI18n } from 'vue-i18n'
 
 import { Badge } from '@/components/ui/badge'
@@ -20,6 +35,8 @@ import {
   type RevenueRecord,
 } from '@/lib/business-api'
 import type { RequestLogRecord } from '@/lib/request-log-api'
+
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend)
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -67,15 +84,12 @@ const detailRange = computed(() => {
   }
 })
 
-const chartMax = computed(() => {
-  const values = series.value.flatMap(item => [
-    item.sales_amount_usd,
-    item.recognized_revenue_usd,
-    item.cost_usd,
-    Math.abs(item.gross_profit_usd),
-  ])
-  return Math.max(1, ...values)
-})
+const chartColors = {
+  sales: '#2563eb',
+  revenue: '#059669',
+  cost: '#e11d48',
+  profit: '#7c3aed',
+}
 
 function formatUsd(v: number | string | null | undefined): string {
   return new Intl.NumberFormat(locale.value, {
@@ -103,21 +117,133 @@ function formatTime(ts: number | null | undefined): string {
   return new Date(ts * 1000).toLocaleString(locale.value)
 }
 
-function chartX(index: number): number {
-  if (series.value.length <= 1) return 50
-  return 42 + (index / (series.value.length - 1)) * 316
+function shortBucket(bucket: string): string {
+  if (groupBy.value === 'year') return bucket
+  if (groupBy.value === 'month') return bucket.slice(0, 7)
+  return bucket.slice(5)
 }
 
-function chartY(value: number): number {
-  return 174 - (Math.max(0, value) / chartMax.value) * 132
-}
+const businessChartData = computed<ChartData<'line'>>(() => ({
+  labels: series.value.map(item => shortBucket(item.bucket)),
+  datasets: [
+    {
+      label: '销售收入',
+      data: series.value.map(item => Number(item.sales_amount_usd || 0)),
+      borderColor: chartColors.sales,
+      backgroundColor: 'rgba(37, 99, 235, 0.08)',
+      pointBackgroundColor: series.value.map(item => (item.bucket === selectedBucket.value ? '#0f172a' : chartColors.sales)),
+      pointBorderColor: '#ffffff',
+      pointHoverRadius: 6,
+      pointRadius: series.value.map(item => (item.bucket === selectedBucket.value ? 5 : 3)),
+      tension: 0.32,
+      fill: true,
+    },
+    {
+      label: '折算收入',
+      data: series.value.map(item => Number(item.recognized_revenue_usd || 0)),
+      borderColor: chartColors.revenue,
+      backgroundColor: 'rgba(5, 150, 105, 0.06)',
+      pointBackgroundColor: series.value.map(item => (item.bucket === selectedBucket.value ? '#0f172a' : chartColors.revenue)),
+      pointBorderColor: '#ffffff',
+      pointHoverRadius: 6,
+      pointRadius: series.value.map(item => (item.bucket === selectedBucket.value ? 5 : 3)),
+      tension: 0.32,
+      fill: true,
+    },
+    {
+      label: '上游成本',
+      data: series.value.map(item => Number(item.cost_usd || 0)),
+      borderColor: chartColors.cost,
+      backgroundColor: 'rgba(225, 29, 72, 0.05)',
+      pointBackgroundColor: series.value.map(item => (item.bucket === selectedBucket.value ? '#0f172a' : chartColors.cost)),
+      pointBorderColor: '#ffffff',
+      pointHoverRadius: 6,
+      pointRadius: series.value.map(item => (item.bucket === selectedBucket.value ? 5 : 3)),
+      tension: 0.32,
+      fill: false,
+    },
+    {
+      label: '毛利',
+      data: series.value.map(item => Number(item.gross_profit_usd || 0)),
+      borderColor: chartColors.profit,
+      backgroundColor: 'rgba(124, 58, 237, 0.05)',
+      pointBackgroundColor: series.value.map(item => (item.bucket === selectedBucket.value ? '#0f172a' : chartColors.profit)),
+      pointBorderColor: '#ffffff',
+      pointHoverRadius: 6,
+      pointRadius: series.value.map(item => (item.bucket === selectedBucket.value ? 5 : 3)),
+      tension: 0.32,
+      fill: false,
+    },
+  ],
+}))
 
-function pathFor(key: keyof BusinessTimeseriesPoint): string {
-  if (!series.value.length) return ''
-  return series.value
-    .map((item, index) => `${index === 0 ? 'M' : 'L'} ${chartX(index)} ${chartY(Number(item[key] || 0))}`)
-    .join(' ')
-}
+const businessChartOptions = computed<ChartOptions<'line'>>(() => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: {
+    mode: 'index',
+    intersect: false,
+  },
+  plugins: {
+    legend: {
+      align: 'end',
+      labels: {
+        boxHeight: 8,
+        boxWidth: 8,
+        color: '#475569',
+        font: { size: 12 },
+        usePointStyle: true,
+      },
+    },
+    tooltip: {
+      backgroundColor: '#0f172a',
+      borderColor: 'rgba(148, 163, 184, 0.2)',
+      borderWidth: 1,
+      callbacks: {
+        title: items => {
+          const index = items[0]?.dataIndex ?? 0
+          return series.value[index]?.bucket || ''
+        },
+        label: item => `${item.dataset.label}: ${formatUsd(item.parsed.y)}`,
+        afterBody: items => {
+          const index = items[0]?.dataIndex ?? 0
+          const point = series.value[index]
+          if (!point) return []
+          return [
+            `消费积分: ${formatCredits(point.charged_credits)}`,
+            `请求数: ${Number(point.requests || 0).toLocaleString()}`,
+            `毛利率: ${formatPercent(point.gross_margin)}`,
+          ]
+        },
+      },
+    },
+  },
+  scales: {
+    x: {
+      grid: { display: false },
+      ticks: {
+        color: '#64748b',
+        autoSkip: true,
+        maxRotation: 0,
+      },
+    },
+    y: {
+      beginAtZero: true,
+      border: { display: false },
+      grid: { color: 'rgba(148, 163, 184, 0.18)' },
+      ticks: {
+        color: '#64748b',
+        callback: value => formatUsd(Number(value)),
+      },
+    },
+  },
+  onClick: (_event: ChartEvent, elements: ActiveElement[]) => {
+    const index = elements[0]?.index
+    if (index === undefined) return
+    const bucket = series.value[index]?.bucket
+    if (bucket) selectBucket(bucket)
+  },
+}))
 
 async function fetchBusiness() {
   isLoading.value = true
@@ -244,28 +370,15 @@ onMounted(fetchBusiness)
       <Card class="border-border/60 shadow-sm">
         <CardHeader class="flex flex-row items-center justify-between">
           <CardTitle class="text-base font-medium">收入 / 成本 / 毛利趋势</CardTitle>
-          <div class="flex items-center gap-4 text-xs text-slate-500">
-            <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-blue-500" />销售收入</span>
-            <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-emerald-500" />折算收入</span>
-            <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-rose-500" />成本</span>
-            <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-violet-500" />毛利</span>
+          <div class="flex items-center gap-3 text-xs text-slate-500">
+            <span v-if="selectedBucket">已选择 {{ selectedBucket }}</span>
+            <button v-if="selectedBucket" class="text-blue-600 hover:underline" @click="resetBucket">清除</button>
           </div>
         </CardHeader>
         <CardContent>
-          <div class="h-[260px] w-full overflow-hidden rounded-lg border border-slate-100 bg-slate-50">
-            <svg viewBox="0 0 400 220" class="h-full w-full">
-              <line x1="36" y1="176" x2="370" y2="176" stroke="#cbd5e1" stroke-width="1" />
-              <line x1="36" y1="42" x2="36" y2="176" stroke="#cbd5e1" stroke-width="1" />
-              <path :d="pathFor('sales_amount_usd')" fill="none" stroke="#3b82f6" stroke-width="2.4" />
-              <path :d="pathFor('recognized_revenue_usd')" fill="none" stroke="#10b981" stroke-width="2.4" />
-              <path :d="pathFor('cost_usd')" fill="none" stroke="#f43f5e" stroke-width="2.4" />
-              <path :d="pathFor('gross_profit_usd')" fill="none" stroke="#8b5cf6" stroke-width="2.4" />
-              <g v-for="(item, index) in series" :key="item.bucket" class="cursor-pointer" @click="selectBucket(item.bucket)">
-                <rect :x="chartX(index) - 7" y="38" width="14" height="142" fill="transparent" />
-                <circle :cx="chartX(index)" :cy="chartY(item.recognized_revenue_usd)" :r="selectedBucket === item.bucket ? 5 : 3" :fill="selectedBucket === item.bucket ? '#0f172a' : '#10b981'" />
-                <text v-if="series.length <= 16" :x="chartX(index)" y="196" text-anchor="middle" class="fill-slate-500 text-[8px]">{{ item.bucket.slice(5) }}</text>
-              </g>
-            </svg>
+          <div class="h-[320px] w-full rounded-lg border border-slate-100 bg-white p-4">
+            <Line v-if="series.length" :data="businessChartData" :options="businessChartOptions" />
+            <div v-else class="flex h-full items-center justify-center text-sm text-slate-500">暂无趋势数据</div>
           </div>
         </CardContent>
       </Card>
