@@ -13,9 +13,10 @@ from gateway.api import api
 from gateway.api.deps import _require_auth, _ts, _user_log_to_dict, _pricing_to_dict
 from gateway.api.schemas import (
     UserApiKeyOut, UserApiKeyCreatedOut, UserModelOut, UserModelProvider,
-    ChangePasswordIn,
+    ChangePasswordIn, RequestQuotaOut,
 )
-from gateway.models import ApiKey, ModelPricing, ModelMapping, RequestLog
+from gateway.models import ApiKey, ModelPricing, ModelMapping, RequestLog, UserRequestQuota
+from gateway.services.quota import expire_stale_quotas
 
 
 # ── User API Keys ────────────────────────────────────────────────────────────
@@ -125,6 +126,27 @@ def list_my_logs(request, page: int = 1, page_size: int = 20, model: str = "", s
         "page_size": page_size,
         "items": [_user_log_to_dict(log) for log in logs[start:end]],
     }
+
+
+@api.get("/user/request-quotas", response=list[RequestQuotaOut], tags=["User"])
+@_require_auth
+def list_my_request_quotas(request):
+    expire_stale_quotas(user_id=str(request.api_user.id))
+    quotas = UserRequestQuota.objects.filter(user=request.api_user).order_by("-created_at")
+    return [{
+        "id": str(quota.id),
+        "user_id": str(quota.user_id),
+        "model_scope": quota.model_scope,
+        "total_count": quota.total_count,
+        "used_count": quota.used_count,
+        "remaining_count": quota.remaining_count,
+        "starts_at": _ts(quota.starts_at),
+        "expires_at": _ts(quota.expires_at),
+        "status": quota.status,
+        "notes": quota.notes or None,
+        "created_at": _ts(quota.created_at),
+        "updated_at": _ts(quota.updated_at),
+    } for quota in quotas]
 
 
 # ── User Dashboard ──────────────────────────────────────────────────────────

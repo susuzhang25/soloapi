@@ -299,6 +299,7 @@ onMounted(fetchLogs)
                   <TableHead>Cache Read</TableHead>
                   <TableHead>Cache Write</TableHead>
                   <TableHead>{{ t('logs.costUsd') }}</TableHead>
+                  <TableHead>Credits</TableHead>
                   <TableHead>{{ t('logs.latency') }}</TableHead>
                   <TableHead>{{ t('common.status') }}</TableHead>
                   <TableHead>{{ t('logs.mode') }}</TableHead>
@@ -349,6 +350,20 @@ onMounted(fetchLogs)
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
                     ${{ Number(log.total_cost_usd || 0).toFixed(4) }}
+                  </TableCell>
+                  <TableCell class="align-top whitespace-nowrap text-sm">
+                    <Badge
+                      :variant="log.charge_mode === 'request_quota' ? 'secondary' : 'outline'"
+                      class="font-mono text-xs"
+                    >
+                      {{
+                        log.charge_mode === 'request_quota'
+                          ? `quota ${log.quota_count_before ?? '?'}→${log.quota_count_after ?? '?'}`
+                          : log.charge_mode === 'credit'
+                            ? Number(log.charged_credits || 0).toFixed(3)
+                            : (log.charge_mode || 'free')
+                      }}
+                    </Badge>
                   </TableCell>
                   <TableCell class="align-top whitespace-nowrap text-sm">
                     {{ formatLatency(log.latency_ms) }}

@@ -38,6 +38,7 @@ from gateway.services.http_client import get_async_client
 from gateway.services.key_pool import KeyPool
 from gateway.services.model_mapping import ModelMappingService
 from gateway.services.provider_state import ProviderStateManager
+from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
 
 GATEWAY = settings.GATEWAY_SETTINGS
@@ -821,8 +822,8 @@ def _sse_event_has_data(lines: list[str]) -> bool:
     return any(line.startswith("data:") for line in lines)
 
 
-def _check_balance(api_key: Optional[ApiKey]) -> Optional[JsonResponse]:
-    """Return 402 if the user has no balance (or no user attached)."""
+def _check_balance(api_key: Optional[ApiKey], model: str = "") -> Optional[JsonResponse]:
+    """Return 402 when the user has neither credits nor a usable quota."""
     user = getattr(api_key, "user", None)
     if user is None:
         return None
@@ -832,6 +833,8 @@ def _check_balance(api_key: Optional[ApiKey]) -> Optional[JsonResponse]:
     if balance is None:
         return None
     if balance <= Decimal("0"):
+        if has_usable_request_quota(str(getattr(user, "id", "") or ""), model):
+            return None
         return JsonResponse(
             {"error": {"type": "insufficient_balance", "message": "Insufficient balance"}},
             status=402,
@@ -1228,7 +1231,7 @@ async def _dispatch(
     user_agent = _client_header(request, "User-Agent")
     detected_app_type = _detect_client_app(request, app_type)
 
-    balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key)
+    balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key, model)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
 
@@ -1593,7 +1596,7 @@ async def gemini_generate(request, model: str):
     if err:
         return _attach_request_id(err, request_id)
 
-    balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key)
+    balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key, model)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
 

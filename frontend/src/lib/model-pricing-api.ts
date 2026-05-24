@@ -14,6 +14,13 @@ export interface ModelPricingRecord {
   output_cost_per_million: string
   cache_read_cost_per_million: string
   cache_creation_cost_per_million: string
+  fixed_request_cost_usd: string
+  usd_cny_rate: string
+  cost_buffer: string
+  markup: string
+  credits_per_cny: string
+  min_charge_credits: string
+  request_quota_supported: boolean
   context_length: number | null
   max_output_tokens: number | null
   supports_streaming: boolean
@@ -31,6 +38,13 @@ export interface ModelPricingUpdateValues {
   output_cost_per_million?: string
   cache_read_cost_per_million?: string
   cache_creation_cost_per_million?: string
+  fixed_request_cost_usd?: string
+  usd_cny_rate?: string
+  cost_buffer?: string
+  markup?: string
+  credits_per_cny?: string
+  min_charge_credits?: string
+  request_quota_supported?: boolean
   context_length?: number | null
   max_output_tokens?: number | null
   supports_streaming?: boolean

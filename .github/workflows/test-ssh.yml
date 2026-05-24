@@ -40,20 +40,25 @@ jobs:
             cd /opt/soloapi-staging/backend
             uv sync --locked --all-extras
 
-            echo "3. Run migrations"
+            echo "3. Setup .env (first deploy only)"
+            if [ ! -f .env ]; then
+              cp .env.example .env
+            fi
+
+            echo "4. Run migrations"
             uv run python manage.py migrate
 
-            echo "4. Build frontend"
+            echo "5. Build frontend"
             cd /opt/soloapi-staging/frontend
             npm ci
             npm run build
 
-            echo "5. Collect static files"
+            echo "6. Collect static files"
             cd /opt/soloapi-staging/backend
             uv run python manage.py collectstatic --noinput
 
-            echo "6. Restart backend service"
+            echo "7. Restart backend service"
             sudo systemctl restart soloapi-staging
 
-            echo "7. Show service status"
+            echo "8. Show service status"
             sudo systemctl status soloapi-staging --no-pager

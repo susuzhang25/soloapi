@@ -66,6 +66,10 @@ export interface UserRequestLog {
   input_tokens: number
   output_tokens: number
   total_cost_usd: string
+  charge_mode: string | null
+  charged_credits: string
+  quota_count_before: number | null
+  quota_count_after: number | null
   latency_ms: number | null
   status_code: number
   error_message: string | null
@@ -91,6 +95,28 @@ export async function listMyLogs(
 }
 
 // ── User Model List (read-only) ───────────────────────────────────────────────
+
+export interface UserRequestQuota {
+  id: string
+  user_id: string
+  model_scope: string
+  total_count: number
+  used_count: number
+  remaining_count: number
+  starts_at: number | null
+  expires_at: number | null
+  status: string
+  notes: string | null
+  created_at: number | null
+  updated_at: number | null
+}
+
+export async function listMyRequestQuotas(config: AdminConnectionConfig): Promise<UserRequestQuota[]> {
+  try {
+    const r = await rootClient(config).get<UserRequestQuota[]>('/api/user/request-quotas')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
 
 export interface UserModelProvider {
   id: string

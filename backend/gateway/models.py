@@ -10,7 +10,12 @@ class User(AbstractUser):
     display_name = models.CharField(max_length=200, blank=True, default="")
     role = models.CharField(max_length=20, choices=[("admin", "Admin"), ("user", "User")], default="user")
     status = models.CharField(max_length=20, choices=[("active", "Active"), ("disabled", "Disabled"), ("suspended", "Suspended")], default="active")
-    balance = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    balance = models.DecimalField(
+        max_digits=16,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Credit balance. Legacy field name kept for upgrade compatibility.",
+    )
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -39,6 +44,12 @@ class Transaction(models.Model):
         ("admin_grant", "Admin Grant"),
         ("system_reward", "System Reward"),
         ("usage_deduction", "Usage Deduction"),
+        ("credit_recharge", "Credit Recharge"),
+        ("credit_grant", "Credit Grant"),
+        ("credit_reward", "Credit Reward"),
+        ("credit_consume", "Credit Consume"),
+        ("credit_refund", "Credit Refund"),
+        ("admin_adjustment", "Admin Adjustment"),
     ]
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="transactions")
     type = models.CharField(max_length=20, choices=TYPE_CHOICES)
@@ -227,6 +238,13 @@ class ModelPricing(models.Model):
     output_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"))
     cache_read_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"))
     cache_creation_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"))
+    fixed_request_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
+    usd_cny_rate = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("7.2000"))
+    cost_buffer = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("1.2000"))
+    markup = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("2.0000"))
+    credits_per_cny = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("100.0000"))
+    min_charge_credits = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("0.010000"))
+    request_quota_supported = models.BooleanField(default=True)
     context_length = models.IntegerField(null=True, blank=True)
     max_output_tokens = models.IntegerField(null=True, blank=True)
     supports_streaming = models.BooleanField(default=True)
@@ -242,6 +260,39 @@ class ModelPricing(models.Model):
 
     def __str__(self):
         return self.model_id
+
+
+class UserRequestQuota(models.Model):
+    STATUS_CHOICES = [
+        ("active", "Active"),
+        ("expired", "Expired"),
+        ("depleted", "Depleted"),
+        ("disabled", "Disabled"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="request_quotas")
+    model_scope = models.CharField(max_length=200)
+    total_count = models.IntegerField(default=0)
+    used_count = models.IntegerField(default=0)
+    remaining_count = models.IntegerField(default=0)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "user_request_quotas"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "remaining_count"], name="quota_user_status_rem_idx"),
+            models.Index(fields=["user", "expires_at"], name="quota_user_expires_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} {self.model_scope} {self.remaining_count}/{self.total_count}"
 
 
 class ApiKey(models.Model):
@@ -290,6 +341,14 @@ class RequestLog(models.Model):
     cache_creation_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
     total_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
     cost_multiplier = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("1.0"))
+    charge_mode = models.CharField(max_length=30, blank=True, default="")
+    charged_credits = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    charged_quota = models.ForeignKey(UserRequestQuota, on_delete=models.SET_NULL, null=True, blank=True)
+    quota_count_before = models.IntegerField(null=True, blank=True)
+    quota_count_after = models.IntegerField(null=True, blank=True)
+    credit_balance_before = models.DecimalField(max_digits=16, decimal_places=6, null=True, blank=True)
+    credit_balance_after = models.DecimalField(max_digits=16, decimal_places=6, null=True, blank=True)
+    is_refunded = models.BooleanField(default=False)
     latency_ms = models.IntegerField(null=True, blank=True)
     first_token_ms = models.IntegerField(null=True, blank=True)
     status_code = models.IntegerField(default=0)

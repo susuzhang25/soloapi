@@ -11,6 +11,7 @@ from typing import Optional
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core import management
+from django.db import transaction as db_transaction
 from django.db.models import Q, Sum, Count, Avg
 from django.http import FileResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -26,13 +27,16 @@ from gateway.api.schemas import (
     ProviderOut, ProviderCreateIn, ProviderUpdateIn, ProviderKeyOut, ProviderKeyIn,
     TestResult, HealthResponse, ProviderHealthOut,
     UserOut, UserCreateIn, BalanceIn, TransactionOut, ResetPasswordIn,
-    SyncResult, ModelPricingUpdateIn,
+    RequestQuotaIn, RequestQuotaOut, SyncResult, ModelPricingUpdateIn,
     BackupStatusOut, BackupCreatedOut, BackupRecordOut,
 )
 from gateway.models import (
     User, Transaction, Provider, ProviderKey, ProviderHealth,
-    ModelMapping, ModelPricing, ApiKey, RequestLog,
+    ModelMapping, ModelPricing, ApiKey, RequestLog, UserRequestQuota,
 )
+from gateway.services.account_state import AccountStateService
+from gateway.services.cost import CostService
+from gateway.services.quota import expire_stale_quotas, normalize_model_scope
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -465,20 +469,27 @@ def adjust_balance(request, user_id: str, payload: BalanceIn):
         raise HttpError(404, "User not found")
 
     amount = Decimal(payload.amount)
-    description = payload.description or f"Admin balance adjustment: {amount}"
+    description = payload.description or f"Admin credit adjustment: {amount}"
 
-    Transaction.objects.create(
-        user=user,
-        type="admin_grant" if amount > 0 else "usage_deduction",
-        amount=amount,
-        balance_before=user.balance,
-        balance_after=user.balance + amount,
-        description=description,
-        operator=request.api_user,
-    )
-    user.balance += amount
-    user.save(update_fields=["balance", "updated_at"])
-    return {"balance": str(user.balance)}
+    with db_transaction.atomic():
+        locked_user = User.objects.select_for_update().get(pk=user.pk)
+        balance_before = locked_user.balance
+        balance_after = balance_before + amount
+        if balance_after < 0:
+            raise HttpError(400, "Credit balance cannot be negative")
+        Transaction.objects.create(
+            user=locked_user,
+            type="admin_adjustment",
+            amount=amount,
+            balance_before=balance_before,
+            balance_after=balance_after,
+            description=description,
+            operator=request.api_user,
+        )
+        locked_user.balance = balance_after
+        locked_user.save(update_fields=["balance", "updated_at"])
+        AccountStateService.set_balance(str(locked_user.pk), balance_after)
+    return {"balance": str(balance_after)}
 
 
 @api.get("/admin/users/{user_id}/transactions", response=list[TransactionOut], tags=["Admin"])
@@ -498,6 +509,67 @@ def user_transactions(request, user_id: str, limit: int = 50):
         "description": tx.description or None,
         "created_at": _ts(tx.created_at),
     } for tx in txs]
+
+
+def _quota_to_dict(quota: UserRequestQuota) -> dict:
+    return {
+        "id": str(quota.id),
+        "user_id": str(quota.user_id),
+        "model_scope": quota.model_scope,
+        "total_count": quota.total_count,
+        "used_count": quota.used_count,
+        "remaining_count": quota.remaining_count,
+        "starts_at": _ts(quota.starts_at),
+        "expires_at": _ts(quota.expires_at),
+        "status": quota.status,
+        "notes": quota.notes or None,
+        "created_at": _ts(quota.created_at),
+        "updated_at": _ts(quota.updated_at),
+    }
+
+
+@api.get("/admin/users/{user_id}/request-quotas", response=list[RequestQuotaOut], tags=["Admin"])
+@_require_admin
+def user_request_quotas(request, user_id: str):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+    expire_stale_quotas(user_id=str(user.id))
+    return [_quota_to_dict(quota) for quota in user.request_quotas.all()]
+
+
+@api.post("/admin/users/{user_id}/request-quotas", response=RequestQuotaOut, tags=["Admin"])
+@_require_admin
+def grant_request_quota(request, user_id: str, payload: RequestQuotaIn):
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        raise HttpError(404, "User not found")
+    if payload.total_count <= 0:
+        raise HttpError(400, "total_count must be positive")
+    try:
+        model_scope = normalize_model_scope(payload.model_scope)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+
+    tz = timezone.get_current_timezone()
+    starts_at = datetime.fromtimestamp(payload.starts_at, tz=tz) if payload.starts_at else timezone.now()
+    expires_at = datetime.fromtimestamp(payload.expires_at, tz=tz) if payload.expires_at else None
+    if expires_at and expires_at <= starts_at:
+        raise HttpError(400, "expires_at must be after starts_at")
+    quota = UserRequestQuota.objects.create(
+        user=user,
+        model_scope=model_scope,
+        total_count=payload.total_count,
+        used_count=0,
+        remaining_count=payload.total_count,
+        starts_at=starts_at,
+        expires_at=expires_at,
+        status="active",
+        notes=payload.notes,
+    )
+    return _quota_to_dict(quota)
 
 
 @api.post("/admin/users/{user_id}/reset-password", tags=["Admin"])
@@ -616,10 +688,13 @@ def update_model_pricing(request, model_id: str, payload: ModelPricingUpdateIn):
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field in ("input_cost_per_million", "output_cost_per_million",
-                      "cache_read_cost_per_million", "cache_creation_cost_per_million"):
+                      "cache_read_cost_per_million", "cache_creation_cost_per_million",
+                      "fixed_request_cost_usd", "usd_cny_rate", "cost_buffer",
+                      "markup", "credits_per_cny", "min_charge_credits"):
             value = Decimal(str(value))
         setattr(mp, field, value)
     mp.save()
+    CostService.reload()
 
     mappings = ModelMapping.objects.select_related("provider").filter(platform_model=mp.model_id)
     providers = [{"id": str(m.provider.id), "name": m.provider.name} for m in mappings]

@@ -25,6 +25,14 @@ export interface RequestLogRecord {
   cache_creation_cost_usd: string
   total_cost_usd: string
   cost_multiplier: string
+  charge_mode: string | null
+  charged_credits: string
+  charged_quota_id: string | null
+  quota_count_before: number | null
+  quota_count_after: number | null
+  credit_balance_before: string | null
+  credit_balance_after: string | null
+  is_refunded: boolean
   latency_ms: number | null
   first_token_ms: number | null
   status_code: number
