@@ -237,6 +237,37 @@ export async function getUserTransactions(
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+// ── Admin Request Quotas ──────────────────────────────────────────────────
+
+export interface GrantQuotaPayload {
+  model_scope: string
+  total_count: number
+  starts_at?: number
+  expires_at?: number
+  notes?: string
+}
+
+export async function listAdminUserQuotas(
+  config: AdminConnectionConfig,
+  userId: string,
+): Promise<UserRequestQuota[]> {
+  try {
+    const r = await apiClient(config).get<UserRequestQuota[]>(`/admin/users/${userId}/request-quotas`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function grantAdminUserQuota(
+  config: AdminConnectionConfig,
+  userId: string,
+  payload: GrantQuotaPayload,
+): Promise<UserRequestQuota> {
+  try {
+    const r = await apiClient(config).post<UserRequestQuota>(`/admin/users/${userId}/request-quotas`, payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 // ── User Dashboard ────────────────────────────────────────────────────────────
 
 export interface UserDashboardStats {

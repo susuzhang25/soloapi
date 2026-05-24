@@ -87,6 +87,9 @@ const editForm = ref<{
   output_cost_per_million: string
   cache_read_cost_per_million: string
   cache_creation_cost_per_million: string
+  credits_per_cny: string
+  min_charge_credits: string
+  request_quota_supported: boolean
   context_length: string
   max_output_tokens: string
   supports_streaming: boolean
@@ -100,6 +103,9 @@ const editForm = ref<{
   output_cost_per_million: '',
   cache_read_cost_per_million: '',
   cache_creation_cost_per_million: '',
+  credits_per_cny: '',
+  min_charge_credits: '',
+  request_quota_supported: true,
   context_length: '',
   max_output_tokens: '',
   supports_streaming: true,
@@ -167,6 +173,9 @@ function openEditDialog(item: ModelPricingRecord) {
     output_cost_per_million: item.output_cost_per_million,
     cache_read_cost_per_million: item.cache_read_cost_per_million,
     cache_creation_cost_per_million: item.cache_creation_cost_per_million,
+    credits_per_cny: item.credits_per_cny,
+    min_charge_credits: item.min_charge_credits,
+    request_quota_supported: item.request_quota_supported,
     context_length: item.context_length != null ? String(item.context_length) : '',
     max_output_tokens: item.max_output_tokens != null ? String(item.max_output_tokens) : '',
     supports_streaming: item.supports_streaming,
@@ -195,6 +204,9 @@ async function submitEdit() {
       supports_vision: editForm.value.supports_vision,
       supports_function_calling: editForm.value.supports_function_calling,
       supports_json_mode: editForm.value.supports_json_mode,
+      credits_per_cny: editForm.value.credits_per_cny || undefined,
+      min_charge_credits: editForm.value.min_charge_credits || undefined,
+      request_quota_supported: editForm.value.request_quota_supported,
       is_active: editForm.value.is_active,
     }
     await updateModelPricing(connection.value, editingItem.value.model_id, payload)
@@ -472,6 +484,24 @@ onMounted(fetchPricing)
                 {{ t('common.jsonMode') }}
               </label>
             </div>
+          </div>
+
+          <div class="space-y-2">
+            <Label class="text-sm font-medium">{{ t('pricing.creditsConfig') }}</Label>
+            <div class="grid grid-cols-2 gap-4">
+              <div class="space-y-2">
+                <Label for="credits_per_cny">{{ t('pricing.creditsPerCny') }}</Label>
+                <Input id="credits_per_cny" v-model="editForm.credits_per_cny" type="text" placeholder="100" />
+              </div>
+              <div class="space-y-2">
+                <Label for="min_charge_credits">{{ t('pricing.minChargeCredits') }}</Label>
+                <Input id="min_charge_credits" v-model="editForm.min_charge_credits" type="text" placeholder="0" />
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-sm">
+              <input v-model="editForm.request_quota_supported" type="checkbox" class="size-4" />
+              {{ t('pricing.requestQuotaSupported') }}
+            </label>
           </div>
 
           <div class="space-y-2">

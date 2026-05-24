@@ -11,6 +11,7 @@ import UserManagementView from '@/views/UserManagementView.vue'
 import UserKeyManagementView from '@/views/UserKeyManagementView.vue'
 import UserModelListView from '@/views/UserModelListView.vue'
 import UserRequestLogView from '@/views/UserRequestLogView.vue'
+import UserCreditsView from '@/views/UserCreditsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import AdminDashboardView from '@/views/AdminDashboardView.vue'
 
@@ -49,6 +50,7 @@ const router = createRouter({
         { path: '/user/keys', name: 'user-keys', component: UserKeyManagementView },
         { path: '/user/models', name: 'user-models', component: UserModelListView },
         { path: '/user/request-logs', name: 'user-logs', component: UserRequestLogView },
+        { path: '/user/credits', name: 'user-credits', component: UserCreditsView },
         { path: '/user/account', name: 'user-account', component: AccountView },
       ],
     },

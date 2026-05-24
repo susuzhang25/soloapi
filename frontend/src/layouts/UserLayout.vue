@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BookOpen, KeyRound, LogOut, ScrollText, User, Zap } from 'lucide-vue-next'
+import { BookOpen, KeyRound, LogOut, ScrollText, User, Wallet, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -22,6 +22,7 @@ const navItems = [
   { labelKey: 'user.nav.keys', icon: KeyRound, to: '/user/keys' },
   { labelKey: 'user.nav.models', icon: BookOpen, to: '/user/models' },
   { labelKey: 'user.nav.consumption', icon: ScrollText, to: '/user/request-logs' },
+  { labelKey: 'user.nav.credits', icon: Wallet, to: '/user/credits' },
   { labelKey: 'user.nav.account', icon: User, to: '/user/account' },
 ]
 </script>
