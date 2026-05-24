@@ -25,17 +25,11 @@ const connection = computed(() => ({
 
 const activeQuotaCount = computed(() => quotas.value.filter(q => q.status === 'active').length)
 
-const CREDITS_PER_USD = 1728
-
 function formatCredits(credits: number): string {
   if (credits >= 10000) return `${(credits / 1000).toFixed(1)}K`
   if (credits >= 100) return credits.toFixed(2)
   if (credits >= 1) return credits.toFixed(3)
   return credits.toFixed(4)
-}
-
-function usdToCredits(usd: number): number {
-  return usd * CREDITS_PER_USD
 }
 
 function formatTime(ts: number | null): string {
@@ -136,7 +130,7 @@ onMounted(refresh)
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.credits.todayCost') }}</p>
-              <p class="text-xl font-bold text-rose-600">{{ formatCredits(usdToCredits(dashStats.today.cost_usd)) }}</p>
+              <p class="text-xl font-bold text-rose-600">{{ formatCredits(dashStats.today.charged_credits) }}</p>
             </div>
           </CardContent>
         </Card>
@@ -148,7 +142,7 @@ onMounted(refresh)
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.credits.totalCost') }}</p>
-              <p class="text-xl font-bold text-violet-600">{{ formatCredits(usdToCredits(dashStats.total.cost_usd)) }}</p>
+              <p class="text-xl font-bold text-violet-600">{{ formatCredits(dashStats.total.charged_credits) }}</p>
             </div>
           </CardContent>
         </Card>

@@ -5,7 +5,7 @@ import secrets
 from decimal import Decimal
 from typing import Optional
 
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -17,6 +17,27 @@ from gateway.api.schemas import (
 )
 from gateway.models import ApiKey, ModelPricing, ModelMapping, RequestLog, UserRequestQuota
 from gateway.services.quota import expire_stale_quotas
+
+
+def _usage_period_stats(logs):
+    aggregates = logs.aggregate(
+        requests=Count("id"),
+        success=Count("id", filter=Q(status_code__gte=200, status_code__lt=400)),
+        errors=Count("id", filter=Q(status_code__gte=400)),
+        input_tokens=Sum("input_tokens"),
+        output_tokens=Sum("output_tokens"),
+        cost_usd=Sum("total_cost_usd"),
+        charged_credits=Sum("charged_credits"),
+    )
+    return {
+        "requests": aggregates["requests"] or 0,
+        "success": aggregates["success"] or 0,
+        "errors": aggregates["errors"] or 0,
+        "input_tokens": aggregates["input_tokens"] or 0,
+        "output_tokens": aggregates["output_tokens"] or 0,
+        "cost_usd": float(aggregates["cost_usd"] or 0),
+        "charged_credits": float(aggregates["charged_credits"] or 0),
+    }
 
 
 # ── User API Keys ────────────────────────────────────────────────────────────
@@ -165,22 +186,8 @@ def user_dashboard(request):
     return {
         "balance": float(user.balance),
         "active_api_keys": active_keys,
-        "today": {
-            "requests": today_logs.count(),
-            "success": today_logs.filter(status_code__gte=200, status_code__lt=400).count(),
-            "errors": today_logs.filter(status_code__gte=400).count(),
-            "input_tokens": today_logs.aggregate(total=Sum("input_tokens"))["total"] or 0,
-            "output_tokens": today_logs.aggregate(total=Sum("output_tokens"))["total"] or 0,
-            "cost_usd": float(today_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0),
-        },
-        "total": {
-            "requests": all_logs.count(),
-            "success": all_logs.filter(status_code__gte=200, status_code__lt=400).count(),
-            "errors": all_logs.filter(status_code__gte=400).count(),
-            "input_tokens": all_logs.aggregate(total=Sum("input_tokens"))["total"] or 0,
-            "output_tokens": all_logs.aggregate(total=Sum("output_tokens"))["total"] or 0,
-            "cost_usd": float(all_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0),
-        },
+        "today": _usage_period_stats(today_logs),
+        "total": _usage_period_stats(all_logs),
     }
 
 

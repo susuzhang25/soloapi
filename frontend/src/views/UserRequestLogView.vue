@@ -79,17 +79,11 @@ watch(searchQuery, () => {
   fetchLogs()
 })
 
-const CREDITS_PER_USD = 1728
-
 function formatCredits(credits: number): string {
   if (credits >= 10000) return `${(credits / 1000).toFixed(1)}K`
   if (credits >= 100) return credits.toFixed(2)
   if (credits >= 1) return credits.toFixed(3)
   return credits.toFixed(4)
-}
-
-function usdToCredits(usd: number): number {
-  return usd * CREDITS_PER_USD
 }
 
 function formatTime(ts: number | null): string {
@@ -146,7 +140,7 @@ onMounted(() => {
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.consumption.todayCost') }}</p>
-              <p class="text-xl font-bold text-rose-600">{{ formatCredits(usdToCredits(dashStats.today.cost_usd)) }}</p>
+              <p class="text-xl font-bold text-rose-600">{{ formatCredits(dashStats.today.charged_credits) }}</p>
               <p class="text-xs text-muted-foreground">{{ dashStats.today.requests }} {{ t('user.consumption.requests') }}</p>
             </div>
           </CardContent>
@@ -159,7 +153,7 @@ onMounted(() => {
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.consumption.totalCost') }}</p>
-              <p class="text-xl font-bold text-violet-600">{{ formatCredits(usdToCredits(dashStats.total.cost_usd)) }}</p>
+              <p class="text-xl font-bold text-violet-600">{{ formatCredits(dashStats.total.charged_credits) }}</p>
               <p class="text-xs text-muted-foreground">{{ dashStats.total.requests }} {{ t('user.consumption.requests') }}</p>
             </div>
           </CardContent>

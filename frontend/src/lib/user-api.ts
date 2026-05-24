@@ -280,6 +280,7 @@ export interface UserDashboardStats {
     input_tokens: number
     output_tokens: number
     cost_usd: number
+    charged_credits: number
   }
   total: {
     requests: number
@@ -288,6 +289,7 @@ export interface UserDashboardStats {
     input_tokens: number
     output_tokens: number
     cost_usd: number
+    charged_credits: number
   }
 }
 

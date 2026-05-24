@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.db.models import F
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
 
@@ -119,6 +120,13 @@ def process_record_and_bill(
         session_id=(trace_id or "")[:100],
         error_message=error_message[:500] if error_message else "",
     )
+
+    if api_key:
+        ApiKey.objects.filter(pk=api_key.pk).update(
+            total_requests=F("total_requests") + 1,
+            total_cost_usd=F("total_cost_usd") + total_cost,
+            last_used_at=timezone.now(),
+        )
 
 
 @task(queue_name="billing")

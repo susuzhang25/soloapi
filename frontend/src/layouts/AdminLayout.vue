@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, Boxes, Clock, DollarSign, LogOut, Settings2, User, Users, Zap } from 'lucide-vue-next'
+import { BarChart3, Boxes, BriefcaseBusiness, Clock, DollarSign, LogOut, Settings2, User, Users, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -21,6 +21,7 @@ function handleLogout() {
 const navItems = [
   { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/providers' },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
+  { labelKey: 'layout.nav.business', label: '经营管理', icon: BriefcaseBusiness, to: '/admin/business' },
   { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/request-logs' },
   { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-pricing' },
   { labelKey: 'layout.nav.dashboard', icon: BarChart3, to: '/admin/dashboard' },
@@ -56,7 +57,7 @@ const navItems = [
           )"
         >
           <component :is="item.icon" class="size-[18px] shrink-0" />
-          <span>{{ t(item.labelKey) }}</span>
+          <span>{{ item.label || t(item.labelKey) }}</span>
         </RouterLink>
       </nav>
 

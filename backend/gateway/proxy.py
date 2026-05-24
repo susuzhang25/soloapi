@@ -823,7 +823,37 @@ def _sse_event_has_data(lines: list[str]) -> bool:
 
 
 def _check_balance(api_key: Optional[ApiKey], model: str = "") -> Optional[JsonResponse]:
-    """Return 402 when the user has neither credits nor a usable quota."""
+    """Return 402 when the key has exhausted its spending controls."""
+    api_key_id = getattr(api_key, "pk", None)
+    if api_key_id:
+        try:
+            key_limits = ApiKey.objects.only("daily_limit_usd").get(pk=api_key_id)
+        except ApiKey.DoesNotExist:
+            return JsonResponse(
+                {"error": {"type": "auth_error", "message": "Invalid API key"}},
+                status=401,
+            )
+        if key_limits.daily_limit_usd:
+            today = timezone.now()
+            today_start = today.replace(hour=0, minute=0, second=0, microsecond=0)
+            today_cost = (
+                RequestLog.objects.filter(
+                    api_key_id=api_key_id,
+                    created_at__gte=today_start,
+                ).aggregate(total=Sum("total_cost_usd"))["total"]
+                or Decimal("0")
+            )
+            if today_cost >= key_limits.daily_limit_usd:
+                return JsonResponse(
+                    {
+                        "error": {
+                            "type": "daily_limit_exceeded",
+                            "message": "API key daily spending limit exceeded",
+                        }
+                    },
+                    status=429,
+                )
+
     user = getattr(api_key, "user", None)
     if user is None:
         return None
