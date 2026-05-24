@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
 
 from gateway.models import ModelPricing
 
@@ -72,3 +72,17 @@ class CostService:
         if cost_usd > 0 and credits < min_charge:
             credits = min_charge
         return credits.quantize(Decimal("0.000001"), rounding=ROUND_UP)
+
+    @classmethod
+    def calculate_revenue_usd_from_credits(cls, model: str, credits: Decimal) -> Decimal:
+        if not cls._loaded:
+            cls.reload()
+        if credits <= 0:
+            return Decimal("0")
+        pricing = cls._cache.get(model.lower(), {})
+        usd_cny_rate = Decimal(str(pricing.get("usd_cny_rate", Decimal("7.2"))))
+        credits_per_cny = Decimal(str(pricing.get("credits_per_cny", Decimal("100"))))
+        denominator = usd_cny_rate * credits_per_cny
+        if denominator <= 0:
+            return Decimal("0")
+        return (credits / denominator).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)

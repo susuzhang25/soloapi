@@ -62,7 +62,7 @@ class ApiKeyAdmin(admin.ModelAdmin):
 
 @admin.register(RequestLog)
 class RequestLogAdmin(admin.ModelAdmin):
-    list_display = ["request_id", "model", "provider", "status_code", "charge_mode", "charged_credits", "total_cost_usd", "latency_ms", "created_at"]
+    list_display = ["request_id", "model", "provider", "status_code", "charge_mode", "charged_credits", "revenue_amount_usd", "total_cost_usd", "gross_profit_usd", "latency_ms", "created_at"]
     list_filter = ["status_code", "app_type", "charge_mode", "is_streaming"]
     search_fields = ["request_id", "model"]
     raw_id_fields = ["provider", "api_key", "user", "charged_quota"]
@@ -71,8 +71,8 @@ class RequestLogAdmin(admin.ModelAdmin):
 
 @admin.register(Transaction)
 class TransactionAdmin(admin.ModelAdmin):
-    list_display = ["user", "type", "amount", "balance_before", "balance_after", "created_at"]
-    list_filter = ["type"]
+    list_display = ["user", "type", "amount", "payment_amount", "payment_currency", "base_amount_usd", "payment_provider", "payment_status", "balance_before", "balance_after", "created_at"]
+    list_filter = ["type", "payment_currency", "payment_provider", "payment_status"]
     raw_id_fields = ["user", "operator"]
 
 

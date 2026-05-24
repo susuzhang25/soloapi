@@ -24,6 +24,8 @@ export interface RequestLogRecord {
   cache_read_cost_usd: string
   cache_creation_cost_usd: string
   total_cost_usd: string
+  revenue_amount_usd: string
+  gross_profit_usd: string
   cost_multiplier: string
   charge_mode: string | null
   charged_credits: string

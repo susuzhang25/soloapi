@@ -39,6 +39,21 @@ from gateway.services.cost import CostService
 from gateway.services.quota import expire_stale_quotas, normalize_model_scope
 
 
+def _money_period_stats(logs):
+    cost = logs.aggregate(total=Sum("total_cost_usd"))["total"] or Decimal("0")
+    credits = logs.aggregate(total=Sum("charged_credits"))["total"] or Decimal("0")
+    revenue = logs.aggregate(total=Sum("revenue_amount_usd"))["total"] or Decimal("0")
+    gross_profit = logs.aggregate(total=Sum("gross_profit_usd"))["total"] or Decimal("0")
+    gross_margin = (gross_profit / revenue * Decimal("100")) if revenue > 0 else Decimal("0")
+    return {
+        "cost_usd": float(cost),
+        "charged_credits": float(credits),
+        "revenue_usd": float(revenue),
+        "gross_profit_usd": float(gross_profit),
+        "gross_margin": float(gross_margin),
+    }
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN DASHBOARD
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -59,13 +74,13 @@ def admin_dashboard(request):
     today_requests = today_logs.count()
     today_success = today_logs.filter(status_code__gte=200, status_code__lt=400).count()
     today_errors = today_logs.filter(status_code__gte=400).count()
-    today_cost = float(today_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0)
+    today_money = _money_period_stats(today_logs)
     today_input_tokens = today_logs.aggregate(total=Sum("input_tokens"))["total"] or 0
     today_output_tokens = today_logs.aggregate(total=Sum("output_tokens"))["total"] or 0
 
     all_logs = RequestLog.objects.all()
     total_requests = all_logs.count()
-    total_cost = float(all_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0)
+    total_money = _money_period_stats(all_logs)
     total_success = all_logs.filter(status_code__gte=200, status_code__lt=400).count()
     total_errors = all_logs.filter(status_code__gte=400).count()
     total_input_tokens = all_logs.aggregate(total=Sum("input_tokens"))["total"] or 0
@@ -84,7 +99,7 @@ def admin_dashboard(request):
             "errors": today_errors,
             "input_tokens": today_input_tokens,
             "output_tokens": today_output_tokens,
-            "cost_usd": today_cost,
+            **today_money,
         },
         "total": {
             "requests": total_requests,
@@ -92,7 +107,7 @@ def admin_dashboard(request):
             "errors": total_errors,
             "input_tokens": total_input_tokens,
             "output_tokens": total_output_tokens,
-            "cost_usd": total_cost,
+            **total_money,
             "avg_latency_ms": round(avg_latency, 1),
         },
     }
@@ -504,6 +519,12 @@ def user_transactions(request, user_id: str, limit: int = 50):
         "id": str(tx.id),
         "type": tx.type,
         "amount": str(tx.amount),
+        "payment_amount": str(tx.payment_amount),
+        "payment_currency": tx.payment_currency,
+        "base_amount_usd": str(tx.base_amount_usd),
+        "exchange_rate": str(tx.exchange_rate),
+        "payment_provider": tx.payment_provider or None,
+        "payment_status": tx.payment_status or None,
         "balance_before": str(tx.balance_before),
         "balance_after": str(tx.balance_after),
         "description": tx.description or None,

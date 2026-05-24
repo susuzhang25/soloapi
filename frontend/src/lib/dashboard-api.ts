@@ -9,6 +9,10 @@ export interface PeriodStats {
   input_tokens: number
   output_tokens: number
   cost_usd: number
+  charged_credits: number
+  revenue_usd: number
+  gross_profit_usd: number
+  gross_margin: number
 }
 
 export interface AdminDashboardStats {
