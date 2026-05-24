@@ -185,7 +185,7 @@ onMounted(fetchLogs)
           <div class="text-xs text-muted-foreground">{{ t('logs.success') }}</div>
         </div>
         <div class="text-center">
-          <div class="text-lg font-semibold">${{ stats.totalCost.toFixed(4) }}</div>
+          <div class="text-lg font-semibold">{{ stats.totalCost.toFixed(4) }}</div>
           <div class="text-xs text-muted-foreground">{{ t('logs.pageCost') }}</div>
         </div>
         <div class="text-center">
@@ -349,7 +349,7 @@ onMounted(fetchLogs)
                     {{ log.cache_creation_tokens || 0 }}
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
-                    ${{ Number(log.total_cost_usd || 0).toFixed(4) }}
+                    {{ Number(log.charged_credits || 0).toFixed(4) }}
                   </TableCell>
                   <TableCell class="align-top whitespace-nowrap text-sm">
                     <Badge

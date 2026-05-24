@@ -408,7 +408,7 @@ fetchUsers()
           <div class="text-xs text-muted-foreground">{{ t('common.admin') }}</div>
         </div>
         <div class="text-center">
-          <div class="text-lg font-semibold">${{ userStats.totalBalance.toFixed(2) }}</div>
+          <div class="text-lg font-semibold">{{ userStats.totalBalance.toFixed(2) }}</div>
           <div class="text-xs text-muted-foreground">{{ t('users.totalBalance') }}</div>
         </div>
       </div>
@@ -512,7 +512,7 @@ fetchUsers()
                     </button>
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
-                    ${{ Number(user.balance || 0).toFixed(2) }}
+                    {{ Number(user.balance || 0).toFixed(2) }}
                   </TableCell>
                   <TableCell class="align-top text-xs text-muted-foreground">
                     {{ user.created_at ? new Date(user.created_at * 1000).toLocaleString(locale) : '—' }}
@@ -728,8 +728,8 @@ fetchUsers()
                 <TableCell :class="['font-mono text-sm', Number(txn.amount) >= 0 ? 'text-emerald-600' : 'text-rose-600']">
                   {{ Number(txn.amount) >= 0 ? '+' : '' }}{{ txn.amount }}
                 </TableCell>
-                <TableCell class="font-mono text-sm">${{ Number(txn.balance_before).toFixed(2) }}</TableCell>
-                <TableCell class="font-mono text-sm">${{ Number(txn.balance_after).toFixed(2) }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ Number(txn.balance_before).toFixed(2) }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ Number(txn.balance_after).toFixed(2) }}</TableCell>
                 <TableCell class="max-w-[200px] truncate text-muted-foreground">
                   {{ txn.description || '—' }}
                 </TableCell>

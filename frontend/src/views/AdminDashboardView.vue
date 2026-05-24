@@ -41,11 +41,17 @@ async function fetchDashboard() {
   }
 }
 
-function formatCost(v: number): string {
-  if (v >= 1000) return `$${(v / 1000).toFixed(2)}K`
-  if (v >= 1) return `$${v.toFixed(2)}`
-  if (v >= 0.01) return `$${v.toFixed(3)}`
-  return `$${v.toFixed(4)}`
+const CREDITS_PER_USD = 1728
+
+function usdToCredits(usd: number): number {
+  return usd * CREDITS_PER_USD
+}
+
+function formatCredits(credits: number): string {
+  if (credits >= 10000) return `${(credits / 1000).toFixed(1)}K`
+  if (credits >= 100) return credits.toFixed(2)
+  if (credits >= 1) return credits.toFixed(3)
+  return credits.toFixed(4)
 }
 
 function formatTokens(v: number): string {
@@ -117,7 +123,7 @@ onMounted(fetchDashboard)
             <div class="rounded-lg bg-emerald-100 p-2"><CircleDollarSign class="size-4 text-emerald-600" /></div>
             <div>
               <p class="text-xs text-slate-500">{{ t('dashboard.totalBalance') }}</p>
-              <p class="text-xl font-bold text-emerald-600">${{ stats.total_balance.toFixed(2) }}</p>
+              <p class="text-xl font-bold text-emerald-600">{{ stats.total_balance.toFixed(2) }} <span class="text-xs font-normal">{{ t('common.credits') }}</span></p>
             </div>
           </div>
         </div>
@@ -145,10 +151,10 @@ onMounted(fetchDashboard)
             <div class="rounded-lg bg-rose-100 p-2"><CircleDollarSign class="size-4 text-rose-600" /></div>
             <div>
               <p class="text-xs text-slate-500">{{ t('dashboard.todayCost') }}</p>
-              <p class="text-xl font-bold text-rose-600">{{ formatCost(stats.today.cost_usd) }}</p>
+              <p class="text-xl font-bold text-rose-600">{{ formatCredits(usdToCredits(stats.today.cost_usd)) }} <span class="text-xs font-normal">{{ t('common.credits') }}</span></p>
             </div>
           </div>
-          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatCost(stats.total.cost_usd) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatCredits(usdToCredits(stats.total.cost_usd)) }} {{ t('common.credits') }}</p>
         </div>
 
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

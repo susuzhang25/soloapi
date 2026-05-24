@@ -67,6 +67,7 @@ export const messages = {
       user: '用户',
       weight: '权重',
       deleted: '已删除',
+      credits: '积分',
     },
     layout: {
       nav: {
@@ -386,7 +387,7 @@ export const messages = {
       title: '请求记录',
       description: '查看 API 请求日志、费用与延迟统计。',
       pageRequests: '本页请求',
-      pageCost: '本页费用',
+      pageCost: '本页消费 (积分)',
       avgLatency: '平均延迟',
       cardTitle: '请求日志',
       pageSize: '每页数量',
@@ -400,7 +401,7 @@ export const messages = {
       time: '时间',
       inputTokens: 'Input Tokens',
       outputTokens: 'Output Tokens',
-      costUsd: '费用 (USD)',
+      costUsd: '费用 (积分)',
       latency: '延迟',
       mode: '模式',
       errorMessage: '错误信息',
@@ -552,6 +553,7 @@ export const messages = {
       user: 'User',
       weight: 'Weight',
       deleted: 'Deleted',
+      credits: 'credits',
     },
     layout: {
       nav: {
@@ -871,7 +873,7 @@ export const messages = {
       title: 'Request Logs',
       description: 'View API request logs, cost, and latency statistics.',
       pageRequests: 'Page Requests',
-      pageCost: 'Page Cost',
+      pageCost: 'Page Cost (Credits)',
       avgLatency: 'Avg Latency',
       cardTitle: 'Request Logs',
       pageSize: 'Page size',
@@ -885,7 +887,7 @@ export const messages = {
       time: 'Time',
       inputTokens: 'Input Tokens',
       outputTokens: 'Output Tokens',
-      costUsd: 'Cost (USD)',
+      costUsd: 'Cost (Credits)',
       latency: 'Latency',
       mode: 'Mode',
       errorMessage: 'Error Message',
