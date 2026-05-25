@@ -366,7 +366,7 @@ class OpenAIAdapter:
                             "type": "function",
                             "function": {
                                 "name": content_block.get("name", ""),
-                                "arguments": OpenAIAdapter._json_arguments(content_block.get("input", {})),
+                                "arguments": "",
                             },
                         }
                         yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'tool_calls': [tool_call]}, 'finish_reason': None}]})}\n\n"

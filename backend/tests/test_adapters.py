@@ -264,5 +264,29 @@ class TestOpenAIStreamFromAnthropic:
 
         assert '"tool_calls"' in joined
         assert '"name": "exec_command"' in joined
+        assert '"arguments": ""' in joined
         assert '"arguments": "{\\"command\\":"' in joined
         assert '"finish_reason": "tool_calls"' in joined
+
+    @pytest.mark.asyncio
+    async def test_tool_use_start_does_not_duplicate_empty_input_arguments(self):
+        lines = [
+            'data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[]}}',
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_time","input":{}}}',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}',
+            'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":10}}',
+        ]
+
+        events = await self._collect(lines)
+        argument_chunks = []
+        for event in events:
+            if not event.startswith("data: ") or event == "data: [DONE]\n\n":
+                continue
+            payload = json.loads(event[6:])
+            delta = payload.get("choices", [{}])[0].get("delta", {})
+            for tool_call in delta.get("tool_calls") or []:
+                function = tool_call.get("function") or {}
+                if "arguments" in function:
+                    argument_chunks.append(function["arguments"])
+
+        assert argument_chunks == ["", "{}"]
