@@ -183,6 +183,28 @@ async def test_openai_success(provider_openai):
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_openai_accepts_workbuddy_custom_local_model(provider_openai):
+    """WorkBuddy sends custom-local:<id> for user-defined OpenAI endpoints."""
+    client = AsyncClient()
+    upstream_bodies = []
+
+    async def _capture_post(url, headers, body, timeout):
+        upstream_bodies.append(body)
+        return 200, openai_chat_response()
+
+    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_capture_post), _no_billing():
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "custom-local:test-model", "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+        )
+
+    assert resp.status_code == 200
+    assert upstream_bodies[0]["model"] == "test-model"
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_openai_success_propagates_trace_id(provider_openai):
     client = AsyncClient()
     with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_post_mock(openai_chat_response())), _no_billing():

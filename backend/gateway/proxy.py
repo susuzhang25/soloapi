@@ -52,6 +52,14 @@ GATEWAY = settings.GATEWAY_SETTINGS  # kept for backward compat – prefer Gatew
 logger = logging.getLogger(__name__)
 
 
+def _normalize_client_model(model: str) -> str:
+    """Strip client-local prefixes that are not real upstream model IDs."""
+    prefix = "custom-local:"
+    if isinstance(model, str) and model.startswith(prefix):
+        return model[len(prefix) :]
+    return model
+
+
 @dataclass(slots=True)
 class AuthenticatedUserRef:
     id: str | None
@@ -1594,6 +1602,8 @@ async def openai_chat_completions(request):
             {"error": {"type": "invalid_request", "message": "Missing 'model' field"}},
             status=400,
         )
+    model = _normalize_client_model(model)
+    body["model"] = model
     return await _dispatch(
         request=request,
         body=body,
@@ -1620,6 +1630,8 @@ async def openai_responses(request):
             {"error": {"type": "invalid_request", "message": "Missing 'model' field"}},
             status=400,
         )
+    model = _normalize_client_model(model)
+    chat_body["model"] = model
 
     result = await _dispatch(
         request=request,
@@ -1655,6 +1667,8 @@ async def anthropic_messages(request):
             {"error": {"type": "invalid_request", "message": "Missing 'model' field"}},
             status=400,
         )
+    model = _normalize_client_model(model)
+    body["model"] = model
     return await _dispatch(
         request=request,
         body=body,
@@ -1670,6 +1684,7 @@ async def anthropic_messages(request):
 async def gemini_generate(request, model: str):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed"}, status=405)
+    model = _normalize_client_model(model)
     try:
         body = json.loads(request.body)
     except json.JSONDecodeError:
