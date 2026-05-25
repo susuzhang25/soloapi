@@ -97,7 +97,7 @@ jobs:
             Group=jiugeagent
             WorkingDirectory=DEPLOY_DIR/backend
             EnvironmentFile=DEPLOY_DIR/backend/.env
-            ExecStart=/bin/sh -lc 'exec /home/jiugeagent/.local/bin/uv run uvicorn soloapi.asgi:application --host 0.0.0.0 --port APP_PORT --workers $${WEB_CONCURRENCY:-2}'
+            ExecStart=/home/jiugeagent/.local/bin/uv run uvicorn soloapi.asgi:application --host 0.0.0.0 --port APP_PORT --workers 2
             Restart=always
             RestartSec=3
 
@@ -137,10 +137,10 @@ jobs:
               sleep 2
             fi
             if command -v ss >/dev/null 2>&1; then
-              sudo ss -ltnp "sport = :$APP_PORT" || true
+              ss -ltnp "sport = :$APP_PORT" || true
             fi
             if command -v fuser >/dev/null 2>&1; then
-              sudo fuser -k "$APP_PORT/tcp" || true
+              fuser -k "$APP_PORT/tcp" || true
               sleep 2
             fi
             sudo systemctl start soloapi-staging soloapi-staging-worker
