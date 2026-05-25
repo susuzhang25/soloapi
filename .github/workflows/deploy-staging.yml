@@ -1,11 +1,14 @@
-name: Deploy Staging
+name: Deploy Staging (dev)
 
 on:
+  push:
+    branches:
+      - dev
   workflow_dispatch:
 
 jobs:
   deploy-staging:
-    name: Deploy Staging
+    name: Deploy Staging (dev)
     runs-on: ubuntu-latest
 
     steps:
