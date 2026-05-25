@@ -3,10 +3,23 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from gateway import proxy
+from gateway.services.gateway_config import GatewayConfigService
 
 
 def _provider(name: str, weight: int, sort_index: int = 0):
     return SimpleNamespace(id=name, name=name, weight=weight, sort_index=sort_index)
+
+
+def _patch_selection_mode(mode: str):
+    """Mock provider_selection_mode while keeping other config keys intact."""
+    orig = GatewayConfigService.get
+
+    def _get(key, default=None):
+        if key == "provider_selection_mode":
+            return mode
+        return orig(key, default)
+
+    return patch.object(GatewayConfigService, "get", side_effect=_get)
 
 
 def test_performance_priority_orders_by_weight_then_sort_index_then_name():
@@ -16,7 +29,7 @@ def test_performance_priority_orders_by_weight_then_sort_index_then_name():
         _provider("Gamma", weight=100, sort_index=30),
     ]
 
-    with patch.dict(proxy.GATEWAY, {"provider_selection_mode": "performance_priority"}, clear=False):
+    with _patch_selection_mode("performance_priority"):
         ordered = proxy._order_providers_for_request(providers)
 
     assert [provider.name for provider in ordered] == ["Alpha", "Gamma", "Beta"]
@@ -30,7 +43,7 @@ def test_load_balance_orders_by_weighted_random_selection():
     ]
 
     with (
-        patch.dict(proxy.GATEWAY, {"provider_selection_mode": "load_balance"}, clear=False),
+        _patch_selection_mode("load_balance"),
         patch("gateway.proxy.random.uniform", side_effect=[110, 10, 0]),
     ):
         ordered = proxy._order_providers_for_request(providers)
@@ -46,7 +59,7 @@ def test_load_balance_appends_zero_weight_providers_as_failover():
     ]
 
     with (
-        patch.dict(proxy.GATEWAY, {"provider_selection_mode": "load_balance"}, clear=False),
+        _patch_selection_mode("load_balance"),
         patch("gateway.proxy.random.uniform", side_effect=[0, 0]),
     ):
         ordered = proxy._order_providers_for_request(providers)
@@ -187,7 +200,7 @@ def test_rewrite_anthropic_sse_for_claude_code_drops_thinking_and_reindexes():
     assert tool_payload["index"] == 1
 
 
-def test_prepare_upstream_body_disables_qianfan_thinking_for_all_models():
+def test_prepare_upstream_body_disables_thinking_for_all_anthropic_providers():
     provider = SimpleNamespace(
         name="百度千帆",
         base_url="",
@@ -208,7 +221,7 @@ def test_prepare_upstream_body_disables_qianfan_thinking_for_all_models():
     assert send_body["thinking"] == {"type": "disabled"}
 
 
-def test_prepare_upstream_body_keeps_thinking_for_non_qianfan_provider():
+def test_prepare_upstream_body_respects_caller_thinking_choice():
     provider = SimpleNamespace(
         name="联通",
         base_url="",

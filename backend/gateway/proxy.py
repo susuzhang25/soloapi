@@ -236,7 +236,6 @@ def _provider_sort_key(provider: Provider) -> tuple[int, int, str]:
 def _provider_selection_mode() -> str:
     mode = str(GatewayConfigService.get("provider_selection_mode", "load_balance") or "load_balance").strip().lower()
     if mode in {"load_balance", "speed_priority", "performance_priority"}:
-        # Normalize: performance_priority is the old name for speed_priority
         if mode == "performance_priority":
             mode = "speed_priority"
         return mode
@@ -391,8 +390,17 @@ def _extract_error_message(payload: object) -> str:
         try:
             return json.dumps(payload, ensure_ascii=True)[:200]
         except Exception:
-            pass
-    return ""
+            return ""
+
+    if isinstance(payload, bytes):
+        try:
+            return payload.decode("utf-8", errors="ignore")[:200]
+        except Exception:
+            return ""
+
+    if payload is None:
+        return ""
+    return str(payload)[:200]
 
 
 def _client_error_payload(protocol: str, error_type: str, message: str) -> dict:
