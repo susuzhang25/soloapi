@@ -40,6 +40,7 @@ from gateway.services.model_mapping import ModelMappingService
 from gateway.services.provider_state import ProviderStateManager
 from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
+from gateway.services.gateway_config import GatewayConfigService
 
 GATEWAY = settings.GATEWAY_SETTINGS
 logger = logging.getLogger(__name__)
@@ -390,7 +391,32 @@ def _extract_error_message(payload: object) -> str:
         try:
             return json.dumps(payload, ensure_ascii=True)[:200]
         except Exception:
-            return ""
+            pass
+    return ""
+
+
+def _client_error_payload(protocol: str, error_type: str, message: str) -> dict:
+    if protocol == "anthropic":
+        anthropic_type_map = {
+            "auth_error": "authentication_error",
+            "invalid_request": "invalid_request_error",
+            "model_not_found": "not_found_error",
+            "provider_unavailable": "api_error",
+            "insufficient_balance": "permission_error",
+            "upstream_error": "api_error",
+        }
+        return {
+            "type": "error",
+            "error": {
+                "type": anthropic_type_map.get(error_type, "api_error"),
+                "message": message,
+            },
+        }
+    return {"error": {"type": error_type, "message": message}}
+
+
+def _error_json_response(protocol: str, error_type: str, message: str, status: int) -> JsonResponse:
+    return JsonResponse(_client_error_payload(protocol, error_type, message), status=status)
 
     if isinstance(payload, bytes):
         try:
@@ -636,14 +662,13 @@ def _prepare_upstream_body(
     model: str,
 ) -> dict:
     send_body = {**body, "model": model}
-    # Disable extended thinking for all Anthropic-compatible providers.
-    # Most third-party providers do not implement Anthropic's extended
-    # thinking properly: they return unverified thinking blocks with fake
-    # signatures that waste tokens and increase latency. Providers that
-    # genuinely support extended thinking with valid cryptographic
-    # signatures should be rare and can be handled as exceptions.
     if protocol == "anthropic" and "thinking" not in send_body:
-        send_body["thinking"] = {"type": "disabled"}
+        # Respect the admin-configured thinking mode.
+        # force_disable (default): gateway injects disabled for all requests.
+        # force_enable / user_choice: leave it to the caller or provider.
+        thinking_mode = GatewayConfigService.get_thinking_mode()
+        if thinking_mode == "force_disable":
+            send_body["thinking"] = {"type": "disabled"}
     return send_body
 
 
