@@ -42,7 +42,7 @@ from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
 from gateway.services.gateway_config import GatewayConfigService
 
-GATEWAY = settings.GATEWAY_SETTINGS
+GATEWAY = settings.GATEWAY_SETTINGS  # kept for backward compat – prefer GatewayConfigService
 logger = logging.getLogger(__name__)
 
 
@@ -173,7 +173,7 @@ def invalidate_provider_caches(provider_id: str | None = None) -> None:
 
 def _select_providers(model: str) -> list[Provider]:
     """Return enabled providers that support *model*, skipping open circuits and over-quota ones."""
-    ProviderStateManager.configure(max(1, int(GATEWAY.get("provider_cache_ttl", 30))))
+    ProviderStateManager.configure(max(1, int(GatewayConfigService.get("provider_cache_ttl", 30))))
     candidates = list(ProviderStateManager.get_enabled_providers())
     candidates = [p for p in candidates if not getattr(getattr(p, "health", None), "is_healthy", True) is False]
     # Skip providers that have exceeded their daily/monthly spend limits
@@ -234,7 +234,7 @@ def _provider_sort_key(provider: Provider) -> tuple[int, int, str]:
 
 
 def _provider_selection_mode() -> str:
-    mode = str(GATEWAY.get("provider_selection_mode", "load_balance") or "load_balance").strip().lower()
+    mode = str(GatewayConfigService.get("provider_selection_mode", "load_balance") or "load_balance").strip().lower()
     if mode in {"load_balance", "speed_priority", "performance_priority"}:
         # Normalize: performance_priority is the old name for speed_priority
         if mode == "performance_priority":
@@ -442,7 +442,7 @@ def _classify_upstream_error(
         return UpstreamErrorDecision(
             action="retry_next_key",
             last_error=f"Auth error: {status_code}",
-            cooldown_seconds=600,
+            cooldown_seconds=GatewayConfigService.get("cooldown_auth_error", 600),
             key_error=detail or f"Auth {status_code}",
         )
 
@@ -450,7 +450,7 @@ def _classify_upstream_error(
         return UpstreamErrorDecision(
             action="retry_next_key",
             last_error="Rate limited (429)",
-            cooldown_seconds=retry_after or 30,
+            cooldown_seconds=retry_after or GatewayConfigService.get("cooldown_rate_limit", 30),
             key_error=detail or "Rate limited (429)",
         )
 
@@ -469,7 +469,7 @@ def _classify_upstream_error(
             return UpstreamErrorDecision(
                 action="retry_next_key",
                 last_error="Provider key quota exhausted",
-                cooldown_seconds=3600,
+                cooldown_seconds=GatewayConfigService.get("cooldown_quota_exhausted", 3600),
                 key_error=detail or f"Provider error: {status_code}",
             )
 
@@ -477,14 +477,14 @@ def _classify_upstream_error(
             return UpstreamErrorDecision(
                 action="retry_next_key",
                 last_error="Provider rate limited",
-                cooldown_seconds=retry_after or 120,
+                cooldown_seconds=retry_after or GatewayConfigService.get("cooldown_server_error", 120),
                 key_error=detail or f"Provider error: {status_code}",
             )
 
         return UpstreamErrorDecision(
             action="retry_next_key",
             last_error=f"Provider error: {status_code}",
-            cooldown_seconds=60,
+            cooldown_seconds=GatewayConfigService.get("cooldown_timeout", 60),
             key_error=detail or f"Provider error: {status_code}",
             provider_error=detail or f"Provider error: {status_code}",
             mark_provider_failed_on_exhausted=True,
@@ -1398,7 +1398,7 @@ async def _stream_with_failover(
                 await sync_to_async(HealthService.record_model_failure)(
                     str(provider.id), model, "timeout"
                 )
-                await sync_to_async(_key_cooldown)(key, 60)
+                await sync_to_async(_key_cooldown)(key, GatewayConfigService.get("cooldown_timeout", 60))
                 # Try next key
             except Exception as exc:
                 if committed:
@@ -1494,10 +1494,10 @@ async def _dispatch(
             status=404,
         ), request_id)
 
-    max_attempts = GATEWAY.get("max_provider_attempts", 4)
-    max_key_attempts = GATEWAY.get("max_key_attempts_per_provider", 3)
-    timeout = GATEWAY.get("request_timeout", 120)
-    stream_timeout = GATEWAY.get("stream_timeout", 300)
+    max_attempts = GatewayConfigService.get("max_provider_attempts", 4)
+    max_key_attempts = GatewayConfigService.get("max_key_attempts_per_provider", 3)
+    timeout = GatewayConfigService.get("request_timeout", 120)
+    stream_timeout = GatewayConfigService.get("stream_timeout", 300)
     start = time.monotonic()
     client_ip = request.META.get("REMOTE_ADDR", "")
     last_error = "All providers failed"
@@ -1664,7 +1664,7 @@ async def _dispatch(
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
                 logger.warning("Upstream timeout (non-stream): provider=%s url=%s model=%s", provider.name, url, model)
-                await sync_to_async(_key_cooldown)(key, 60)
+                await sync_to_async(_key_cooldown)(key, GatewayConfigService.get("cooldown_timeout", 60))
                 await sync_to_async(_key_error)(key, "timeout")
                 if key_attempt + 1 >= max_key_attempts:
                     await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
@@ -1874,9 +1874,9 @@ async def gemini_generate(request, model: str):
             status=404,
         ), request_id)
 
-    max_attempts = GATEWAY.get("max_provider_attempts", 4)
-    max_key_attempts = GATEWAY.get("max_key_attempts_per_provider", 3)
-    timeout = GATEWAY.get("request_timeout", 120)
+    max_attempts = GatewayConfigService.get("max_provider_attempts", 4)
+    max_key_attempts = GatewayConfigService.get("max_key_attempts_per_provider", 3)
+    timeout = GatewayConfigService.get("request_timeout", 120)
     start = time.monotonic()
     client_ip = request.META.get("REMOTE_ADDR", "")
     last_error = "All providers failed"
