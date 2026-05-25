@@ -18,7 +18,7 @@ function handleLogout() {
   router.replace('/admin/login')
 }
 
-const navItems = [
+const navItems: Array<{ label?: string; labelKey: string; icon: typeof Boxes; to: string }> = [
   { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/providers' },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
   { labelKey: 'layout.nav.business', icon: BriefcaseBusiness, to: '/admin/business' },
