@@ -1,6 +1,10 @@
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
+from django.utils import timezone
 
 from gateway import proxy
 from gateway.services.gateway_config import GatewayConfigService
@@ -65,6 +69,63 @@ def test_load_balance_appends_zero_weight_providers_as_failover():
         ordered = proxy._order_providers_for_request(providers)
 
     assert [provider.name for provider in ordered] == ["Alpha", "Beta", "Zero"]
+
+
+@pytest.mark.django_db
+def test_select_providers_skips_recent_model_failure():
+    from gateway.models import Provider, ProviderModelHealth
+
+    bad = Provider.objects.create(
+        name="Bad",
+        provider_type="openai_compatible",
+        base_url="https://bad.example.invalid",
+        supported_models=["kimi-k2.5"],
+        weight=100,
+    )
+    good = Provider.objects.create(
+        name="Good",
+        provider_type="openai_compatible",
+        base_url="https://good.example.invalid",
+        supported_models=["kimi-k2.5"],
+        weight=50,
+    )
+    ProviderModelHealth.objects.create(
+        provider=bad,
+        model_id="kimi-k2.5",
+        is_healthy=False,
+        last_check_at=timezone.now(),
+        error_message="deployment not found",
+    )
+
+    with patch("gateway.proxy._is_provider_over_quota", return_value=False):
+        providers = proxy._select_providers("kimi-k2.5")
+
+    assert [provider.id for provider in providers] == [good.id]
+
+
+@pytest.mark.django_db
+def test_select_providers_allows_stale_model_failure_after_recovery_window():
+    from gateway.models import Provider, ProviderModelHealth
+
+    stale = Provider.objects.create(
+        name="Stale",
+        provider_type="openai_compatible",
+        base_url="https://stale.example.invalid",
+        supported_models=["kimi-k2.5"],
+        weight=100,
+    )
+    ProviderModelHealth.objects.create(
+        provider=stale,
+        model_id="kimi-k2.5",
+        is_healthy=False,
+        last_check_at=timezone.now() - timedelta(seconds=120),
+        error_message="old failure",
+    )
+
+    with patch("gateway.proxy._is_provider_over_quota", return_value=False):
+        providers = proxy._select_providers("kimi-k2.5")
+
+    assert [provider.id for provider in providers] == [stale.id]
 
 
 def test_protocol_url_uses_legacy_config_urls():

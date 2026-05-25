@@ -17,7 +17,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, timedelta
 from decimal import Decimal
 
 import httpx
@@ -31,7 +31,7 @@ from django.views.decorators.http import require_GET
 
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
-from gateway.models import ApiKey, Provider, ProviderKey, RequestLog
+from gateway.models import ApiKey, Provider, ProviderKey, ProviderModelHealth, RequestLog
 from gateway.services.account_state import AccountStateService
 from gateway.services.auth_state import AuthStateService
 from gateway.services.cost import CostService
@@ -111,6 +111,22 @@ def _is_provider_over_quota(provider: Provider) -> bool:
     return QuotaStateService.is_over_quota(provider)
 
 
+def _recent_model_failure_provider_ids(model: str, recovery_timeout: int) -> set[str]:
+    cutoff = timezone.now() - timedelta(seconds=recovery_timeout)
+    rows = ProviderModelHealth.objects.filter(
+        model_id=model,
+        is_healthy=False,
+        last_check_at__gte=cutoff,
+    ).values_list("provider_id", flat=True)
+    return {str(provider_id) for provider_id in rows}
+
+
+def _provider_error_message(provider: Provider, provider_model: str, error: str) -> str:
+    provider_name = str(getattr(provider, "name", "") or "upstream")
+    model_name = provider_model or "unknown-model"
+    return f"{provider_name}/{model_name}: {error}"
+
+
 def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
     """Verify the bearer / x-api-key token using shared auth state."""
     auth_header = request.headers.get("Authorization", "")
@@ -185,6 +201,9 @@ def _select_providers(model: str) -> list[Provider]:
     candidates = [p for p in candidates if HealthService.should_try_provider(p, recovery_timeout)]
     # Skip providers that have exceeded their daily/monthly spend limits
     candidates = [p for p in candidates if not _is_provider_over_quota(p)]
+    recent_model_failures = _recent_model_failure_provider_ids(model, recovery_timeout)
+    if recent_model_failures:
+        candidates = [p for p in candidates if str(p.id) not in recent_model_failures]
 
     providers = [p for p in candidates if model in (p.supported_models or [])]
 
@@ -1068,24 +1087,24 @@ async def _stream_with_failover(
                             error_body,
                             retry_after=_retry_after_from_headers(dict(resp.headers), 30),
                         )
-                        last_error = decision.last_error
+                        last_error = _provider_error_message(provider, provider_model, decision.last_error)
                         if decision.cooldown_seconds > 0:
                             await sync_to_async(_key_cooldown)(key, decision.cooldown_seconds)
                         if decision.key_error:
                             await sync_to_async(_key_error)(key, decision.key_error)
                         if decision.mark_provider_failed:
                             await sync_to_async(HealthService.record_failure)(
-                                str(provider.id), decision.provider_error or decision.last_error
+                                str(provider.id), decision.provider_error or last_error
                             )
                             await sync_to_async(HealthService.record_model_failure)(
-                                str(provider.id), model, decision.provider_error or decision.last_error
+                                str(provider.id), model, decision.provider_error or last_error
                             )
                         if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
                             await sync_to_async(HealthService.record_failure)(
-                                str(provider.id), decision.provider_error or decision.last_error
+                                str(provider.id), decision.provider_error or last_error
                             )
                             await sync_to_async(HealthService.record_model_failure)(
-                                str(provider.id), model, decision.provider_error or decision.last_error
+                                str(provider.id), model, decision.provider_error or last_error
                             )
                             break
                         if decision.action == "skip_provider":
