@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -140,7 +141,53 @@ def test_sse_event_has_data_detects_payload_field():
     ) is True
 
 
-def test_prepare_upstream_body_disables_qianfan_deepseek_thinking():
+def test_rewrite_anthropic_sse_for_claude_code_drops_thinking_and_reindexes():
+    state = {}
+
+    assert proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: message_start",
+            'data: {"type":"message_start","message":{"content":[]}}',
+        ],
+        state,
+    ) is not None
+    assert proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}',
+        ],
+        state,
+    ) is None
+    assert proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_delta",
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hidden"}}',
+        ],
+        state,
+    ) is None
+
+    text_start = proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}',
+        ],
+        state,
+    )
+    tool_start = proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"Glob","input":{}}}',
+        ],
+        state,
+    )
+
+    text_payload = json.loads(text_start[1][5:].strip())
+    tool_payload = json.loads(tool_start[1][5:].strip())
+    assert text_payload["index"] == 0
+    assert tool_payload["index"] == 1
+
+
+def test_prepare_upstream_body_disables_qianfan_thinking_for_all_models():
     provider = SimpleNamespace(
         name="百度千帆",
         base_url="",
@@ -154,10 +201,10 @@ def test_prepare_upstream_body_disables_qianfan_deepseek_thinking():
         provider,
         "https://qianfan.baidubce.com/anthropic/coding/v1/messages",
         "anthropic",
-        "deepseek-v4-flash",
+        "kimi-k2.5",
     )
 
-    assert send_body["model"] == "deepseek-v4-flash"
+    assert send_body["model"] == "kimi-k2.5"
     assert send_body["thinking"] == {"type": "disabled"}
 
 

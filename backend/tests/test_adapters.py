@@ -148,6 +148,20 @@ class TestStreamFromOpenAI:
         assert "max_tokens" in joined
 
     @pytest.mark.asyncio
+    async def test_tool_calls_start_tool_use_block(self):
+        lines = [
+            'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"Glob","arguments":"{\\"pattern\\":"}}]},"finish_reason":null}]}',
+            'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"*.py\\"}"}}]},"finish_reason":null}]}',
+            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+        ]
+        events = await self._collect(lines)
+        joined = "".join(events)
+        assert '"type": "tool_use"' in joined
+        assert '"name": "Glob"' in joined
+        assert '"type": "input_json_delta"' in joined
+        assert '"stop_reason": "tool_use"' in joined
+
+    @pytest.mark.asyncio
     async def test_empty_stream_no_crash(self):
         events = await self._collect([])
         # Empty input: no events should be emitted (never started)

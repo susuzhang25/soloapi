@@ -636,7 +636,6 @@ def _should_disable_qianfan_thinking(
 ) -> bool:
     return (
         protocol == "anthropic"
-        and "deepseek" in (model or "").lower()
         and _provider_looks_like_qianfan(provider, url)
     )
 
@@ -651,8 +650,9 @@ def _prepare_upstream_body(
     send_body = {**body, "model": model}
     if _should_disable_qianfan_thinking(provider, url, protocol, model):
         # Qianfan's Anthropic-compatible coding endpoint may auto-inject
-        # extended thinking for DeepSeek models; Claude Code only needs the
-        # final answer and pays a large latency/token penalty for the block.
+        # extended thinking blocks before tool_use. Claude Code expects the
+        # tool block to be actionable, and these extra blocks can be rendered
+        # as assistant text by non-Claude upstreams.
         send_body["thinking"] = {"type": "disabled"}
     return send_body
 
@@ -820,6 +820,63 @@ def _encode_sse_event(lines: list[str]) -> bytes:
 def _sse_event_has_data(lines: list[str]) -> bool:
     """Claude Code expects named SSE events to include a data field."""
     return any(line.startswith("data:") for line in lines)
+
+
+def _rewrite_anthropic_sse_for_claude_code(
+    lines: list[str],
+    state: dict,
+) -> list[str] | None:
+    """Drop provider-injected thinking blocks and keep Anthropic indexes valid."""
+    data_pos = next((i for i, line in enumerate(lines) if line.startswith("data:")), None)
+    if data_pos is None:
+        return lines
+
+    payload = lines[data_pos][5:].strip()
+    if not payload or payload == "[DONE]":
+        return lines
+
+    try:
+        obj = json.loads(payload)
+    except json.JSONDecodeError:
+        return lines
+
+    event_type = obj.get("type")
+    if event_type == "message_start":
+        state["index_map"] = {}
+        state["skipped_indexes"] = set()
+        state["next_index"] = 0
+        return lines
+
+    index = obj.get("index")
+    if index is None:
+        return lines
+
+    index_map = state.setdefault("index_map", {})
+    skipped_indexes = state.setdefault("skipped_indexes", set())
+
+    if event_type == "content_block_start":
+        content_block = obj.get("content_block") or {}
+        if content_block.get("type") == "thinking":
+            skipped_indexes.add(index)
+            return None
+        if index not in index_map:
+            next_index = state.get("next_index", 0)
+            index_map[index] = next_index
+            state["next_index"] = next_index + 1
+        obj["index"] = index_map[index]
+    elif event_type in {"content_block_delta", "content_block_stop"}:
+        if index in skipped_indexes:
+            return None
+        if index in index_map:
+            obj["index"] = index_map[index]
+        else:
+            return lines
+    else:
+        return lines
+
+    rewritten = list(lines)
+    rewritten[data_pos] = f"data: {json.dumps(obj, ensure_ascii=False)}"
+    return rewritten
 
 
 def _valid_uuid(value) -> str:
@@ -1191,6 +1248,13 @@ async def _stream_with_failover(
                                     success_recorded = True
                         else:
                             event_lines: list[str] = []
+                            rewrite_anthropic_for_claude = (
+                                client_protocol == "anthropic"
+                                and effective_protocol == "anthropic"
+                                and app_type == "claude-code"
+                                and _provider_looks_like_qianfan(provider, url)
+                            )
+                            rewrite_state: dict = {}
                             async for line in resp.aiter_lines():
                                 if line:
                                     line = _normalize_sse_line(line)
@@ -1206,6 +1270,13 @@ async def _stream_with_failover(
                                 if not _sse_event_has_data(event_lines):
                                     continue
 
+                                if rewrite_anthropic_for_claude:
+                                    event_lines = _rewrite_anthropic_sse_for_claude_code(
+                                        event_lines, rewrite_state
+                                    )
+                                    if not event_lines:
+                                        continue
+
                                 yield _encode_sse_event(event_lines)
                                 event_lines = []
                                 if not success_recorded:
@@ -1220,16 +1291,21 @@ async def _stream_with_failover(
 
                             if event_lines:
                                 if _sse_event_has_data(event_lines):
-                                    yield _encode_sse_event(event_lines)
-                                    if not success_recorded:
-                                        await sync_to_async(_key_success)(key)
-                                        await sync_to_async(HealthService.record_success)(
-                                            str(provider.id), first_token_ms
+                                    if rewrite_anthropic_for_claude:
+                                        event_lines = _rewrite_anthropic_sse_for_claude_code(
+                                            event_lines, rewrite_state
                                         )
-                                        await sync_to_async(HealthService.record_model_success)(
-                                            str(provider.id), model, first_token_ms
-                                        )
-                                        success_recorded = True
+                                    if event_lines:
+                                        yield _encode_sse_event(event_lines)
+                                        if not success_recorded:
+                                            await sync_to_async(_key_success)(key)
+                                            await sync_to_async(HealthService.record_success)(
+                                                str(provider.id), first_token_ms
+                                            )
+                                            await sync_to_async(HealthService.record_model_success)(
+                                                str(provider.id), model, first_token_ms
+                                            )
+                                            success_recorded = True
                     except Exception as exc:
                         stream_ok = False
                         stream_error = str(exc)[:200]
