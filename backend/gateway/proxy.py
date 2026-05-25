@@ -668,7 +668,7 @@ def _detect_client_app(request, fallback: str) -> str:
     anthropic_beta = _client_header(request, "anthropic-beta").lower()
 
     for app_name, markers in (
-        ("claude-code", ("claude-code", "sdk-cli")),
+        ("claude-code", ("claude-code", "claude-cli", "sdk-cli")),
         ("claude-desktop", ("claude-desktop", "claude desktop")),
         ("cline", ("cline",)),
         ("roo", ("roo", "roo-code")),
@@ -1020,6 +1020,13 @@ async def _stream_with_failover(
                     # ── Pre-first-byte validation ──────────────────────
                     if resp.status_code >= 400:
                         error_body = await resp.aread()
+                        logger.warning(
+                            "Upstream error: provider=%s url=%s status=%s body=%s",
+                            provider.name,
+                            url,
+                            resp.status_code,
+                            error_body[:500] if error_body else "",
+                        )
                         decision = _classify_upstream_error(
                             resp.status_code,
                             error_body,
@@ -1197,6 +1204,7 @@ async def _stream_with_failover(
 
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
+                logger.warning("Upstream timeout: provider=%s url=%s model=%s", provider.name, url, model)
                 await sync_to_async(HealthService.record_failure)(str(provider.id), "timeout")
                 await sync_to_async(HealthService.record_model_failure)(
                     str(provider.id), model, "timeout"
@@ -1208,6 +1216,13 @@ async def _stream_with_failover(
                     # Stream died after first byte was sent – nothing more to do
                     return
                 last_error = str(exc)[:200]
+                logger.error(
+                    "Upstream connection error: provider=%s url=%s model=%s error=%s",
+                    provider.name,
+                    url,
+                    model,
+                    last_error,
+                )
                 await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)
                 await sync_to_async(HealthService.record_model_failure)(
                     str(provider.id), model, last_error
@@ -1365,6 +1380,13 @@ async def _dispatch(
                 upstream_ms = int((time.monotonic() - upstream_started) * 1000)
 
                 if status_code >= 400:
+                    logger.warning(
+                        "Upstream error (non-stream): provider=%s url=%s status=%s body=%s",
+                        provider.name,
+                        url,
+                        status_code,
+                        str(resp_data)[:500],
+                    )
                     decision = _classify_upstream_error(
                         status_code,
                         resp_data,
@@ -1446,6 +1468,7 @@ async def _dispatch(
 
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
+                logger.warning("Upstream timeout (non-stream): provider=%s url=%s model=%s", provider.name, url, model)
                 await sync_to_async(_key_cooldown)(key, 60)
                 await sync_to_async(_key_error)(key, "timeout")
                 if key_attempt + 1 >= max_key_attempts:
@@ -1457,6 +1480,13 @@ async def _dispatch(
                 continue
             except Exception as exc:
                 last_error = str(exc)[:200]
+                logger.error(
+                    "Upstream connection error (non-stream): provider=%s url=%s model=%s error=%s",
+                    provider.name,
+                    url,
+                    model,
+                    last_error,
+                )
                 await sync_to_async(_key_error)(key, last_error)
                 if key_attempt + 1 >= max_key_attempts:
                     await sync_to_async(HealthService.record_failure)(str(provider.id), last_error)

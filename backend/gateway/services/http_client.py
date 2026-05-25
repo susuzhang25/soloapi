@@ -39,7 +39,7 @@ def get_async_client(*, protocol: str, timeout: int, streaming: bool = False) ->
             timeout_config = CLIENT_PROFILES[profile](timeout, connect_timeout)
             client = httpx.AsyncClient(
                 timeout=timeout_config,
-                http2=True,
+                http2=False,
                 limits=_limits(),
             )
             _clients[key] = client
