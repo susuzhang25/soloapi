@@ -24,7 +24,7 @@ jobs:
             export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
             DEPLOY_DIR="/opt/soloapi-staging"
-            BACKUP_DIR="/opt/soloapi-staging-backups"
+            BACKUP_DIR="$DEPLOY_DIR/backups"
             TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 
             if [ ! -d "$DEPLOY_DIR/.git" ]; then
