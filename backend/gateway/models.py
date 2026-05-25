@@ -485,6 +485,10 @@ class RequestLog(models.Model):
         ordering = ["-created_at"]
         verbose_name = "请求日志"
         verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["api_key_id", "created_at"], name="rl_api_key_created_idx"),
+            models.Index(fields=["created_at"], name="rl_created_at_idx"),
+        ]
 
     def __str__(self):
         return self.request_id

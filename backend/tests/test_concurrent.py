@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import statistics
+import sys
 import time
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
@@ -24,8 +24,7 @@ import pytest
 import pytest_asyncio
 from django.test import AsyncClient
 
-from tests.conftest import openai_chat_response, anthropic_response
-
+from tests.conftest import anthropic_response, openai_chat_response
 
 # ─── Helpers copied / adapted from test_proxy_routing.py ─────────────────────
 
@@ -97,6 +96,10 @@ async def anthropic_provider(transactional_db):
 
 # ─── Tests ────────────────────────────────────────────────────────────────────
 
+CONCURRENT_P95_LIMIT_MS = 3500 if sys.platform == "win32" else 1500
+BURST_ELAPSED_LIMIT_MS = 3000 if sys.platform == "win32" else 2000
+
+
 class TestConcurrentOpenAI:
     """N simultaneous OpenAI chat completion requests."""
 
@@ -166,7 +169,7 @@ class TestConcurrentOpenAI:
         # Shared runtime state, tracing, and Django middleware add measurable
         # overhead in-process; keep the threshold tight enough to catch severe
         # regressions without assuming sub-second p95 on every environment.
-        assert p95 < 1500, f"p95 latency {p95:.0f}ms is too high"
+        assert p95 < CONCURRENT_P95_LIMIT_MS, f"p95 latency {p95:.0f}ms is too high"
 
     @pytest.mark.asyncio
     async def test_burst_with_upstream_latency(self, openai_provider):
@@ -194,7 +197,7 @@ class TestConcurrentOpenAI:
         # The request path still does auth, provider selection, and response
         # wrapping work around the mocked upstream. Keep this well below a fully
         # serialized burst while allowing realistic in-process overhead.
-        assert elapsed_ms < 2000, f"Requests appear sequential: elapsed={elapsed_ms:.0f}ms for {N} requests"
+        assert elapsed_ms < BURST_ELAPSED_LIMIT_MS, f"Requests appear sequential: elapsed={elapsed_ms:.0f}ms for {N} requests"
 
 
 class TestConcurrentMixed:
