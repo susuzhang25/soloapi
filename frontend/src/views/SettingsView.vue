@@ -8,11 +8,13 @@ import {
   LoaderCircle,
   RefreshCw,
   RotateCcw,
+  Settings2,
   Trash2,
   Upload,
   Link,
   Eye,
   EyeOff,
+  Save,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -21,6 +23,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Switch } from '@/components/ui/switch'
+import { Label } from '@/components/ui/label'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import {
   Table,
@@ -47,14 +51,21 @@ import {
   uploadDatabaseBackup,
   downloadCurrentDatabase,
   downloadBackup,
+  getGatewaySettings,
+  updateGatewaySettings,
   type BackupStatus,
   type BackupRecord,
+  type GatewaySettings,
 } from '@/lib/settings-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 
+// ── Tab state ─────────────────────────────────────────────────────────────────
+const activeTab = ref<'backup' | 'gateway'>('backup')
+
+// ── Backup state ──────────────────────────────────────────────────────────────
 const status = ref<BackupStatus | null>(null)
 const backups = ref<BackupRecord[]>([])
 const isLoading = ref(false)
@@ -66,7 +77,6 @@ const downloadingFilename = ref<string | null>(null)
 const uploadInput = ref<HTMLInputElement | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
-// ── Confirm dialogs ───────────────────────────────────────────────────────────
 const restoreTarget = ref<string | null>(null)
 const isRestoring = ref(false)
 
@@ -174,7 +184,6 @@ async function handleUploadChange(event: Event) {
 
 async function handleFrequencyChange(val: unknown) {
   if (typeof val !== 'string') return
-
   feedback.value = null
   try {
     await setBackupFrequency(connection.value, val)
@@ -264,6 +273,47 @@ async function testConnection() {
     isTesting.value = false
   }
 }
+
+// ── Gateway settings state ────────────────────────────────────────────────────
+const gwSettings = ref<GatewaySettings | null>(null)
+const gwLoading = ref(false)
+const gwSaving = ref(false)
+const gwFieldsUpdated = ref<string[]>([])
+
+async function fetchGwSettings() {
+  gwLoading.value = true
+  try {
+    gwSettings.value = await getGatewaySettings(connection.value)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    gwLoading.value = false
+  }
+}
+
+async function saveGwSettings() {
+  if (!gwSettings.value) return
+  gwSaving.value = true
+  feedback.value = null
+  try {
+    const result = await updateGatewaySettings(connection.value, gwSettings.value)
+    gwFieldsUpdated.value = result.fields_updated
+    setFeedback('success', t('settings.gatewaySaved'))
+    setTimeout(() => gwFieldsUpdated.value = [], 3000)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    gwSaving.value = false
+  }
+}
+
+// Load gateway settings when tab is activated
+function onTabChange(tab: 'backup' | 'gateway') {
+  activeTab.value = tab
+  if (tab === 'gateway' && !gwSettings.value) {
+    fetchGwSettings()
+  }
+}
 </script>
 
 <template>
@@ -273,77 +323,29 @@ async function testConnection() {
       <p class="mt-0.5 text-sm text-muted-foreground">{{ t('settings.description') }}</p>
     </div>
 
-    <!-- Connection config card -->
-    <Card class="border-border/60 shadow-sm">
-      <CardHeader>
-        <div class="flex items-center gap-2">
-          <Link class="size-4 text-muted-foreground" />
-          <CardTitle class="text-base font-medium">{{ t('settings.connectionTitle') }}</CardTitle>
-        </div>
-        <p class="text-sm text-muted-foreground">{{ t('settings.connectionDescription') }}</p>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <!-- Backend URL -->
-        <div class="space-y-1.5">
-          <label class="text-sm font-medium">{{ t('settings.backendUrl') }}</label>
-          <div class="flex gap-2">
-            <Input
-              v-model="pendingBaseUrl"
-              class="flex-1"
-              :placeholder="t('settings.backendUrlPlaceholder')"
-              @keydown.enter="saveBaseUrl"
-            />
-            <Button variant="outline" size="sm" @click="saveBaseUrl">
-              {{ t('common.saveChanges') }}
-            </Button>
-            <Button
-              variant="outline" size="sm"
-              :disabled="isTesting"
-              @click="testConnection"
-            >
-              <LoaderCircle v-if="isTesting" class="mr-1.5 size-3.5 animate-spin" />
-              {{ isTesting ? t('settings.testingConnection') : t('settings.testConnection') }}
-            </Button>
-          </div>
-          <p class="text-xs text-muted-foreground">{{ t('settings.backendUrlHelp') }}</p>
-          <div
-            v-if="testResult"
-            :class="[
-              'mt-1 flex items-center gap-1.5 text-xs',
-              testResult.ok ? 'text-emerald-600' : 'text-rose-600',
-            ]"
-          >
-            <CheckCircle2 v-if="testResult.ok" class="size-3.5" />
-            <AlertTriangle v-else class="size-3.5" />
-            {{ testResult.msg }}
-          </div>
-        </div>
-
-        <!-- Current token (read-only) -->
-        <div class="space-y-1.5">
-          <label class="text-sm font-medium">{{ t('settings.adminToken') }}</label>
-          <div class="flex items-center gap-2">
-            <div
-              class="flex-1 truncate rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground"
-            >
-              <template v-if="adminToken">
-                {{ showToken ? adminToken : adminToken.slice(0, 8) + '••••••••••••••••••••' }}
-              </template>
-              <span v-else class="text-slate-400">{{ t('settings.noToken') }}</span>
-            </div>
-            <Button
-              v-if="adminToken"
-              variant="ghost" size="sm"
-              class="shrink-0"
-              @click="showToken = !showToken"
-            >
-              <Eye v-if="!showToken" class="size-4" />
-              <EyeOff v-else class="size-4" />
-            </Button>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <!-- Tab switcher -->
+    <div class="flex gap-1 rounded-lg bg-slate-100 p-1 w-fit">
+      <button
+        :class="[
+          'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
+          activeTab === 'backup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+        ]"
+        @click="onTabChange('backup')"
+      >
+        <Database class="inline size-3.5 mr-1.5" />
+        {{ t('settings.backupTitle') }}
+      </button>
+      <button
+        :class="[
+          'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
+          activeTab === 'gateway' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+        ]"
+        @click="onTabChange('gateway')"
+      >
+        <Settings2 class="inline size-3.5 mr-1.5" />
+        {{ t('settings.gatewayTitle') }}
+      </button>
+    </div>
 
     <!-- Feedback -->
     <div
@@ -360,156 +362,296 @@ async function testConnection() {
       <span>{{ feedback.message }}</span>
     </div>
 
-    <!-- Backup settings -->
-    <Card class="border-border/60 shadow-sm">
-      <CardHeader>
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle class="text-base font-medium">{{ t('settings.backupTitle') }}</CardTitle>
-            <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.backupDescription') }}</p>
-          </div>
+    <!-- ─── Backup tab ─────────────────────────────────────────────────────── -->
+    <template v-if="activeTab === 'backup'">
+      <!-- Connection config card -->
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader>
           <div class="flex items-center gap-2">
+            <Link class="size-4 text-muted-foreground" />
+            <CardTitle class="text-base font-medium">{{ t('settings.connectionTitle') }}</CardTitle>
+          </div>
+          <p class="text-sm text-muted-foreground">{{ t('settings.connectionDescription') }}</p>
+        </CardHeader>
+        <CardContent class="space-y-4">
+          <div class="space-y-1.5">
+            <label class="text-sm font-medium">{{ t('settings.backendUrl') }}</label>
+            <div class="flex gap-2">
+              <Input v-model="pendingBaseUrl" class="flex-1" :placeholder="t('settings.backendUrlPlaceholder')" @keydown.enter="saveBaseUrl" />
+              <Button variant="outline" size="sm" @click="saveBaseUrl">{{ t('common.saveChanges') }}</Button>
+              <Button variant="outline" size="sm" :disabled="isTesting" @click="testConnection">
+                <LoaderCircle v-if="isTesting" class="mr-1.5 size-3.5 animate-spin" />
+                {{ isTesting ? t('settings.testingConnection') : t('settings.testConnection') }}
+              </Button>
+            </div>
+            <div v-if="testResult" :class="['mt-1 flex items-center gap-1.5 text-xs', testResult.ok ? 'text-emerald-600' : 'text-rose-600']">
+              <CheckCircle2 v-if="testResult.ok" class="size-3.5" />
+              <AlertTriangle v-else class="size-3.5" />
+              {{ testResult.msg }}
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-sm font-medium">{{ t('settings.adminToken') }}</label>
+            <div class="flex items-center gap-2">
+              <div class="flex-1 truncate rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
+                <template v-if="adminToken">{{ showToken ? adminToken : adminToken.slice(0, 8) + '••••••••••••••••••••' }}</template>
+                <span v-else class="text-slate-400">{{ t('settings.noToken') }}</span>
+              </div>
+              <Button v-if="adminToken" variant="ghost" size="sm" class="shrink-0" @click="showToken = !showToken">
+                <Eye v-if="!showToken" class="size-4" />
+                <EyeOff v-else class="size-4" />
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <!-- Backup settings -->
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader>
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle class="text-base font-medium">{{ t('settings.backupTitle') }}</CardTitle>
+              <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.backupDescription') }}</p>
+            </div>
             <Button variant="outline" size="sm" @click="fetchAll">
-              <RefreshCw class="mr-2 size-4" />
-              {{ t('common.refresh') }}
+              <RefreshCw class="mr-2 size-4" />{{ t('common.refresh') }}
             </Button>
           </div>
-        </div>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <!-- Status row -->
-        <div class="flex flex-wrap items-center gap-6">
-          <div class="flex items-center gap-2">
-            <span class="text-sm text-muted-foreground">{{ t('settings.frequency') }}</span>
-            <Select
-              :model-value="status?.frequency || 'weekly'"
-              @update:model-value="handleFrequencyChange"
-            >
-              <SelectTrigger class="w-32">
-                <SelectValue />
-              </SelectTrigger>
+        </CardHeader>
+        <CardContent class="space-y-4">
+          <div class="flex flex-wrap items-center gap-6">
+            <div class="flex items-center gap-2">
+              <span class="text-sm text-muted-foreground">{{ t('settings.frequency') }}</span>
+              <Select :model-value="status?.frequency || 'weekly'" @update:model-value="handleFrequencyChange">
+                <SelectTrigger class="w-32"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="opt in frequencyOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="flex items-center gap-2 text-sm">
+              <span class="text-muted-foreground">{{ t('settings.status') }}</span>
+              <Badge :variant="status?.running ? 'default' : 'secondary'">{{ status?.running ? t('settings.running') : t('settings.stopped') }}</Badge>
+            </div>
+            <div class="text-sm"><span class="text-muted-foreground">{{ t('settings.lastBackup') }}: </span><span class="font-medium">{{ formatTime(status?.last_backup_at) }}</span></div>
+            <div class="text-sm"><span class="text-muted-foreground">{{ t('settings.nextBackup') }}: </span><span class="font-medium">{{ formatTime(status?.next_backup_at) }}</span></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button :disabled="isBackingUp" @click="handleBackupNow"><Database class="mr-2 size-4" /><LoaderCircle v-if="isBackingUp" class="mr-2 size-4 animate-spin" />{{ t('settings.backupNow') }}</Button>
+            <Button variant="outline" :disabled="isDownloadingCurrent" @click="handleDownloadCurrent"><LoaderCircle v-if="isDownloadingCurrent" class="mr-2 size-4 animate-spin" /><Download v-else class="mr-2 size-4" />{{ t('settings.downloadDatabase') }}</Button>
+            <Button variant="outline" :disabled="isUploading" @click="uploadInput?.click()"><LoaderCircle v-if="isUploading" class="mr-2 size-4 animate-spin" /><Upload v-else class="mr-2 size-4" />{{ t('settings.uploadDatabase') }}</Button>
+            <input ref="uploadInput" class="hidden" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream" @change="handleUploadChange" />
+          </div>
+        </CardContent>
+      </Card>
+
+      <!-- Backup list -->
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader><CardTitle class="text-base font-medium">{{ t('settings.backupList') }}</CardTitle></CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{{ t('settings.filename') }}</TableHead>
+                <TableHead>{{ t('settings.size') }}</TableHead>
+                <TableHead>{{ t('common.createdAt') }}</TableHead>
+                <TableHead>{{ t('common.actions') }}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="b in backups" :key="b.filename">
+                <TableCell class="font-mono text-sm">{{ b.filename }}</TableCell>
+                <TableCell class="text-sm">{{ formatSize(b.size_bytes) }}</TableCell>
+                <TableCell class="text-sm text-muted-foreground">{{ formatTime(b.created_at) }}</TableCell>
+                <TableCell>
+                  <div class="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" :disabled="downloadingFilename === b.filename || restoringFilename === b.filename" @click="handleDownloadBackup(b.filename)"><LoaderCircle v-if="downloadingFilename === b.filename" class="size-4 animate-spin" /><Download v-else class="size-4" /></Button>
+                    <Button variant="ghost" size="sm" :disabled="restoringFilename === b.filename" @click="handleRestore(b.filename)"><LoaderCircle v-if="restoringFilename === b.filename" class="size-4 animate-spin" /><RotateCcw v-else class="size-4" /><span class="ml-1">{{ t('settings.restore') }}</span></Button>
+                    <Button variant="ghost" size="sm" class="text-rose-600" :disabled="restoringFilename === b.filename" @click="handleDelete(b.filename)"><Trash2 class="size-4" /></Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!isLoading && !backups.length"><TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground">{{ t('settings.noBackups') }}</TableCell></TableRow>
+              <TableRow v-if="isLoading"><TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground"><LoaderCircle class="mr-2 inline size-4 animate-spin" />{{ t('common.loading') }}</TableCell></TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </template>
+
+    <!-- ─── Gateway settings tab ────────────────────────────────────────────── -->
+    <template v-if="activeTab === 'gateway'">
+      <div v-if="gwLoading" class="py-20 text-center text-sm text-muted-foreground">
+        <LoaderCircle class="mr-2 inline size-5 animate-spin" />{{ t('common.loading') }}
+      </div>
+
+      <div v-else-if="gwSettings" class="space-y-5">
+        <!-- Thinking control -->
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <CardTitle class="text-base font-medium">{{ t('settings.thinkingControl') }}</CardTitle>
+            <p class="text-sm text-muted-foreground">{{ t('settings.thinkingDescription') }}</p>
+          </CardHeader>
+          <CardContent>
+            <Select v-model="gwSettings.thinking_mode">
+              <SelectTrigger class="w-56"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem v-for="opt in frequencyOptions" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </SelectItem>
+                <SelectItem value="force_disable">{{ t('settings.thinkingForceDisable') }}</SelectItem>
+                <SelectItem value="force_enable">{{ t('settings.thinkingForceEnable') }}</SelectItem>
+                <SelectItem value="user_choice">{{ t('settings.thinkingUserChoice') }}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </CardContent>
+        </Card>
 
-          <div class="flex items-center gap-2 text-sm">
-            <span class="text-muted-foreground">{{ t('settings.status') }}</span>
-            <Badge :variant="status?.running ? 'default' : 'secondary'">
-              {{ status?.running ? t('settings.running') : t('settings.stopped') }}
-            </Badge>
-          </div>
+        <!-- Request scheduling -->
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <CardTitle class="text-base font-medium">{{ t('settings.requestScheduling') }}</CardTitle>
+            <p class="text-sm text-muted-foreground">{{ t('settings.requestSchedulingDescription') }}</p>
+          </CardHeader>
+          <CardContent class="grid gap-4 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label>{{ t('settings.providerSelection') }}</Label>
+              <Select v-model="gwSettings.provider_selection_mode">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="load_balance">{{ t('settings.loadBalance') }}</SelectItem>
+                  <SelectItem value="speed_priority">{{ t('settings.speedPriority') }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.maxProviderAttempts') }}</Label>
+              <Input v-model.number="gwSettings.max_provider_attempts" type="number" min="1" max="10" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.maxKeyAttempts') }}</Label>
+              <Input v-model.number="gwSettings.max_key_attempts_per_provider" type="number" min="1" max="10" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.providerCacheTtl') }}</Label>
+              <Input v-model.number="gwSettings.provider_cache_ttl" type="number" min="5" max="600" />
+            </div>
+            <div class="flex items-center gap-3">
+              <Switch :checked="gwSettings.provider_cache_enabled" @update:checked="gwSettings.provider_cache_enabled = $event" />
+              <Label>{{ t('settings.providerCacheEnabled') }}</Label>
+            </div>
+            <div class="flex items-center gap-3">
+              <Switch :checked="gwSettings.failover_enabled" @update:checked="gwSettings.failover_enabled = $event" />
+              <Label>{{ t('settings.failoverEnabled') }}</Label>
+            </div>
+          </CardContent>
+        </Card>
 
-          <div class="text-sm">
-            <span class="text-muted-foreground">{{ t('settings.lastBackup') }}: </span>
-            <span class="font-medium">{{ formatTime(status?.last_backup_at) }}</span>
-          </div>
+        <!-- Timeout settings -->
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <CardTitle class="text-base font-medium">{{ t('settings.timeoutSettings') }}</CardTitle>
+          </CardHeader>
+          <CardContent class="grid gap-4 sm:grid-cols-3">
+            <div class="space-y-2">
+              <Label>{{ t('settings.requestTimeout') }} (s)</Label>
+              <Input v-model.number="gwSettings.request_timeout" type="number" min="10" max="600" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.streamTimeout') }} (s)</Label>
+              <Input v-model.number="gwSettings.stream_timeout" type="number" min="10" max="3600" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.connectTimeout') }} (s)</Label>
+              <Input v-model.number="gwSettings.upstream_connect_timeout" type="number" min="1" max="60" />
+            </div>
+          </CardContent>
+        </Card>
 
-          <div class="text-sm">
-            <span class="text-muted-foreground">{{ t('settings.nextBackup') }}: </span>
-            <span class="font-medium">{{ formatTime(status?.next_backup_at) }}</span>
-          </div>
+        <!-- Circuit breaker -->
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <CardTitle class="text-base font-medium">{{ t('settings.circuitBreakerTitle') }}</CardTitle>
+          </CardHeader>
+          <CardContent class="grid gap-4 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label>{{ t('settings.cbFailureThreshold') }}</Label>
+              <Input v-model.number="gwSettings.cb_failure_threshold" type="number" min="1" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.cbRecoveryTimeout') }} (s)</Label>
+              <Input v-model.number="gwSettings.cb_recovery_timeout" type="number" min="10" />
+            </div>
+          </CardContent>
+          <CardHeader class="pt-0"><CardTitle class="text-sm font-medium">{{ t('settings.cooldownTitle') }}</CardTitle></CardHeader>
+          <CardContent class="grid gap-4 sm:grid-cols-3">
+            <div class="space-y-2"><Label>{{ t('settings.cooldownAuth') }} (s)</Label><Input v-model.number="gwSettings.cooldown_auth_error" type="number" min="0" /></div>
+            <div class="space-y-2"><Label>{{ t('settings.cooldownRateLimit') }} (s)</Label><Input v-model.number="gwSettings.cooldown_rate_limit" type="number" min="0" /></div>
+            <div class="space-y-2"><Label>{{ t('settings.cooldownServer') }} (s)</Label><Input v-model.number="gwSettings.cooldown_server_error" type="number" min="0" /></div>
+            <div class="space-y-2"><Label>{{ t('settings.cooldownQuota') }} (s)</Label><Input v-model.number="gwSettings.cooldown_quota_exhausted" type="number" min="0" /></div>
+            <div class="space-y-2"><Label>{{ t('settings.cooldownTimeout') }} (s)</Label><Input v-model.number="gwSettings.cooldown_timeout" type="number" min="0" /></div>
+          </CardContent>
+        </Card>
+
+        <!-- Token optimization -->
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <CardTitle class="text-base font-medium">{{ t('settings.tokenOptimization') }}</CardTitle>
+          </CardHeader>
+          <CardContent class="grid gap-4 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label>{{ t('settings.maxTokensCap') }}</Label>
+              <Input v-model.number="gwSettings.max_tokens_cap" type="number" min="256" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.defaultMaxTokens') }}</Label>
+              <Input v-model.number="gwSettings.default_max_tokens" type="number" min="128" />
+            </div>
+            <div class="flex items-center gap-3">
+              <Switch :checked="gwSettings.prompt_caching_enabled" @update:checked="gwSettings.prompt_caching_enabled = $event" />
+              <Label>{{ t('settings.promptCachingEnabled') }}</Label>
+            </div>
+          </CardContent>
+        </Card>
+
+        <!-- Logging -->
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader><CardTitle class="text-base font-medium">{{ t('settings.logSettings') }}</CardTitle></CardHeader>
+          <CardContent class="grid gap-4 sm:grid-cols-3">
+            <div class="space-y-2">
+              <Label>{{ t('settings.logLevel') }}</Label>
+              <Select v-model="gwSettings.log_level">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="DEBUG">DEBUG</SelectItem>
+                  <SelectItem value="INFO">INFO</SelectItem>
+                  <SelectItem value="WARNING">WARNING</SelectItem>
+                  <SelectItem value="ERROR">ERROR</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="flex items-center gap-3">
+              <Switch :checked="gwSettings.request_trace_enabled" @update:checked="gwSettings.request_trace_enabled = $event" />
+              <Label>{{ t('settings.requestTraceEnabled') }}</Label>
+            </div>
+            <div class="flex items-center gap-3">
+              <Switch :checked="gwSettings.log_request_body" @update:checked="gwSettings.log_request_body = $event" />
+              <Label>{{ t('settings.logRequestBody') }}</Label>
+            </div>
+          </CardContent>
+        </Card>
+
+        <!-- Save button -->
+        <div class="flex items-center gap-3">
+          <Button :disabled="gwSaving" @click="saveGwSettings">
+            <LoaderCircle v-if="gwSaving" class="mr-2 size-4 animate-spin" />
+            <Save v-else class="mr-2 size-4" />
+            {{ t('common.saveChanges') }}
+          </Button>
+          <span v-if="gwFieldsUpdated.length" class="text-xs text-emerald-600">
+            {{ t('settings.gatewaySavedDetails', { count: gwFieldsUpdated.length }) }}
+          </span>
         </div>
-
-        <!-- Backup now button -->
-        <div class="flex flex-wrap items-center gap-2">
-          <Button :disabled="isBackingUp" @click="handleBackupNow">
-            <Database class="mr-2 size-4" />
-            <LoaderCircle v-if="isBackingUp" class="mr-2 size-4 animate-spin" />
-            {{ t('settings.backupNow') }}
-          </Button>
-          <Button variant="outline" :disabled="isDownloadingCurrent" @click="handleDownloadCurrent">
-            <LoaderCircle v-if="isDownloadingCurrent" class="mr-2 size-4 animate-spin" />
-            <Download v-else class="mr-2 size-4" />
-            {{ t('settings.downloadDatabase') }}
-          </Button>
-          <Button variant="outline" :disabled="isUploading" @click="uploadInput?.click()">
-            <LoaderCircle v-if="isUploading" class="mr-2 size-4 animate-spin" />
-            <Upload v-else class="mr-2 size-4" />
-            {{ t('settings.uploadDatabase') }}
-          </Button>
-          <input
-            ref="uploadInput"
-            class="hidden"
-            type="file"
-            accept=".db,.sqlite,.sqlite3,application/octet-stream"
-            @change="handleUploadChange"
-          />
-        </div>
-      </CardContent>
-    </Card>
-
-    <!-- Backup list -->
-    <Card class="border-border/60 shadow-sm">
-      <CardHeader>
-        <CardTitle class="text-base font-medium">{{ t('settings.backupList') }}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{{ t('settings.filename') }}</TableHead>
-              <TableHead>{{ t('settings.size') }}</TableHead>
-              <TableHead>{{ t('common.createdAt') }}</TableHead>
-              <TableHead>{{ t('common.actions') }}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow v-for="b in backups" :key="b.filename">
-              <TableCell class="font-mono text-sm">{{ b.filename }}</TableCell>
-              <TableCell class="text-sm">{{ formatSize(b.size_bytes) }}</TableCell>
-              <TableCell class="text-sm text-muted-foreground">{{ formatTime(b.created_at) }}</TableCell>
-              <TableCell>
-                <div class="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    :disabled="downloadingFilename === b.filename || restoringFilename === b.filename"
-                    @click="handleDownloadBackup(b.filename)"
-                  >
-                    <LoaderCircle v-if="downloadingFilename === b.filename" class="size-4 animate-spin" />
-                    <Download v-else class="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    :disabled="restoringFilename === b.filename"
-                    @click="handleRestore(b.filename)"
-                  >
-                    <LoaderCircle v-if="restoringFilename === b.filename" class="size-4 animate-spin" />
-                    <RotateCcw v-else class="size-4" />
-                    <span class="ml-1">{{ t('settings.restore') }}</span>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="text-rose-600"
-                    :disabled="restoringFilename === b.filename"
-                    @click="handleDelete(b.filename)"
-                  >
-                    <Trash2 class="size-4" />
-                  </Button>
-                </div>
-              </TableCell>
-            </TableRow>
-            <TableRow v-if="!isLoading && !backups.length">
-              <TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground">
-                {{ t('settings.noBackups') }}
-              </TableCell>
-            </TableRow>
-            <TableRow v-if="isLoading">
-              <TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground">
-                <LoaderCircle class="mr-2 inline size-4 animate-spin" />
-                {{ t('common.loading') }}
-              </TableCell>
-            </TableRow>
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
+      </div>
+    </template>
   </div>
 
   <!-- Restore Confirm Dialog -->
