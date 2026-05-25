@@ -461,6 +461,51 @@ async def test_500_retries_next_key_before_marking_provider_failed(provider_open
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_404_retries_next_key_before_marking_provider_failed(provider_openai, transactional_db):
+    """Some upstreams return 404 for a bad deployment/key; try another key before failing."""
+    from gateway.models import ProviderKey
+
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-pool-404-bad",
+        is_active=True,
+        weight=200,
+    )
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-pool-404-good",
+        is_active=True,
+        weight=100,
+    )
+
+    call_count = 0
+    provider_failures = []
+
+    async def _retry_mock(url, headers, body, timeout):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return 404, {"error": {"message": "deployment not found"}}
+        return 200, openai_chat_response()
+
+    def _capture_provider_failure(provider_id, error=""):
+        provider_failures.append((provider_id, error))
+
+    client = AsyncClient()
+    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer sk-test",
+        )
+
+    assert resp.status_code == 200
+    assert call_count == 2
+    assert provider_failures == []
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_5xx_insufficient_quota_retries_next_key_without_provider_failure(provider_openai, transactional_db):
     from gateway.models import ProviderKey
 
@@ -1040,6 +1085,58 @@ async def test_stream_preflight_insufficient_quota_retries_next_key(provider_ope
 
     assert "hello" in "".join(chunks)
     assert cooldowns[0] == 3600
+    assert provider_failures == []
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_stream_preflight_404_retries_next_key(provider_openai, transactional_db):
+    from gateway.proxy import _stream_with_failover
+    from gateway.models import ProviderKey
+
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-stream-404-bad",
+        is_active=True,
+        weight=200,
+    )
+    await ProviderKey.objects.acreate(
+        provider=provider_openai,
+        api_key="sk-stream-404-good",
+        is_active=True,
+        weight=100,
+    )
+
+    provider_failures = []
+    client = _SequencedStreamClient([
+        ([], 404, b'{"error":{"message":"deployment not found"}}', {}),
+        ([
+            'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
+            'data: [DONE]',
+        ], 200, None, {}),
+    ])
+
+    def _capture_provider_failure(provider_id, error=""):
+        provider_failures.append((provider_id, error))
+
+    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+        chunks = []
+        async for chunk in _stream_with_failover(
+            providers=[provider_openai],
+            body={"model": "test-model", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            model="test-model",
+            client_protocol="openai",
+            api_key=None,
+            app_type="codex",
+            request_id="req-stream-404-retry",
+            start=time.monotonic(),
+            client_ip="127.0.0.1",
+            max_attempts=1,
+            max_key_attempts=2,
+            timeout=30,
+        ):
+            chunks.append(chunk.decode())
+
+    assert "hello" in "".join(chunks)
     assert provider_failures == []
 
 

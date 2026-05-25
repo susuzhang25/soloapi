@@ -123,12 +123,12 @@ def classify_upstream_error(
 
     if status_code == 404:
         return UpstreamErrorDecision(
-            action="skip_provider",
-            last_error="Not found (404)",
+            action="retry_next_key",
+            last_error=detail or "Not found (404)",
             cooldown_seconds=60,
             key_error=detail or "Not found (404)",
             provider_error=detail or "Not found (404)",
-            mark_provider_failed=True,
+            mark_provider_failed_on_exhausted=True,
         )
 
     if status_code >= 500:
