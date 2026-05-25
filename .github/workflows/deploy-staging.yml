@@ -98,6 +98,8 @@ jobs:
             WorkingDirectory=DEPLOY_DIR/backend
             EnvironmentFile=DEPLOY_DIR/backend/.env
             ExecStart=/home/jiugeagent/.local/bin/uv run uvicorn soloapi.asgi:application --host 0.0.0.0 --port APP_PORT --workers 2
+            KillMode=control-group
+            TimeoutStopSec=10
             Restart=always
             RestartSec=3
 
@@ -130,6 +132,8 @@ jobs:
 
             echo "11. Restart backend & worker services"
             sudo systemctl stop soloapi-staging soloapi-staging-worker || true
+            sudo systemctl kill soloapi-staging --kill-who=all --signal=SIGKILL || true
+            sudo systemctl reset-failed soloapi-staging soloapi-staging-worker || true
             sleep 5
             if systemctl is-active --quiet soloapi-staging 2>/dev/null; then
               echo "Force killing lingering soloapi-staging process"
@@ -160,7 +164,7 @@ jobs:
             if [ "$HEALTH_OK" = false ]; then
               echo "ERROR: Health check FAILED after $MAX_RETRIES attempts"
               sudo systemctl status soloapi-staging soloapi-staging-worker --no-pager || true
-              sudo journalctl -u soloapi-staging -n 100 --no-pager || true
+              journalctl -u soloapi-staging -n 100 --no-pager || true
               echo "Rolling back to previous commit: $PREV_COMMIT"
               cd "$DEPLOY_DIR"
               git reset --hard "$PREV_COMMIT"
