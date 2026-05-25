@@ -23,52 +23,99 @@ jobs:
             source ~/.profile 2>/dev/null || true
             export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
-            if [ ! -d /opt/soloapi-staging/.git ]; then
+            DEPLOY_DIR="/opt/soloapi-staging"
+            BACKUP_DIR="/opt/soloapi-staging-backups"
+            TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+
+            if [ ! -d "$DEPLOY_DIR/.git" ]; then
               echo "=== First run: init git repo ==="
-              cd /opt/soloapi-staging
+              mkdir -p "$DEPLOY_DIR"
+              cd "$DEPLOY_DIR"
               git init
               git remote add origin https://github.com/JiugeLi/soloapi.git
             fi
 
-            cd /opt/soloapi-staging
+            cd "$DEPLOY_DIR"
 
-            echo "1. Pull latest dev code"
+            echo "0. Pre-deploy checks"
+            if ! git diff --quiet 2>/dev/null; then
+              echo "ERROR: Uncommitted changes detected on staging server. Aborting."
+              exit 1
+            fi
+
+            echo "1. Backup database before migration"
+            mkdir -p "$BACKUP_DIR"
+            cd "$DEPLOY_DIR/backend"
+            uv run python manage.py dumpdata --exclude contenttypes --exclude auth.permission --indent 2 > "$BACKUP_DIR/pre_migrate_$TIMESTAMP.json" 2>/dev/null || echo "WARNING: dumpdata failed, continuing without backup"
+
+            echo "2. Save previous deployment for rollback"
+            cd "$DEPLOY_DIR"
+            PREV_COMMIT="$(git rev-parse HEAD)"
+            echo "PREV_COMMIT=$PREV_COMMIT" > "$BACKUP_DIR/prev_commit_$TIMESTAMP.txt"
+
+            echo "3. Pull latest dev code"
             git fetch origin
             git reset --hard origin/dev
 
-            echo "2. Install backend dependencies"
-            cd /opt/soloapi-staging/backend
+            echo "4. Install backend dependencies"
+            cd "$DEPLOY_DIR/backend"
             uv sync --locked --all-extras
 
-            echo "3. Setup .env (first deploy only)"
+            echo "5. Setup .env (first deploy only)"
             if [ ! -f .env ]; then
               cp .env.example .env
             fi
 
-            echo "4. Run migrations"
+            echo "6. Run migrations"
             uv run python manage.py migrate
 
-            echo "5. Build frontend"
-            cd /opt/soloapi-staging/frontend
+            echo "7. Build frontend"
+            cd "$DEPLOY_DIR/frontend"
             npm ci
             npm run build
 
-            echo "6. Copy frontend dist to backend"
-            rm -rf /opt/soloapi-staging/backend/frontend_dist
-            cp -r /opt/soloapi-staging/frontend/dist /opt/soloapi-staging/backend/frontend_dist
+            echo "8. Copy frontend dist to backend"
+            rm -rf "$DEPLOY_DIR/backend/frontend_dist"
+            cp -r "$DEPLOY_DIR/frontend/dist" "$DEPLOY_DIR/backend/frontend_dist"
 
-            echo "7. Collect static files"
-            cd /opt/soloapi-staging/backend
+            echo "9. Collect static files"
+            cd "$DEPLOY_DIR/backend"
             uv run python manage.py collectstatic --noinput
 
-            echo "8. Restart backend service"
+            echo "10. Restart backend service"
             sudo systemctl stop soloapi-staging || true
-            sleep 2
-            # Kill any lingering process on port 8000
-            fuser -k 8000/tcp 2>/dev/null || true
-            sleep 1
+            sleep 5
+            if systemctl is-active --quiet soloapi-staging 2>/dev/null; then
+              echo "Force killing lingering soloapi-staging process"
+              sudo systemctl kill soloapi-staging
+              sleep 2
+            fi
             sudo systemctl start soloapi-staging
 
-            echo "9. Show service status"
+            echo "11. Health check"
+            MAX_RETRIES=30
+            HEALTH_OK=false
+            for i in $(seq 1 $MAX_RETRIES); do
+              if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
+                echo "Health check PASSED (attempt $i)"
+                HEALTH_OK=true
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$HEALTH_OK" = false ]; then
+              echo "ERROR: Health check FAILED after $MAX_RETRIES attempts"
+              echo "Rolling back to previous commit: $PREV_COMMIT"
+              cd "$DEPLOY_DIR"
+              git reset --hard "$PREV_COMMIT"
+              cd "$DEPLOY_DIR/backend"
+              uv run python manage.py migrate
+              sudo systemctl restart soloapi-staging
+              echo "Rollback completed"
+              exit 1
+            fi
+
+            echo "12. Show service status"
             sleep 2
             sudo systemctl status soloapi-staging --no-pager

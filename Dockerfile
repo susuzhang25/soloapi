@@ -15,7 +15,8 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv \
+    && groupadd -r soloapi && useradd -r -g soloapi soloapi
 
 ENV PATH="/app/.venv/bin:${PATH}"
 
@@ -29,10 +30,17 @@ COPY backend/soloapi/ soloapi/
 COPY frontend/dist/ ./frontend_dist/
 
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
-RUN python manage.py collectstatic --noinput
+RUN python manage.py collectstatic --noinput \
+    && find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 
-RUN mkdir -p data/backups
+RUN mkdir -p data/backups \
+    && chown -R soloapi:soloapi /app
+
+USER soloapi
 
 EXPOSE 8000
 
-CMD ["uvicorn", "soloapi.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+
+CMD ["sh", "-c", "uvicorn soloapi.asgi:application --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-2}"]
