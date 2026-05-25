@@ -1,10 +1,24 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 
 class OpenAIAdapter:
+    _XML_TOOL_RE = re.compile(
+        r"<tool>\s*(?P<name>[^<]+?)\s*</tool>(?P<body>.*?)(?=(?:<tool>|$))",
+        re.DOTALL,
+    )
+    _XML_PARAM_RE = re.compile(
+        r"<parameter>\s*(?P<name>[^<]+?)\s*</parameter>\s*<value>\s*(?P<value>.*?)\s*</value>",
+        re.DOTALL,
+    )
+    _SECTION_TOOL_RE = re.compile(
+        r"<\|tool_call_begin\|>\s*(?P<name>.*?)\s*<\|tool_call_argument_begin\|>\s*(?P<args>\{.*?\})\s*<\|tool_call_end\|>",
+        re.DOTALL,
+    )
+
     @staticmethod
     def _parse_json_arguments(value: Any) -> Any:
         if not isinstance(value, str):
@@ -21,6 +35,46 @@ class OpenAIAdapter:
         if isinstance(value, str):
             return value
         return json.dumps(value if value is not None else {}, ensure_ascii=False)
+
+    @staticmethod
+    def _data_url_to_anthropic_image(url: str) -> dict | None:
+        if not isinstance(url, str) or not url.startswith("data:") or ";base64," not in url:
+            return None
+        header, data = url.split(",", 1)
+        media_type = header[5:].split(";", 1)[0] or "image/png"
+        return {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": media_type,
+                "data": data,
+            },
+        }
+
+    @staticmethod
+    def _openai_content_to_anthropic_blocks(content: Any) -> list[dict] | str:
+        if isinstance(content, str):
+            return content
+        if not isinstance(content, list):
+            return str(content)
+        blocks: list[dict] = []
+        for part in content:
+            if not isinstance(part, dict):
+                blocks.append({"type": "text", "text": str(part)})
+                continue
+            part_type = part.get("type")
+            if part_type in {"text", "input_text", "output_text"}:
+                blocks.append({"type": "text", "text": part.get("text", "")})
+            elif part_type == "image_url":
+                image_url = (part.get("image_url") or {}).get("url", "")
+                image_block = OpenAIAdapter._data_url_to_anthropic_image(image_url)
+                if image_block:
+                    blocks.append(image_block)
+            elif part_type == "image":
+                source = part.get("source") or {}
+                if source.get("type") == "base64":
+                    blocks.append(part)
+        return blocks or ""
 
     @staticmethod
     def _tools_to_anthropic(tools: list[dict]) -> list[dict]:
@@ -64,11 +118,21 @@ class OpenAIAdapter:
             role = msg["role"]
             content = msg.get("content", "")
             if role == "system":
-                system = content if isinstance(content, str) else str(content)
+                if isinstance(content, list):
+                    text_parts = []
+                    for part in OpenAIAdapter._openai_content_to_anthropic_blocks(content) or []:
+                        if isinstance(part, dict) and part.get("type") == "text":
+                            text_parts.append(part.get("text", ""))
+                    system = "\n".join(text_parts)
+                else:
+                    system = content if isinstance(content, str) else str(content)
             elif role == "assistant":
                 blocks = []
-                if content:
-                    blocks.append({"type": "text", "text": content if isinstance(content, str) else str(content)})
+                anthropic_content = OpenAIAdapter._openai_content_to_anthropic_blocks(content)
+                if isinstance(anthropic_content, list):
+                    blocks.extend(anthropic_content)
+                elif anthropic_content:
+                    blocks.append({"type": "text", "text": anthropic_content})
                 for tc in msg.get("tool_calls") or []:
                     fn = tc.get("function") or {}
                     blocks.append(
@@ -79,8 +143,9 @@ class OpenAIAdapter:
                             "input": OpenAIAdapter._parse_json_arguments(fn.get("arguments", {})),
                         }
                     )
-                messages.append({"role": "assistant", "content": blocks or content})
+                messages.append({"role": "assistant", "content": blocks or anthropic_content})
             elif role == "tool":
+                tool_content = OpenAIAdapter._openai_content_to_anthropic_blocks(content)
                 messages.append(
                     {
                         "role": "user",
@@ -88,13 +153,13 @@ class OpenAIAdapter:
                             {
                                 "type": "tool_result",
                                 "tool_use_id": msg.get("tool_call_id", ""),
-                                "content": content if isinstance(content, str) else str(content),
+                                "content": tool_content if isinstance(tool_content, str) else tool_content or "",
                             }
                         ],
                     }
                 )
             elif role == "user":
-                messages.append({"role": "user", "content": content})
+                messages.append({"role": "user", "content": OpenAIAdapter._openai_content_to_anthropic_blocks(content)})
 
         result = {"messages": messages, "max_tokens": body.get("max_tokens", 4096)}
         if system:
@@ -119,13 +184,59 @@ class OpenAIAdapter:
         return result
 
     @staticmethod
+    def _extract_tool_calls_from_text(text: str) -> tuple[list[dict], str]:
+        stripped = (text or "").strip()
+        if not stripped:
+            return [], text
+
+        tool_calls: list[dict] = []
+        if "<tool>" in stripped and "</tool>" in stripped:
+            for index, match in enumerate(OpenAIAdapter._XML_TOOL_RE.finditer(stripped)):
+                name = match.group("name").strip()
+                args = {
+                    param.group("name").strip(): param.group("value").strip()
+                    for param in OpenAIAdapter._XML_PARAM_RE.finditer(match.group("body"))
+                }
+                if name:
+                    tool_calls.append(
+                        {
+                            "id": f"call_xml_{index}",
+                            "type": "function",
+                            "function": {"name": name, "arguments": OpenAIAdapter._json_arguments(args)},
+                        }
+                    )
+            if tool_calls:
+                return tool_calls, ""
+
+        if "<|tool_calls_section_begin|>" in stripped and "<|tool_call_begin|>" in stripped:
+            for index, match in enumerate(OpenAIAdapter._SECTION_TOOL_RE.finditer(stripped)):
+                raw_name = match.group("name").strip()
+                name = raw_name.split(".")[-1] if raw_name else f"tool_{index}"
+                try:
+                    args = json.loads(match.group("args"))
+                except json.JSONDecodeError:
+                    args = {}
+                tool_calls.append(
+                    {
+                        "id": f"call_section_{index}",
+                        "type": "function",
+                        "function": {"name": name or f"tool_{index}", "arguments": OpenAIAdapter._json_arguments(args)},
+                    }
+                )
+            if tool_calls:
+                return tool_calls, ""
+
+        return [], text
+
+    @staticmethod
     def from_anthropic(resp: dict) -> dict:
         content = resp.get("content", [])
-        text_parts = [c for c in content if c.get("type") == "text"]
-        text = text_parts[0]["text"] if text_parts else ""
+        text_parts = [c.get("text", "") for c in content if c.get("type") == "text"]
+        text = "".join(text_parts)
         tool_use = [c for c in content if c.get("type") == "tool_use"]
 
         message = {"role": "assistant", "content": text}
+        inferred_tool_calls = []
         if tool_use:
             message["tool_calls"] = [
                 {
@@ -135,8 +246,15 @@ class OpenAIAdapter:
                 }
                 for t in tool_use
             ]
+        else:
+            inferred_tool_calls, remaining_text = OpenAIAdapter._extract_tool_calls_from_text(text)
+            if inferred_tool_calls:
+                message["content"] = remaining_text
+                message["tool_calls"] = inferred_tool_calls
 
         stop_reason = resp.get("stop_reason", "end_turn")
+        if inferred_tool_calls and stop_reason == "end_turn":
+            stop_reason = "tool_use"
         finish_map = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls", "stop_sequence": "stop"}
         finish_reason = finish_map.get(stop_reason, "stop")
 
@@ -174,6 +292,19 @@ class OpenAIAdapter:
         output_tokens = 0
         tool_blocks: dict[int, int] = {}
         tool_call_count = 0
+        buffered_text = ""
+        buffering_template = False
+        template_confirmed = False
+        emitted_text = False
+
+        async def _flush_buffer_as_text():
+            nonlocal buffered_text, emitted_text
+            if not buffered_text:
+                return []
+            chunk = f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'content': buffered_text}, 'finish_reason': None}]})}\n\n"
+            emitted_text = True
+            buffered_text = ""
+            return [chunk]
 
         try:
             async for line in stream:
@@ -198,7 +329,20 @@ class OpenAIAdapter:
                     text = delta.get("text", "")
                     if text:
                         output_tokens += 1
-                        yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': None}]})}\n\n"
+                        candidate = buffered_text + text
+                        if buffering_template or not emitted_text:
+                            buffered_text = candidate
+                            stripped = candidate.lstrip()
+                            if stripped.startswith("<tool>") or stripped.startswith("<|tool_calls_section_begin|>") or stripped.startswith("<"):
+                                buffering_template = True
+                                inferred_calls, _ = OpenAIAdapter._extract_tool_calls_from_text(candidate)
+                                if inferred_calls:
+                                    template_confirmed = True
+                                continue
+                            for chunk in await _flush_buffer_as_text():
+                                yield chunk
+                        else:
+                            yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': None}]})}\n\n"
                     args_chunk = delta.get("partial_json", "")
                     block_index = data.get("index")
                     if args_chunk and block_index in tool_blocks:
@@ -224,6 +368,16 @@ class OpenAIAdapter:
 
                 elif event_type == "message_delta":
                     stop_reason = data.get("delta", {}).get("stop_reason", "end_turn")
+                    if buffered_text and not template_confirmed:
+                        for chunk in await _flush_buffer_as_text():
+                            yield chunk
+                    if buffered_text and template_confirmed:
+                        inferred_calls, _ = OpenAIAdapter._extract_tool_calls_from_text(buffered_text)
+                        for index, tool_call in enumerate(inferred_calls):
+                            tool_call.setdefault("index", index)
+                            yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'tool_calls': [tool_call]}, 'finish_reason': None}]})}\n\n"
+                        buffered_text = ""
+                        stop_reason = "tool_use"
                     finish_map = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls", "stop_sequence": "stop"}
                     finish_reason = finish_map.get(stop_reason, "stop")
                     usage_delta = data.get("usage", {})
@@ -254,10 +408,37 @@ class OpenAIAdapter:
         for item in body.get("input", []):
             if isinstance(item, dict):
                 if item.get("role"):
-                    item["content"] = AnthropicAdapter._normalize_content(item.get("content", ""))
-                    messages.append(item)
+                    content = item.get("content", "")
+                    if item.get("type") == "message":
+                        content = item.get("content", "")
+                    messages.append({"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(content)})
                 elif item.get("type") == "message":
                     messages.append({"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(item.get("content", ""))})
+                elif item.get("type") == "function_call_output":
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": item.get("call_id", ""),
+                            "content": item.get("output", ""),
+                        }
+                    )
+                elif item.get("type") == "function_call":
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": item.get("call_id", ""),
+                                    "type": "function",
+                                    "function": {
+                                        "name": item.get("name", ""),
+                                        "arguments": OpenAIAdapter._json_arguments(item.get("arguments", {})),
+                                    },
+                                }
+                            ],
+                        }
+                    )
             elif isinstance(item, str):
                 messages.append({"role": "user", "content": item})
         if "messages" in body:
@@ -265,30 +446,50 @@ class OpenAIAdapter:
                 msg["content"] = AnthropicAdapter._normalize_content(msg.get("content", ""))
                 messages.append(msg)
         result = {"messages": messages, "model": body.get("model", "")}
-        for key in ("temperature", "top_p", "stream", "max_output_tokens"):
+        for key in ("temperature", "top_p", "stream", "max_output_tokens", "parallel_tool_calls"):
             if key in body:
                 result[key] = body[key]
         if "max_output_tokens" in result:
             result["max_tokens"] = result.pop("max_output_tokens")
+        if "tools" in body:
+            result["tools"] = body["tools"]
+        if "tool_choice" in body:
+            result["tool_choice"] = body["tool_choice"]
         return result
 
     @staticmethod
     def chat_to_response(chat_resp: dict, original: dict) -> dict:
         choice = chat_resp.get("choices", [{}])[0]
         msg = choice.get("message", {})
+        output = []
+        text_content = msg.get("content", "")
+        tool_calls = msg.get("tool_calls") or []
+        if text_content:
+            output.append(
+                {
+                    "type": "message",
+                    "id": f"msg_{chat_resp.get('id', '')}",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": text_content}],
+                }
+            )
+        for index, tool_call in enumerate(tool_calls):
+            fn = tool_call.get("function") or {}
+            output.append(
+                {
+                    "type": "function_call",
+                    "id": tool_call.get("id", f"fc_{index}"),
+                    "call_id": tool_call.get("id", f"fc_{index}"),
+                    "name": fn.get("name", ""),
+                    "arguments": OpenAIAdapter._parse_json_arguments(fn.get("arguments", {})),
+                }
+            )
         return {
             "id": chat_resp.get("id", ""),
             "object": "response",
             "created_at": chat_resp.get("created", 0),
             "model": chat_resp.get("model", ""),
-            "output": [
-                {
-                    "type": "message",
-                    "id": f"msg_{chat_resp.get('id', '')}",
-                    "role": "assistant",
-                    "content": [{"type": "output_text", "text": msg.get("content", "")}],
-                }
-            ],
+            "output": output,
             "status": "completed",
             "usage": {
                 "input_tokens": chat_resp.get("usage", {}).get("prompt_tokens", 0),

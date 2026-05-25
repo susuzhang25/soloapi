@@ -7,6 +7,21 @@ from typing import Any, AsyncGenerator
 
 class AnthropicAdapter:
     @staticmethod
+    def _openai_image_to_anthropic_part(image_url: str) -> dict | None:
+        if not isinstance(image_url, str) or not image_url.startswith("data:") or ";base64," not in image_url:
+            return None
+        header, data = image_url.split(",", 1)
+        media_type = header[5:].split(";", 1)[0] or "image/png"
+        return {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": media_type,
+                "data": data,
+            },
+        }
+
+    @staticmethod
     def _normalize_content(content):
         """Normalize non-standard content blocks into plain text or Anthropic blocks."""
         if isinstance(content, str):
@@ -68,16 +83,50 @@ class AnthropicAdapter:
             role = msg.get("role", "user")
             content = msg.get("content", "")
             if isinstance(content, list):
-                parts = []
+                text_parts = []
+                content_parts = []
+                tool_calls = []
+                tool_messages = []
                 for c in content:
                     if c.get("type") == "text":
-                        parts.append({"type": "text", "text": c.get("text", "")})
+                        text = c.get("text", "")
+                        text_parts.append(text)
+                        content_parts.append({"type": "text", "text": text})
                     elif c.get("type") == "image" and c.get("source", {}).get("type") == "base64":
-                        parts.append({
+                        content_parts.append({
                             "type": "image_url",
                             "image_url": {"url": f"data:{c['source'].get('media_type', 'image/png')};base64,{c['source']['data']}"},
                         })
-                messages.append({"role": role, "content": parts})
+                    elif c.get("type") == "tool_use" and role == "assistant":
+                        tool_calls.append(
+                            {
+                                "id": c.get("id", ""),
+                                "type": "function",
+                                "function": {
+                                    "name": c.get("name", ""),
+                                    "arguments": json.dumps(c.get("input", {}), ensure_ascii=False),
+                                },
+                            }
+                        )
+                    elif c.get("type") == "tool_result" and role == "user":
+                        tool_messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": c.get("tool_use_id", ""),
+                                "content": AnthropicAdapter._normalize_content(c.get("content", "")),
+                            }
+                        )
+                if role == "assistant":
+                    message = {"role": "assistant", "content": "\n".join(part for part in text_parts if part)}
+                    if tool_calls:
+                        message["tool_calls"] = tool_calls
+                    messages.append(message)
+                elif role == "user" and tool_messages:
+                    if content_parts:
+                        messages.append({"role": "user", "content": content_parts})
+                    messages.extend(tool_messages)
+                else:
+                    messages.append({"role": role, "content": content_parts})
             else:
                 messages.append({"role": role, "content": str(content)})
 
@@ -90,6 +139,29 @@ class AnthropicAdapter:
             result["top_p"] = body["top_p"]
         if "stop_sequences" in body:
             result["stop"] = body["stop_sequences"]
+        if "tools" in body:
+            result["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.get("name", ""),
+                        "description": tool.get("description", ""),
+                        "parameters": tool.get("input_schema") or {"type": "object", "properties": {}},
+                    },
+                }
+                for tool in body.get("tools", [])
+            ]
+        if "tool_choice" in body:
+            tool_choice = body["tool_choice"]
+            if tool_choice == {"type": "any"}:
+                result["tool_choice"] = "required"
+            elif tool_choice == {"type": "auto"}:
+                result["tool_choice"] = "auto"
+            elif isinstance(tool_choice, dict) and tool_choice.get("type") == "tool":
+                result["tool_choice"] = {
+                    "type": "function",
+                    "function": {"name": tool_choice.get("name", "")},
+                }
         return result
 
     @staticmethod
@@ -97,6 +169,10 @@ class AnthropicAdapter:
         choice = resp.get("choices", [{}])[0]
         msg = choice.get("message", {})
         content = msg.get("content", "")
+        if isinstance(content, list):
+            text = "".join(part.get("text", "") for part in content if part.get("type") in {"text", "output_text"})
+        else:
+            text = content
 
         stop_reason_map = {"stop": "end_turn", "length": "max_tokens", "tool_calls": "tool_use"}
         stop_reason = stop_reason_map.get(choice.get("finish_reason", "stop"), "end_turn")
@@ -106,7 +182,7 @@ class AnthropicAdapter:
             "id": resp.get("id", ""),
             "type": "message",
             "role": "assistant",
-            "content": [{"type": "text", "text": content}],
+            "content": ([{"type": "text", "text": text}] if text else []),
             "model": resp.get("model", ""),
             "stop_reason": stop_reason,
             "usage": {
