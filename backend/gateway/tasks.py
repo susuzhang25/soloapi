@@ -7,6 +7,7 @@ Backend is configured in settings.TASKS. For development/test the
 ImmediateBackend is used (runs synchronously). In production replace with a
 queue-backed backend such as django-tasks-scheduler.
 """
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -292,7 +293,9 @@ def _settle_usage_charge(
     }
 
 
-def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: str) -> tuple[Decimal | None, Decimal | None, bool]:
+def _deduct_credits(
+    api_key: ApiKey, credits: Decimal, request_id: str, model: str
+) -> tuple[Decimal | None, Decimal | None, bool]:
     """Deduct credits from the owner's balance inside an atomic transaction."""
     import logging
 
@@ -309,6 +312,7 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
     try:
         with db_transaction.atomic():
             from gateway.models import User
+
             locked_user = User.objects.select_for_update().get(pk=user.pk)
             balance_before = locked_user.balance
             if balance_before < credits:
@@ -333,7 +337,11 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
     except Exception as exc:
         _logger.error(
             "billing deduct_credits failed: user_id=%s request_id=%s model=%s credits=%s error=%s",
-            str(user.pk), request_id, model, str(credits), exc,
+            str(user.pk),
+            request_id,
+            model,
+            str(credits),
+            exc,
             exc_info=True,
         )
     return None, None, False
@@ -367,5 +375,6 @@ def sync_openrouter_pricing():
         return stats
     except Exception as exc:
         import sys
+
         print(f"[pricing] OpenRouter sync failed: {exc}", file=sys.stderr)
         raise

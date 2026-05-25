@@ -4,7 +4,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("gateway", "0004_alter_providertemplate_slug"),
     ]
@@ -20,8 +19,14 @@ class Migration(migrations.Migration):
                 ("display_name", models.CharField(blank=True, default="", max_length=200)),
                 ("input_cost_per_million", models.DecimalField(decimal_places=6, default=Decimal("0"), max_digits=10)),
                 ("output_cost_per_million", models.DecimalField(decimal_places=6, default=Decimal("0"), max_digits=10)),
-                ("cache_read_cost_per_million", models.DecimalField(decimal_places=6, default=Decimal("0"), max_digits=10)),
-                ("cache_creation_cost_per_million", models.DecimalField(decimal_places=6, default=Decimal("0"), max_digits=10)),
+                (
+                    "cache_read_cost_per_million",
+                    models.DecimalField(decimal_places=6, default=Decimal("0"), max_digits=10),
+                ),
+                (
+                    "cache_creation_cost_per_million",
+                    models.DecimalField(decimal_places=6, default=Decimal("0"), max_digits=10),
+                ),
                 ("context_length", models.IntegerField(blank=True, null=True)),
                 ("max_output_tokens", models.IntegerField(blank=True, null=True)),
                 ("supports_streaming", models.BooleanField(default=True)),

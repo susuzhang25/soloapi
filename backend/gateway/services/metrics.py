@@ -1,4 +1,5 @@
 """Metrics service: async background log writer to avoid blocking request handlers."""
+
 import queue
 import threading
 import uuid
@@ -44,6 +45,7 @@ def _writer_loop() -> None:
         except Exception as exc:
             # Log to stderr — structlog may not be available in all contexts
             import sys
+
             print(f"[metrics] bulk_create failed: {exc}", file=sys.stderr)
 
     # Flush remaining items on shutdown
@@ -56,6 +58,7 @@ def _writer_loop() -> None:
     if remaining:
         try:
             from gateway.models import RequestLog
+
             RequestLog.objects.bulk_create(
                 [RequestLog(**item) for item in remaining],
                 ignore_conflicts=True,
@@ -94,6 +97,7 @@ class MetricsService:
             _dropped_count += 1
             if _dropped_count == 1 or _dropped_count % 100 == 0:
                 import sys
+
                 print(
                     f"[metrics] queue full, dropped {_dropped_count} records total",
                     file=sys.stderr,
@@ -106,13 +110,12 @@ class MetricsService:
 
     @classmethod
     def get_dashboard_stats(cls) -> dict:
-        from django.db.models import Sum, Avg
+        from django.db.models import Sum
+
         from gateway.models import RequestLog
 
         today = timezone.now().date()
-        today_start = timezone.make_aware(
-            timezone.datetime.combine(today, timezone.datetime.min.time())
-        )
+        today_start = timezone.make_aware(timezone.datetime.combine(today, timezone.datetime.min.time()))
         today_logs = RequestLog.objects.filter(created_at__gte=today_start)
         agg = today_logs.aggregate(
             total_cost=Sum("total_cost_usd"),

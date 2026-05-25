@@ -13,18 +13,18 @@ Tables migrated (in dependency order):
 Rows that already exist (matched by primary key or unique constraint) are
 skipped, so the command is safe to re-run.
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction as db_transaction
-from django.utils import timezone as tz
 
 from gateway.models import ApiKey, Provider, ProviderKey, Transaction, User
 
@@ -37,7 +37,7 @@ def _epoch_to_dt(ts: int | None) -> datetime | None:
     if ts > 10_000_000_000:
         ts = ts // 1000
     try:
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
+        return datetime.fromtimestamp(ts, tz=UTC)
     except (OSError, OverflowError, ValueError):
         return None
 
@@ -88,7 +88,9 @@ class Command(BaseCommand):
         conn = sqlite3.connect(str(source))
         conn.row_factory = sqlite3.Row
 
-        stats = {k: {"created": 0, "skipped": 0} for k in ("users", "providers", "api_keys", "transactions", "provider_keys")}
+        stats = {
+            k: {"created": 0, "skipped": 0} for k in ("users", "providers", "api_keys", "transactions", "provider_keys")
+        }
 
         try:
             with db_transaction.atomic():
@@ -106,9 +108,7 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS("\nImport summary:"))
         for table, counts in stats.items():
-            self.stdout.write(
-                f"  {table}: {counts['created']} created, {counts['skipped']} skipped"
-            )
+            self.stdout.write(f"  {table}: {counts['created']} created, {counts['skipped']} skipped")
 
     # ── Per-table importers ───────────────────────────────────────────────────
 
@@ -316,9 +316,7 @@ class Command(BaseCommand):
             )
             txn.save()
             if row["created_at"]:
-                Transaction.objects.filter(pk=txn.pk).update(
-                    created_at=_epoch_to_dt(row["created_at"])
-                )
+                Transaction.objects.filter(pk=txn.pk).update(created_at=_epoch_to_dt(row["created_at"]))
 
             stats["transactions"]["created"] += 1
 
@@ -364,8 +362,6 @@ class Command(BaseCommand):
             )
             pk_obj.save()
             if row["created_at"]:
-                ProviderKey.objects.filter(pk=kid).update(
-                    created_at=_epoch_to_dt(row["created_at"])
-                )
+                ProviderKey.objects.filter(pk=kid).update(created_at=_epoch_to_dt(row["created_at"]))
 
             stats["provider_keys"]["created"] += 1

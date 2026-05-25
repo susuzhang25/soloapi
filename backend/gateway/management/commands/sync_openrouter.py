@@ -1,4 +1,5 @@
 """Management command to preview OpenRouter market pricing."""
+
 import asyncio
 
 from django.core.management.base import BaseCommand, CommandParser
@@ -47,9 +48,7 @@ class Command(BaseCommand):
                         f"${result['input_cost_per_million']}/${result['output_cost_per_million']}"
                     )
             else:
-                self.stdout.write(
-                    self.style.ERROR(f"Model not found: {options['model']}")
-                )
+                self.stdout.write(self.style.ERROR(f"Model not found: {options['model']}"))
             return
 
         preview = asyncio.run(sync.preview_all(provider_filter=options.get("provider")))

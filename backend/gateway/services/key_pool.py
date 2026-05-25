@@ -1,4 +1,5 @@
 """Key pool service with in-memory cache to avoid per-request DB queries."""
+
 import time
 
 from gateway.models import ProviderKey
@@ -25,7 +26,8 @@ def _load_keys(provider_id: str) -> list[ProviderKey]:
         ).filter(
             # Either not in cooldown, or cooldown has expired
             in_cooldown=False
-        ) | ProviderKey.objects.filter(
+        )
+        | ProviderKey.objects.filter(
             provider_id=provider_id,
             is_active=True,
             in_cooldown=True,
@@ -56,10 +58,7 @@ class KeyPool:
         cached = _key_cache.get(provider_id)
         if cached is not None:
             keys, cached_at = cached
-            if (
-                time.monotonic() - cached_at < _KEY_CACHE_TTL
-                and cls._cache_version.get(provider_id) == current_version
-            ):
+            if time.monotonic() - cached_at < _KEY_CACHE_TTL and cls._cache_version.get(provider_id) == current_version:
                 return keys
         keys = _load_keys(provider_id)
         cls._cache_version[provider_id] = current_version

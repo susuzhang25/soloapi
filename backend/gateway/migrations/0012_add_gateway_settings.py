@@ -4,46 +4,71 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('gateway', '0011_business_amounts'),
+        ("gateway", "0011_business_amounts"),
     ]
 
     operations = [
         migrations.CreateModel(
-            name='GatewaySettings',
+            name="GatewaySettings",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('thinking_mode', models.CharField(choices=[('force_disable', '强制关闭'), ('force_enable', '强制开启'), ('user_choice', '自主选择')], default='force_disable', help_text='Anthropic extended thinking 控制策略', max_length=20)),
-                ('provider_selection_mode', models.CharField(choices=[('load_balance', '负载均衡'), ('speed_priority', '速度优先')], default='load_balance', max_length=20)),
-                ('provider_cache_enabled', models.BooleanField(default=True)),
-                ('provider_cache_ttl', models.IntegerField(default=30)),
-                ('max_provider_attempts', models.IntegerField(default=4)),
-                ('max_key_attempts_per_provider', models.IntegerField(default=3)),
-                ('failover_enabled', models.BooleanField(default=True)),
-                ('failover_max_attempts', models.IntegerField(default=3)),
-                ('request_timeout', models.IntegerField(default=120, help_text='非流式请求超时(秒)')),
-                ('stream_timeout', models.IntegerField(default=300, help_text='流式请求超时(秒)')),
-                ('upstream_connect_timeout', models.IntegerField(default=10, help_text='上游连接超时(秒)')),
-                ('cb_failure_threshold', models.IntegerField(default=5, help_text='熔断失败阈值')),
-                ('cb_recovery_timeout', models.IntegerField(default=60, help_text='熔断恢复超时(秒)')),
-                ('cooldown_auth_error', models.IntegerField(default=600, help_text='认证错误冷却(秒)')),
-                ('cooldown_rate_limit', models.IntegerField(default=30, help_text='限流冷却(秒)')),
-                ('cooldown_server_error', models.IntegerField(default=120, help_text='服务器错误冷却(秒)')),
-                ('cooldown_quota_exhausted', models.IntegerField(default=3600, help_text='配额耗尽冷却(秒)')),
-                ('cooldown_timeout', models.IntegerField(default=60, help_text='超时冷却(秒)')),
-                ('prompt_caching_enabled', models.BooleanField(default=False)),
-                ('max_tokens_cap', models.IntegerField(default=4096, help_text='全局 max_tokens 上限')),
-                ('default_max_tokens', models.IntegerField(default=2048, help_text='默认 max_tokens')),
-                ('log_level', models.CharField(choices=[('DEBUG', 'Debug'), ('INFO', 'Info'), ('WARNING', 'Warning'), ('ERROR', 'Error')], default='INFO', max_length=10)),
-                ('request_trace_enabled', models.BooleanField(default=True)),
-                ('log_request_body', models.BooleanField(default=False)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                (
+                    "thinking_mode",
+                    models.CharField(
+                        choices=[
+                            ("force_disable", "强制关闭"),
+                            ("force_enable", "强制开启"),
+                            ("user_choice", "自主选择"),
+                        ],
+                        default="force_disable",
+                        help_text="Anthropic extended thinking 控制策略",
+                        max_length=20,
+                    ),
+                ),
+                (
+                    "provider_selection_mode",
+                    models.CharField(
+                        choices=[("load_balance", "负载均衡"), ("speed_priority", "速度优先")],
+                        default="load_balance",
+                        max_length=20,
+                    ),
+                ),
+                ("provider_cache_enabled", models.BooleanField(default=True)),
+                ("provider_cache_ttl", models.IntegerField(default=30)),
+                ("max_provider_attempts", models.IntegerField(default=4)),
+                ("max_key_attempts_per_provider", models.IntegerField(default=3)),
+                ("failover_enabled", models.BooleanField(default=True)),
+                ("failover_max_attempts", models.IntegerField(default=3)),
+                ("request_timeout", models.IntegerField(default=120, help_text="非流式请求超时(秒)")),
+                ("stream_timeout", models.IntegerField(default=300, help_text="流式请求超时(秒)")),
+                ("upstream_connect_timeout", models.IntegerField(default=10, help_text="上游连接超时(秒)")),
+                ("cb_failure_threshold", models.IntegerField(default=5, help_text="熔断失败阈值")),
+                ("cb_recovery_timeout", models.IntegerField(default=60, help_text="熔断恢复超时(秒)")),
+                ("cooldown_auth_error", models.IntegerField(default=600, help_text="认证错误冷却(秒)")),
+                ("cooldown_rate_limit", models.IntegerField(default=30, help_text="限流冷却(秒)")),
+                ("cooldown_server_error", models.IntegerField(default=120, help_text="服务器错误冷却(秒)")),
+                ("cooldown_quota_exhausted", models.IntegerField(default=3600, help_text="配额耗尽冷却(秒)")),
+                ("cooldown_timeout", models.IntegerField(default=60, help_text="超时冷却(秒)")),
+                ("prompt_caching_enabled", models.BooleanField(default=False)),
+                ("max_tokens_cap", models.IntegerField(default=4096, help_text="全局 max_tokens 上限")),
+                ("default_max_tokens", models.IntegerField(default=2048, help_text="默认 max_tokens")),
+                (
+                    "log_level",
+                    models.CharField(
+                        choices=[("DEBUG", "Debug"), ("INFO", "Info"), ("WARNING", "Warning"), ("ERROR", "Error")],
+                        default="INFO",
+                        max_length=10,
+                    ),
+                ),
+                ("request_trace_enabled", models.BooleanField(default=True)),
+                ("log_request_body", models.BooleanField(default=False)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
             ],
             options={
-                'verbose_name': '网关设置',
-                'verbose_name_plural': '网关设置',
-                'db_table': 'gateway_settings',
+                "verbose_name": "网关设置",
+                "verbose_name_plural": "网关设置",
+                "db_table": "gateway_settings",
             },
         ),
     ]

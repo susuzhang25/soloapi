@@ -93,10 +93,14 @@ class AnthropicAdapter:
                         text_parts.append(text)
                         content_parts.append({"type": "text", "text": text})
                     elif c.get("type") == "image" and c.get("source", {}).get("type") == "base64":
-                        content_parts.append({
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{c['source'].get('media_type', 'image/png')};base64,{c['source']['data']}"},
-                        })
+                        content_parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:{c['source'].get('media_type', 'image/png')};base64,{c['source']['data']}"
+                                },
+                            }
+                        )
                     elif c.get("type") == "tool_use" and role == "assistant":
                         tool_calls.append(
                             {
@@ -200,12 +204,14 @@ class AnthropicAdapter:
                         arguments = raw_arguments
                 else:
                     arguments = raw_arguments
-                result["content"].append({
-                    "type": "tool_use",
-                    "id": tc["id"],
-                    "name": tc["function"]["name"],
-                    "input": arguments,
-                })
+                result["content"].append(
+                    {
+                        "type": "tool_use",
+                        "id": tc["id"],
+                        "name": tc["function"]["name"],
+                        "input": arguments,
+                    }
+                )
         return result
 
     @staticmethod
@@ -316,18 +322,13 @@ class AnthropicAdapter:
                             f"data: {json.dumps({'type':'content_block_stop','index':tool_block_index})}\n\n"
                         )
                     stop_reason = (
-                        "end_turn"
-                        if finish == "stop"
-                        else ("max_tokens" if finish == "length" else "tool_use")
+                        "end_turn" if finish == "stop" else ("max_tokens" if finish == "length" else "tool_use")
                     )
                     yield (
                         "event: message_delta\n"
                         f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':stop_reason,'stop_sequence':None},'usage':{'input_tokens':input_tokens,'output_tokens':output_tokens}})}\n\n"
                     )
-                    yield (
-                        "event: message_stop\n"
-                        f"data: {json.dumps({'type':'message_stop'})}\n\n"
-                    )
+                    yield ("event: message_stop\n" f"data: {json.dumps({'type':'message_stop'})}\n\n")
                     return
 
         finally:
@@ -346,7 +347,4 @@ class AnthropicAdapter:
                     "event: message_delta\n"
                     f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':'end_turn','stop_sequence':None},'usage':{'input_tokens':input_tokens,'output_tokens':output_tokens}})}\n\n"
                 )
-                yield (
-                    "event: message_stop\n"
-                    f"data: {json.dumps({'type':'message_stop'})}\n\n"
-                )
+                yield ("event: message_stop\n" f"data: {json.dumps({'type':'message_stop'})}\n\n")

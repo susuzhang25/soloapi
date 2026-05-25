@@ -4,20 +4,19 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('gateway', '0001_initial'),
+        ("gateway", "0001_initial"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='provider',
-            name='anthropic_url',
-            field=models.URLField(blank=True, default='', max_length=500),
+            model_name="provider",
+            name="anthropic_url",
+            field=models.URLField(blank=True, default="", max_length=500),
         ),
         migrations.AddField(
-            model_name='provider',
-            name='openai_url',
-            field=models.URLField(blank=True, default='', max_length=500),
+            model_name="provider",
+            name="openai_url",
+            field=models.URLField(blank=True, default="", max_length=500),
         ),
     ]

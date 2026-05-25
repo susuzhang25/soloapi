@@ -6,15 +6,15 @@ from django.contrib.auth import authenticate
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from gateway.models import User
 from gateway.api import auth_api
-from gateway.api.schemas import LoginIn, RegisterAdminIn, AuthOut
 from gateway.api.deps import _store_token
-
+from gateway.api.schemas import AuthOut, LoginIn, RegisterAdminIn
+from gateway.models import User
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # AUTH ENDPOINTS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 @auth_api.get("/setup-status", tags=["Auth"])
 def setup_status(request):

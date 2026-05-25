@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import timedelta
 from decimal import Decimal
 
 from django.utils import timezone
@@ -25,34 +24,30 @@ class QuotaStateService:
     @classmethod
     def _aggregate_day(cls, provider) -> Decimal:
         from django.db.models import Sum
+
         from gateway.models import RequestLog
 
         now_dt = timezone.now()
         day_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        return (
-            RequestLog.objects.filter(
-                provider=provider,
-                created_at__gte=day_start,
-                status_code__lt=500,
-            ).aggregate(total=Sum("total_cost_usd"))["total"]
-            or Decimal("0")
-        )
+        return RequestLog.objects.filter(
+            provider=provider,
+            created_at__gte=day_start,
+            status_code__lt=500,
+        ).aggregate(total=Sum("total_cost_usd"))["total"] or Decimal("0")
 
     @classmethod
     def _aggregate_month(cls, provider) -> Decimal:
         from django.db.models import Sum
+
         from gateway.models import RequestLog
 
         now_dt = timezone.now()
         month_start = now_dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        return (
-            RequestLog.objects.filter(
-                provider=provider,
-                created_at__gte=month_start,
-                status_code__lt=500,
-            ).aggregate(total=Sum("total_cost_usd"))["total"]
-            or Decimal("0")
-        )
+        return RequestLog.objects.filter(
+            provider=provider,
+            created_at__gte=month_start,
+            status_code__lt=500,
+        ).aggregate(total=Sum("total_cost_usd"))["total"] or Decimal("0")
 
     @classmethod
     def _get_or_init(cls, key: str, aggregate_value: Decimal, ttl_seconds: int) -> Decimal:

@@ -8,7 +8,6 @@ from django.utils import timezone
 
 from gateway.models import UserRequestQuota
 
-
 _SCOPE_RE = re.compile(r"^[a-z0-9][a-z0-9._:/+\-*]*(,[a-z0-9][a-z0-9._:/+\-*]*)*$")
 
 

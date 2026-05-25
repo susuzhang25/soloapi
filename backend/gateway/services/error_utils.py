@@ -2,6 +2,7 @@
 
 Extracted from ``gateway.proxy`` to keep that module focused on request handling.
 """
+
 from __future__ import annotations
 
 import json
@@ -15,6 +16,7 @@ from gateway.services.gateway_config import GatewayConfigService
 @dataclass(slots=True)
 class UpstreamErrorDecision:
     """Decision produced by :func:`classify_upstream_error` for a failing upstream call."""
+
     action: str
     last_error: str
     cooldown_seconds: int = 0
@@ -172,9 +174,7 @@ def extract_usage_tokens(payload: dict, protocol: str) -> tuple[int, int, int, i
     if protocol == "anthropic":
         input_tokens = safe_int(usage.get("input_tokens", usage.get("prompt_tokens", 0)))
         output_tokens = safe_int(usage.get("output_tokens", usage.get("completion_tokens", 0)))
-        cache_read_tokens = safe_int(
-            usage.get("cache_read_input_tokens", usage.get("cache_read_tokens", 0))
-        )
+        cache_read_tokens = safe_int(usage.get("cache_read_input_tokens", usage.get("cache_read_tokens", 0)))
         cache_creation_tokens = safe_int(
             usage.get("cache_creation_input_tokens", usage.get("cache_creation_tokens", 0))
         )
@@ -183,9 +183,7 @@ def extract_usage_tokens(payload: dict, protocol: str) -> tuple[int, int, int, i
     prompt_tokens = safe_int(usage.get("prompt_tokens", usage.get("input_tokens", 0)))
     output_tokens = safe_int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
     token_details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
-    cache_read_tokens = safe_int(
-        token_details.get("cached_tokens", usage.get("cache_read_input_tokens", 0))
-    )
+    cache_read_tokens = safe_int(token_details.get("cached_tokens", usage.get("cache_read_input_tokens", 0)))
     cache_creation_tokens = safe_int(
         token_details.get("cache_creation_tokens", usage.get("cache_creation_input_tokens", 0))
     )

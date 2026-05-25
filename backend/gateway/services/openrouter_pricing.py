@@ -4,6 +4,7 @@ Fetches model pricing from OpenRouter API for market-price lookups.
 
 OpenRouter API: https://openrouter.ai/api/v1/models
 """
+
 from __future__ import annotations
 
 import logging
@@ -148,10 +149,10 @@ class OpenRouterPricingSync:
             "cache_creation_cost_per_million": Decimal("0"),
             "context_length": model_data.get("context_length"),
             "max_output_tokens": model_data.get("top_provider", {}).get("max_completion_tokens")
-                              or model_data.get("max_output_tokens"),
+            or model_data.get("max_output_tokens"),
             "supports_streaming": True,  # Most OpenRouter models support streaming
             "supports_vision": "vision" in str(model_data.get("architecture", {}).get("modality", "")).lower()
-                              or any(x in model_id.lower() for x in ["vision", "claude-3", "gpt-4o"]),
+            or any(x in model_id.lower() for x in ["vision", "claude-3", "gpt-4o"]),
             "supports_function_calling": "tools" in model_data.get("architecture", {}).get("features", []),
             "supports_json_mode": True,  # Most modern models support JSON mode
             "is_active": True,

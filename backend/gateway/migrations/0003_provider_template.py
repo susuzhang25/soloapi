@@ -1,6 +1,6 @@
 import uuid
-from django.db import migrations, models
 
+from django.db import migrations, models
 
 BUILTIN_TEMPLATES = [
     {
@@ -28,8 +28,11 @@ BUILTIN_TEMPLATES = [
         "api_key_header": "x-api-key",
         "default_model": "claude-sonnet-4-5",
         "supported_models": [
-            "claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-3-5",
-            "claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022",
+            "claude-opus-4-5",
+            "claude-sonnet-4-5",
+            "claude-haiku-3-5",
+            "claude-3-7-sonnet-20250219",
+            "claude-3-5-sonnet-20241022",
         ],
         "website_url": "https://console.anthropic.com",
         "sort_index": 20,
@@ -45,8 +48,12 @@ BUILTIN_TEMPLATES = [
         "api_key_header": "Authorization",
         "default_model": "gemini-2.0-flash",
         "supported_models": [
-            "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash",
-            "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
+            "gemini-1.5-pro",
+            "gemini-1.5-flash",
         ],
         "website_url": "https://ai.google.dev",
         "sort_index": 30,
@@ -90,8 +97,10 @@ BUILTIN_TEMPLATES = [
         "api_key_header": "Authorization",
         "default_model": "deepseek-ai/DeepSeek-V3",
         "supported_models": [
-            "deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1",
-            "Qwen/Qwen2.5-72B-Instruct", "Qwen/Qwen2.5-7B-Instruct",
+            "deepseek-ai/DeepSeek-V3",
+            "deepseek-ai/DeepSeek-R1",
+            "Qwen/Qwen2.5-72B-Instruct",
+            "Qwen/Qwen2.5-7B-Instruct",
             "meta-llama/Meta-Llama-3.1-70B-Instruct",
         ],
         "website_url": "https://siliconflow.cn",
@@ -192,7 +201,6 @@ def remove_builtin_templates(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("gateway", "0002_provider_dual_url"),
     ]
@@ -205,28 +213,49 @@ class Migration(migrations.Migration):
                 ("name", models.CharField(max_length=200)),
                 ("slug", models.SlugField(blank=True, default="", unique=True)),
                 ("description", models.TextField(blank=True, default="")),
-                ("provider_type", models.CharField(
-                    blank=True, default="", max_length=30,
-                    choices=[
-                        ("openai", "OpenAI"), ("openai_compatible", "OpenAI Compatible"),
-                        ("anthropic", "Anthropic"), ("gemini", "Gemini"),
-                        ("azure", "Azure"), ("custom", "Custom"),
-                    ],
-                )),
-                ("app_type", models.CharField(
-                    default="generic", max_length=20,
-                    choices=[
-                        ("claude", "Claude"), ("codex", "Codex"),
-                        ("gemini", "Gemini"), ("generic", "Generic"),
-                    ],
-                )),
-                ("category", models.CharField(
-                    blank=True, default="", max_length=20,
-                    choices=[
-                        ("official", "Official"), ("third_party", "Third Party"),
-                        ("cn_official", "CN Official"), ("custom", "Custom"),
-                    ],
-                )),
+                (
+                    "provider_type",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        max_length=30,
+                        choices=[
+                            ("openai", "OpenAI"),
+                            ("openai_compatible", "OpenAI Compatible"),
+                            ("anthropic", "Anthropic"),
+                            ("gemini", "Gemini"),
+                            ("azure", "Azure"),
+                            ("custom", "Custom"),
+                        ],
+                    ),
+                ),
+                (
+                    "app_type",
+                    models.CharField(
+                        default="generic",
+                        max_length=20,
+                        choices=[
+                            ("claude", "Claude"),
+                            ("codex", "Codex"),
+                            ("gemini", "Gemini"),
+                            ("generic", "Generic"),
+                        ],
+                    ),
+                ),
+                (
+                    "category",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        max_length=20,
+                        choices=[
+                            ("official", "Official"),
+                            ("third_party", "Third Party"),
+                            ("cn_official", "CN Official"),
+                            ("custom", "Custom"),
+                        ],
+                    ),
+                ),
                 ("base_url", models.URLField(blank=True, default="", max_length=500)),
                 ("openai_url", models.URLField(blank=True, default="", max_length=500)),
                 ("anthropic_url", models.URLField(blank=True, default="", max_length=500)),

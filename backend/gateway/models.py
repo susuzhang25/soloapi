@@ -69,14 +69,25 @@ class Transaction(models.Model):
     amount = models.DecimalField(max_digits=16, decimal_places=6, verbose_name="金额")
     payment_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="支付金额")
     payment_currency = models.CharField(max_length=10, blank=True, default="", verbose_name="支付货币")
-    base_amount_usd = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="美元基准金额")
-    exchange_rate = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("1.000000"), verbose_name="汇率")
+    base_amount_usd = models.DecimalField(
+        max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="美元基准金额"
+    )
+    exchange_rate = models.DecimalField(
+        max_digits=12, decimal_places=6, default=Decimal("1.000000"), verbose_name="汇率"
+    )
     payment_provider = models.CharField(max_length=50, blank=True, default="", verbose_name="支付渠道")
     payment_status = models.CharField(max_length=30, blank=True, default="", verbose_name="支付状态")
     balance_before = models.DecimalField(max_digits=16, decimal_places=6, verbose_name="变动前余额")
     balance_after = models.DecimalField(max_digits=16, decimal_places=6, verbose_name="变动后余额")
     description = models.TextField(blank=True, default="", verbose_name="描述")
-    operator = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="operated_transactions", verbose_name="操作人")
+    operator = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="operated_transactions",
+        verbose_name="操作人",
+    )
     reference_type = models.CharField(max_length=50, blank=True, default="", verbose_name="关联类型")
     reference_id = models.CharField(max_length=100, blank=True, default="", verbose_name="关联ID")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
@@ -115,7 +126,9 @@ class Provider(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
     name = models.CharField(max_length=200, verbose_name="名称")
-    provider_type = models.CharField(max_length=30, choices=PROVIDER_TYPE_CHOICES, blank=True, default="", verbose_name="提供商类型")
+    provider_type = models.CharField(
+        max_length=30, choices=PROVIDER_TYPE_CHOICES, blank=True, default="", verbose_name="提供商类型"
+    )
     app_type = models.CharField(max_length=20, choices=APP_TYPE_CHOICES, default="generic", verbose_name="应用类型")
     api_key = models.TextField(blank=True, default="", verbose_name="API 密钥")
     api_key_header = models.CharField(max_length=100, default="Authorization", verbose_name="API Key 请求头")
@@ -128,9 +141,15 @@ class Provider(models.Model):
     website_url = models.URLField(max_length=500, blank=True, default="", verbose_name="官网地址")
     icon = models.CharField(max_length=100, blank=True, default="", verbose_name="图标")
     icon_color = models.CharField(max_length=50, blank=True, default="", verbose_name="图标颜色")
-    cost_multiplier = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("1.0"), verbose_name="费用倍率")
-    limit_daily_usd = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True, verbose_name="每日限额(USD)")
-    limit_monthly_usd = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True, verbose_name="每月限额(USD)")
+    cost_multiplier = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("1.0"), verbose_name="费用倍率"
+    )
+    limit_daily_usd = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True, verbose_name="每日限额(USD)"
+    )
+    limit_monthly_usd = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True, verbose_name="每月限额(USD)"
+    )
     limit_requests_per_minute = models.IntegerField(null=True, blank=True, verbose_name="每分钟请求限制")
     limit_tokens_per_minute = models.IntegerField(null=True, blank=True, verbose_name="每分钟Token限制")
     is_enabled = models.BooleanField(default=True, verbose_name="是否启用")
@@ -163,15 +182,23 @@ class ProviderTemplate(models.Model):
     slug = models.SlugField(max_length=100, unique=True, blank=True, default="", verbose_name="标识符")
     description = models.TextField(blank=True, default="", verbose_name="描述")
     provider_type = models.CharField(
-        max_length=30, choices=Provider.PROVIDER_TYPE_CHOICES, blank=True, default="",
+        max_length=30,
+        choices=Provider.PROVIDER_TYPE_CHOICES,
+        blank=True,
+        default="",
         verbose_name="提供商类型",
     )
     app_type = models.CharField(
-        max_length=20, choices=Provider.APP_TYPE_CHOICES, default="generic",
+        max_length=20,
+        choices=Provider.APP_TYPE_CHOICES,
+        default="generic",
         verbose_name="应用类型",
     )
     category = models.CharField(
-        max_length=20, choices=Provider.CATEGORY_CHOICES, blank=True, default="",
+        max_length=20,
+        choices=Provider.CATEGORY_CHOICES,
+        blank=True,
+        default="",
         verbose_name="分类",
     )
     base_url = models.URLField(max_length=500, blank=True, default="", verbose_name="基础 URL")
@@ -247,7 +274,9 @@ class ProviderKey(models.Model):
 
 
 class ModelMapping(models.Model):
-    provider = models.ForeignKey(Provider, on_delete=models.CASCADE, related_name="model_mappings", verbose_name="提供商")
+    provider = models.ForeignKey(
+        Provider, on_delete=models.CASCADE, related_name="model_mappings", verbose_name="提供商"
+    )
     platform_model = models.CharField(max_length=200, verbose_name="平台模型")
     provider_model = models.CharField(max_length=200, verbose_name="供应商模型")
     is_active = models.BooleanField(default=True, verbose_name="是否启用")
@@ -268,16 +297,34 @@ class ModelMapping(models.Model):
 class ModelPricing(models.Model):
     model_id = models.CharField(max_length=200, primary_key=True, verbose_name="模型ID")
     display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
-    input_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输入价格($/百万token)")
-    output_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输出价格($/百万token)")
-    cache_read_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存读取价格($/百万token)")
-    cache_creation_cost_per_million = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存创建价格($/百万token)")
-    fixed_request_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="固定请求费用(USD)")
-    usd_cny_rate = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("7.2000"), verbose_name="美元/人民币汇率")
-    cost_buffer = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("1.2000"), verbose_name="成本缓冲")
+    input_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输入价格($/百万token)"
+    )
+    output_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输出价格($/百万token)"
+    )
+    cache_read_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存读取价格($/百万token)"
+    )
+    cache_creation_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存创建价格($/百万token)"
+    )
+    fixed_request_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="固定请求费用(USD)"
+    )
+    usd_cny_rate = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("7.2000"), verbose_name="美元/人民币汇率"
+    )
+    cost_buffer = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("1.2000"), verbose_name="成本缓冲"
+    )
     markup = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("2.0000"), verbose_name="加价倍率")
-    credits_per_cny = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("100.0000"), verbose_name="每元积分数")
-    min_charge_credits = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("0.010000"), verbose_name="最低扣减积分")
+    credits_per_cny = models.DecimalField(
+        max_digits=12, decimal_places=4, default=Decimal("100.0000"), verbose_name="每元积分数"
+    )
+    min_charge_credits = models.DecimalField(
+        max_digits=12, decimal_places=6, default=Decimal("0.010000"), verbose_name="最低扣减积分"
+    )
     request_quota_supported = models.BooleanField(default=True, verbose_name="支持请求配额")
     context_length = models.IntegerField(null=True, blank=True, verbose_name="上下文长度")
     max_output_tokens = models.IntegerField(null=True, blank=True, verbose_name="最大输出Token数")
@@ -335,7 +382,9 @@ class UserRequestQuota(models.Model):
 
 class ApiKey(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
-    provider = models.ForeignKey(Provider, on_delete=models.SET_NULL, null=True, blank=True, related_name="api_keys", verbose_name="提供商")
+    provider = models.ForeignKey(
+        Provider, on_delete=models.SET_NULL, null=True, blank=True, related_name="api_keys", verbose_name="提供商"
+    )
     name = models.CharField(max_length=200, blank=True, default="", verbose_name="名称")
     key_hash = models.CharField(max_length=64, unique=True, verbose_name="密钥哈希")
     key_value = models.TextField(blank=True, default="", verbose_name="密钥值")
@@ -343,10 +392,16 @@ class ApiKey(models.Model):
     is_active = models.BooleanField(default=True, verbose_name="是否启用")
     expires_at = models.DateTimeField(null=True, blank=True, verbose_name="过期时间")
     rate_limit_per_minute = models.IntegerField(null=True, blank=True, verbose_name="每分钟频率限制")
-    daily_limit_usd = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True, verbose_name="每日限额(USD)")
+    daily_limit_usd = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True, verbose_name="每日限额(USD)"
+    )
     total_requests = models.IntegerField(default=0, verbose_name="总请求数")
-    total_cost_usd = models.DecimalField(max_digits=14, decimal_places=6, default=Decimal("0"), verbose_name="总费用(USD)")
-    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="api_keys", verbose_name="用户")
+    total_cost_usd = models.DecimalField(
+        max_digits=14, decimal_places=6, default=Decimal("0"), verbose_name="总费用(USD)"
+    )
+    user = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="api_keys", verbose_name="用户"
+    )
     tags = models.TextField(blank=True, default="", verbose_name="标签")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
     last_used_at = models.DateTimeField(null=True, blank=True, verbose_name="最后使用时间")
@@ -373,21 +428,45 @@ class RequestLog(models.Model):
     output_tokens = models.IntegerField(default=0, verbose_name="输出Token数")
     cache_read_tokens = models.IntegerField(default=0, verbose_name="缓存读取Token数")
     cache_creation_tokens = models.IntegerField(default=0, verbose_name="缓存创建Token数")
-    input_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="输入费用(USD)")
-    output_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="输出费用(USD)")
-    cache_read_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="缓存读取费用(USD)")
-    cache_creation_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="缓存创建费用(USD)")
-    total_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="总费用(USD)")
-    revenue_amount_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="营收金额(USD)")
-    gross_profit_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="毛利(USD)")
-    cost_multiplier = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("1.0"), verbose_name="费用倍率")
+    input_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="输入费用(USD)"
+    )
+    output_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="输出费用(USD)"
+    )
+    cache_read_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="缓存读取费用(USD)"
+    )
+    cache_creation_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="缓存创建费用(USD)"
+    )
+    total_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="总费用(USD)"
+    )
+    revenue_amount_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="营收金额(USD)"
+    )
+    gross_profit_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="毛利(USD)"
+    )
+    cost_multiplier = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("1.0"), verbose_name="费用倍率"
+    )
     charge_mode = models.CharField(max_length=30, blank=True, default="", verbose_name="计费模式")
-    charged_credits = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="扣减积分")
-    charged_quota = models.ForeignKey(UserRequestQuota, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="扣减配额")
+    charged_credits = models.DecimalField(
+        max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="扣减积分"
+    )
+    charged_quota = models.ForeignKey(
+        UserRequestQuota, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="扣减配额"
+    )
     quota_count_before = models.IntegerField(null=True, blank=True, verbose_name="配额扣减前")
     quota_count_after = models.IntegerField(null=True, blank=True, verbose_name="配额扣减后")
-    credit_balance_before = models.DecimalField(max_digits=16, decimal_places=6, null=True, blank=True, verbose_name="积分余额(前)")
-    credit_balance_after = models.DecimalField(max_digits=16, decimal_places=6, null=True, blank=True, verbose_name="积分余额(后)")
+    credit_balance_before = models.DecimalField(
+        max_digits=16, decimal_places=6, null=True, blank=True, verbose_name="积分余额(前)"
+    )
+    credit_balance_after = models.DecimalField(
+        max_digits=16, decimal_places=6, null=True, blank=True, verbose_name="积分余额(后)"
+    )
     is_refunded = models.BooleanField(default=False, verbose_name="是否退款")
     latency_ms = models.IntegerField(null=True, blank=True, verbose_name="延迟(毫秒)")
     first_token_ms = models.IntegerField(null=True, blank=True, verbose_name="首Token延迟(毫秒)")
@@ -425,7 +504,9 @@ class UsageDailyRollup(models.Model):
     output_tokens = models.BigIntegerField(default=0, verbose_name="输出Token数")
     cache_read_tokens = models.BigIntegerField(default=0, verbose_name="缓存读取Token数")
     cache_creation_tokens = models.BigIntegerField(default=0, verbose_name="缓存创建Token数")
-    total_cost_usd = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("0"), verbose_name="总费用(USD)")
+    total_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=6, default=Decimal("0"), verbose_name="总费用(USD)"
+    )
     avg_latency_ms = models.IntegerField(null=True, blank=True, verbose_name="平均延迟(毫秒)")
     min_latency_ms = models.IntegerField(null=True, blank=True, verbose_name="最小延迟(毫秒)")
     max_latency_ms = models.IntegerField(null=True, blank=True, verbose_name="最大延迟(毫秒)")
@@ -450,7 +531,9 @@ class ProviderHealth(models.Model):
         ("unknown", "未知"),
     ]
 
-    provider = models.OneToOneField(Provider, on_delete=models.CASCADE, primary_key=True, related_name="health", verbose_name="提供商")
+    provider = models.OneToOneField(
+        Provider, on_delete=models.CASCADE, primary_key=True, related_name="health", verbose_name="提供商"
+    )
     app_type = models.CharField(max_length=20, default="generic", verbose_name="应用类型")
     is_healthy = models.BooleanField(default=True, verbose_name="是否健康")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="unknown", verbose_name="状态")
@@ -531,12 +614,18 @@ class GatewaySettings(models.Model):
     cb_recovery_timeout = models.IntegerField(default=60, help_text="熔断恢复超时(秒)", verbose_name="熔断恢复超时")
     cooldown_auth_error = models.IntegerField(default=600, help_text="认证错误冷却(秒)", verbose_name="认证错误冷却")
     cooldown_rate_limit = models.IntegerField(default=30, help_text="限流冷却(秒)", verbose_name="限流冷却")
-    cooldown_server_error = models.IntegerField(default=120, help_text="服务器错误冷却(秒)", verbose_name="服务器错误冷却")
-    cooldown_quota_exhausted = models.IntegerField(default=3600, help_text="配额耗尽冷却(秒)", verbose_name="配额耗尽冷却")
+    cooldown_server_error = models.IntegerField(
+        default=120, help_text="服务器错误冷却(秒)", verbose_name="服务器错误冷却"
+    )
+    cooldown_quota_exhausted = models.IntegerField(
+        default=3600, help_text="配额耗尽冷却(秒)", verbose_name="配额耗尽冷却"
+    )
     cooldown_timeout = models.IntegerField(default=60, help_text="超时冷却(秒)", verbose_name="超时冷却")
 
     prompt_caching_enabled = models.BooleanField(default=False, verbose_name="启用 Prompt Caching")
-    max_tokens_cap = models.IntegerField(default=4096, help_text="全局 max_tokens 上限", verbose_name="全局 max_tokens 上限")
+    max_tokens_cap = models.IntegerField(
+        default=4096, help_text="全局 max_tokens 上限", verbose_name="全局 max_tokens 上限"
+    )
     default_max_tokens = models.IntegerField(default=2048, help_text="默认 max_tokens", verbose_name="默认 max_tokens")
 
     log_level = models.CharField(

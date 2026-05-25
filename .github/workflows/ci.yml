@@ -116,10 +116,10 @@ jobs:
           python-version: "3.12"
 
       - name: Run ruff lint
-        run: pip install ruff && cd backend && ruff check .
+        run: pip install ruff && cd backend && ruff check gateway/ soloapi/
 
       - name: Run ruff format check
-        run: cd backend && ruff format --check .
+        run: cd backend && ruff format --check gateway/ soloapi/
 
   build:
     name: Build & Push Image

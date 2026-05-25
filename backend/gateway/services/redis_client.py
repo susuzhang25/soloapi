@@ -136,6 +136,7 @@ def safe_set_json(key: str, value: dict[str, Any], ex: int | None = None) -> boo
 
 # ── Cache version helpers (used by provider_state.py and key_pool.py) ──────────
 
+
 def cache_version_get(key: str) -> str:
     """Read a cache version from Redis. Returns ``"0"`` on miss or failure."""
     return safe_get(key) or "0"

@@ -12,12 +12,8 @@ CLIENT_PROFILES = {
     "json_default": lambda request_timeout, connect_timeout: httpx.Timeout(
         min(request_timeout, 30), connect=min(connect_timeout, 5)
     ),
-    "json_slow": lambda request_timeout, connect_timeout: httpx.Timeout(
-        request_timeout, connect=connect_timeout
-    ),
-    "stream_default": lambda request_timeout, connect_timeout: httpx.Timeout(
-        request_timeout, connect=connect_timeout
-    ),
+    "json_slow": lambda request_timeout, connect_timeout: httpx.Timeout(request_timeout, connect=connect_timeout),
+    "stream_default": lambda request_timeout, connect_timeout: httpx.Timeout(request_timeout, connect=connect_timeout),
 }
 
 

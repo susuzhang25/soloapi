@@ -5,6 +5,7 @@
   2. ``settings.GATEWAY_SETTINGS`` (environment variables)
   3. Hard-coded fallback
 """
+
 from __future__ import annotations
 
 import logging
@@ -61,9 +62,11 @@ class GatewayConfigService:
             return cls._db_values
         try:
             from gateway.models import GatewaySettings
+
             gs = GatewaySettings.load()
-            cls._db_values = {f.name: getattr(gs, f.name) for f in gs._meta.fields
-                              if f.name not in ("id", "updated_at")}
+            cls._db_values = {
+                f.name: getattr(gs, f.name) for f in gs._meta.fields if f.name not in ("id", "updated_at")
+            }
         except Exception:
             cls._db_values = {}
         return cls._db_values

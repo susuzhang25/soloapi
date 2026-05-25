@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('gateway', '0003_provider_template'),
+        ("gateway", "0003_provider_template"),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='providertemplate',
-            name='slug',
-            field=models.SlugField(blank=True, default='', max_length=100, unique=True),
+            model_name="providertemplate",
+            name="slug",
+            field=models.SlugField(blank=True, default="", max_length=100, unique=True),
         ),
     ]

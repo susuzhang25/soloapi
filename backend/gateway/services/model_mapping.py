@@ -1,5 +1,4 @@
-from typing import Optional
-from gateway.models import Provider, ModelMapping
+from gateway.models import ModelMapping
 
 
 class ModelMappingService:

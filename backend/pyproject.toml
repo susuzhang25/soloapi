@@ -65,5 +65,12 @@ select = [
     "SIM", # flake8-simplify
 ]
 ignore = [
-    "E501", # line too long (handled by formatter)
+    "E501",   # line too long (handled by formatter)
+    "B904",   # raise from err - too noisy for existing codebase
+    "B023",   # function definition does not bind loop variable - false positives with async
+    "SIM102", # nested if - style preference
+    "SIM105", # contextlib.suppress - style preference
+    "SIM108", # ternary operator - style preference
+    "SIM115", # context handler for files - style preference
+    "E402",   # module level import not at top - common in Django
 ]

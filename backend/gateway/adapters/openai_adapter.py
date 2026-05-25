@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import AsyncGenerator
 from typing import Any
 
 
@@ -333,7 +334,11 @@ class OpenAIAdapter:
                         if buffering_template or not emitted_text:
                             buffered_text = candidate
                             stripped = candidate.lstrip()
-                            if stripped.startswith("<tool>") or stripped.startswith("<|tool_calls_section_begin|>") or stripped.startswith("<"):
+                            if (
+                                stripped.startswith("<tool>")
+                                or stripped.startswith("<|tool_calls_section_begin|>")
+                                or stripped.startswith("<")
+                            ):
                                 buffering_template = True
                                 inferred_calls, _ = OpenAIAdapter._extract_tool_calls_from_text(candidate)
                                 if inferred_calls:
@@ -378,7 +383,12 @@ class OpenAIAdapter:
                             yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': int(_time.time()), 'model': model, 'choices': [{'index': 0, 'delta': {'tool_calls': [tool_call]}, 'finish_reason': None}]})}\n\n"
                         buffered_text = ""
                         stop_reason = "tool_use"
-                    finish_map = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls", "stop_sequence": "stop"}
+                    finish_map = {
+                        "end_turn": "stop",
+                        "max_tokens": "length",
+                        "tool_use": "tool_calls",
+                        "stop_sequence": "stop",
+                    }
                     finish_reason = finish_map.get(stop_reason, "stop")
                     usage_delta = data.get("usage", {})
                     finished = True
@@ -390,7 +400,11 @@ class OpenAIAdapter:
                         "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
                     }
                     if usage_delta:
-                        chunk["usage"] = {"prompt_tokens": 0, "completion_tokens": usage_delta.get("output_tokens", output_tokens), "total_tokens": usage_delta.get("output_tokens", output_tokens)}
+                        chunk["usage"] = {
+                            "prompt_tokens": 0,
+                            "completion_tokens": usage_delta.get("output_tokens", output_tokens),
+                            "total_tokens": usage_delta.get("output_tokens", output_tokens),
+                        }
                     yield f"data: {json.dumps(chunk)}\n\n"
                     yield "data: [DONE]\n\n"
                     return
@@ -402,6 +416,7 @@ class OpenAIAdapter:
     @staticmethod
     def responses_to_chat(body: dict) -> dict:
         from gateway.adapters.anthropic_adapter import AnthropicAdapter
+
         messages = []
         if "instructions" in body:
             messages.append({"role": "system", "content": body["instructions"]})
@@ -411,9 +426,16 @@ class OpenAIAdapter:
                     content = item.get("content", "")
                     if item.get("type") == "message":
                         content = item.get("content", "")
-                    messages.append({"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(content)})
+                    messages.append(
+                        {"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(content)}
+                    )
                 elif item.get("type") == "message":
-                    messages.append({"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(item.get("content", ""))})
+                    messages.append(
+                        {
+                            "role": item.get("role", "user"),
+                            "content": AnthropicAdapter._normalize_content(item.get("content", "")),
+                        }
+                    )
                 elif item.get("type") == "function_call_output":
                     messages.append(
                         {

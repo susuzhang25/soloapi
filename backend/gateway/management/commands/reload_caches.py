@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
-from gateway.services.model_mapping import ModelMappingService
+
 from gateway.services.cost import CostService
+from gateway.services.model_mapping import ModelMappingService
 
 
 class Command(BaseCommand):

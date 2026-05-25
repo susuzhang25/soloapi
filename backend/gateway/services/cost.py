@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
+from decimal import ROUND_HALF_UP, ROUND_UP, Decimal
 
 from gateway.models import ModelPricing
 from gateway.services.redis_client import safe_delete, safe_get_json, safe_set_json
@@ -57,10 +57,16 @@ class CostService:
 
         try:
             p = ModelPricing.objects.only(
-                "input_cost_per_million", "output_cost_per_million",
-                "cache_read_cost_per_million", "cache_creation_cost_per_million",
-                "fixed_request_cost_usd", "usd_cny_rate", "cost_buffer",
-                "markup", "credits_per_cny", "min_charge_credits",
+                "input_cost_per_million",
+                "output_cost_per_million",
+                "cache_read_cost_per_million",
+                "cache_creation_cost_per_million",
+                "fixed_request_cost_usd",
+                "usd_cny_rate",
+                "cost_buffer",
+                "markup",
+                "credits_per_cny",
+                "min_charge_credits",
                 "request_quota_supported",
             ).get(model_id__iexact=model_lower, is_active=True)
             data = cls._serialize_pricing(p)

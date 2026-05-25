@@ -1,22 +1,23 @@
 """Shared authentication helpers, decorators, and serialization utilities."""
 
-import secrets
 from functools import wraps
 from pathlib import Path
-from typing import Optional
 
 from django.conf import settings
-from django.utils import timezone
 from ninja.errors import HttpError
 
-from gateway.models import (
-    User, Transaction, Provider, ProviderKey, ProviderHealth,
-    ModelMapping, ModelPricing, ApiKey, RequestLog,
-)
 from gateway.api.schemas import ProviderRef
-
+from gateway.models import (
+    ModelMapping,
+    ModelPricing,
+    Provider,
+    ProviderKey,
+    RequestLog,
+    User,
+)
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
+
 
 class AuthError(Exception):
     pass
@@ -37,13 +38,15 @@ _TOKEN_TTL = 7 * 24 * 3600  # 7 days
 
 def _store_token(token: str, user_id: str) -> None:
     from gateway.services.redis_client import safe_set
+
     key = f"gateway:session:{token}"
     if not safe_set(key, str(user_id), ex=_TOKEN_TTL):
         _fallback_store[token] = str(user_id)
 
 
 def _get_user_from_store(token: str) -> User:
-    from gateway.services.redis_client import safe_get, safe_delete
+    from gateway.services.redis_client import safe_delete, safe_get
+
     key = f"gateway:session:{token}"
     uid = safe_get(key)
     if not uid and token in _fallback_store:
@@ -70,6 +73,7 @@ def _api_auth(request):
 
 def _require_auth(func):
     """Decorator: validates Bearer token and injects request.api_user."""
+
     @wraps(func)
     def wrapper(request, *args, **kwargs):
         try:
@@ -77,11 +81,13 @@ def _require_auth(func):
         except AuthError as e:
             raise HttpError(401, str(e))
         return func(request, *args, **kwargs)
+
     return wrapper
 
 
 def _require_admin(func):
     """Decorator: auth + admin role check."""
+
     @wraps(func)
     def wrapper(request, *args, **kwargs):
         try:
@@ -91,6 +97,7 @@ def _require_admin(func):
         if request.api_user.role != "admin":
             raise HttpError(403, "需要管理员权限")
         return func(request, *args, **kwargs)
+
     return wrapper
 
 
@@ -106,7 +113,8 @@ def _require_admin_check(request):
 
 # ── Serialization helpers ─────────────────────────────────────────────────────
 
-def _ts(dt) -> Optional[int]:
+
+def _ts(dt) -> int | None:
     """Convert a datetime to unix timestamp (seconds) or None."""
     if dt is None:
         return None
@@ -281,7 +289,7 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
             provider_name = provider_model.strip()
             if platform and provider_name:
                 mappings_to_create[platform] = provider_name
-    for m in (supported_models or []):
+    for m in supported_models or []:
         platform = m.lower().strip()
         if platform and platform not in mappings_to_create:
             mappings_to_create[platform] = m.strip()
@@ -309,9 +317,9 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
         if pricing_created:
             created_pricings.append(platform_model)
 
-    ModelMapping.objects.filter(provider=provider).exclude(
-        platform_model__in=mappings_to_create.keys()
-    ).update(is_active=False)
+    ModelMapping.objects.filter(provider=provider).exclude(platform_model__in=mappings_to_create.keys()).update(
+        is_active=False
+    )
 
     return created_mappings, created_pricings
 
@@ -326,16 +334,20 @@ def _list_backups() -> list[dict]:
     backup_dir = _backup_dir()
     backups = []
     for f in sorted(backup_dir.glob("*.json.gz"), reverse=True):
-        backups.append({
-            "filename": f.name,
-            "size_bytes": f.stat().st_size,
-            "created_at": int(f.stat().st_mtime),
-        })
+        backups.append(
+            {
+                "filename": f.name,
+                "size_bytes": f.stat().st_size,
+                "created_at": int(f.stat().st_mtime),
+            }
+        )
     for f in sorted(backup_dir.glob("*.db"), reverse=True):
-        backups.append({
-            "filename": f.name,
-            "size_bytes": f.stat().st_size,
-            "created_at": int(f.stat().st_mtime),
-        })
+        backups.append(
+            {
+                "filename": f.name,
+                "size_bytes": f.stat().st_size,
+                "created_at": int(f.stat().st_mtime),
+            }
+        )
     backups.sort(key=lambda b: b["created_at"], reverse=True)
     return backups

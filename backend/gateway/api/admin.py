@@ -5,14 +5,12 @@ import io
 import time
 from datetime import datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
-from typing import Optional
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core import management
 from django.db import transaction as db_transaction
-from django.db.models import Q, Sum, Count, Avg
+from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek, TruncYear
 from django.http import FileResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -20,26 +18,57 @@ from ninja.errors import HttpError
 
 from gateway.api import api
 from gateway.api.deps import (
-    _require_admin, _require_admin_check, _ts, _provider_to_dict, _provider_key_to_dict,
-    _log_to_dict, _pricing_to_dict, _sync_model_artifacts,
-    _backup_dir, _list_backups, _user_to_dict,
+    _backup_dir,
+    _list_backups,
+    _log_to_dict,
+    _pricing_to_dict,
+    _provider_key_to_dict,
+    _provider_to_dict,
+    _require_admin,
+    _require_admin_check,
+    _sync_model_artifacts,
+    _ts,
+    _user_to_dict,
 )
 from gateway.api.schemas import (
-    ProviderOut, ProviderCreateIn, ProviderUpdateIn, ProviderKeyOut, ProviderKeyIn,
-    TestResult, HealthResponse, ProviderHealthOut,
-    UserOut, UserCreateIn, BalanceIn, TransactionOut, ResetPasswordIn,
-    RequestQuotaIn, RequestQuotaOut, SyncResult, ModelPricingUpdateIn,
-    BackupStatusOut, BackupCreatedOut, BackupRecordOut,
-    GatewaySettingsOut, GatewaySettingsIn,
+    BackupCreatedOut,
+    BackupRecordOut,
+    BackupStatusOut,
+    BalanceIn,
+    GatewaySettingsIn,
+    GatewaySettingsOut,
+    HealthResponse,
+    ModelPricingUpdateIn,
+    ProviderCreateIn,
+    ProviderKeyIn,
+    ProviderKeyOut,
+    ProviderOut,
+    ProviderUpdateIn,
+    RequestQuotaIn,
+    RequestQuotaOut,
+    ResetPasswordIn,
+    SyncResult,
+    TestResult,
+    TransactionOut,
+    UserCreateIn,
+    UserOut,
 )
 from gateway.models import (
-    User, Transaction, Provider, ProviderKey, ProviderHealth,
-    ModelMapping, ModelPricing, ApiKey, RequestLog, UserRequestQuota,
+    ApiKey,
     GatewaySettings,
+    ModelMapping,
+    ModelPricing,
+    Provider,
+    ProviderHealth,
+    ProviderKey,
+    RequestLog,
+    Transaction,
+    User,
+    UserRequestQuota,
 )
-from gateway.services.gateway_config import GatewayConfigService
 from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
+from gateway.services.gateway_config import GatewayConfigService
 from gateway.services.quota import expire_stale_quotas, normalize_model_scope
 
 
@@ -90,6 +119,7 @@ def _gross_margin(revenue: Decimal, profit: Decimal) -> float:
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN DASHBOARD
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 @api.get("/admin/dashboard", tags=["Admin"])
 @_require_admin
@@ -152,6 +182,7 @@ def admin_dashboard(request):
 
 # Business management endpoints.
 
+
 @api.get("/admin/business/summary", tags=["Admin"])
 @_require_admin
 def business_summary(request, start_time: int = 0, end_time: int = 0):
@@ -196,8 +227,7 @@ def business_timeseries(request, start_time: int = 0, end_time: int = 0, group_b
     bucket = _trunc_for_group(group_by)
 
     usage_rows = (
-        RequestLog.objects
-        .filter(created_at__gte=start, created_at__lte=end)
+        RequestLog.objects.filter(created_at__gte=start, created_at__lte=end)
         .annotate(bucket=bucket)
         .values("bucket")
         .annotate(
@@ -210,8 +240,7 @@ def business_timeseries(request, start_time: int = 0, end_time: int = 0, group_b
         .order_by("bucket")
     )
     payment_rows = (
-        Transaction.objects
-        .filter(created_at__gte=start, created_at__lte=end)
+        Transaction.objects.filter(created_at__gte=start, created_at__lte=end)
         .annotate(bucket=bucket)
         .values("bucket")
         .annotate(
@@ -227,21 +256,25 @@ def business_timeseries(request, start_time: int = 0, end_time: int = 0, group_b
         revenue = row["revenue"] or Decimal("0")
         profit = row["profit"] or Decimal("0")
         series.setdefault(key, {"bucket": key})
-        series[key].update({
-            "requests": row["requests"] or 0,
-            "charged_credits": float(row["charged_credits"] or Decimal("0")),
-            "recognized_revenue_usd": float(revenue),
-            "cost_usd": float(row["cost"] or Decimal("0")),
-            "gross_profit_usd": float(profit),
-            "gross_margin": _gross_margin(revenue, profit),
-        })
+        series[key].update(
+            {
+                "requests": row["requests"] or 0,
+                "charged_credits": float(row["charged_credits"] or Decimal("0")),
+                "recognized_revenue_usd": float(revenue),
+                "cost_usd": float(row["cost"] or Decimal("0")),
+                "gross_profit_usd": float(profit),
+                "gross_margin": _gross_margin(revenue, profit),
+            }
+        )
     for row in payment_rows:
         key = _bucket_key(row["bucket"])
         series.setdefault(key, {"bucket": key})
-        series[key].update({
-            "sales_amount_usd": float(row["sales"] or Decimal("0")),
-            "recharged_credits": float(row["recharged_credits"] or Decimal("0")),
-        })
+        series[key].update(
+            {
+                "sales_amount_usd": float(row["sales"] or Decimal("0")),
+                "recharged_credits": float(row["recharged_credits"] or Decimal("0")),
+            }
+        )
 
     defaults = {
         "sales_amount_usd": 0,
@@ -263,10 +296,19 @@ def business_timeseries(request, start_time: int = 0, end_time: int = 0, group_b
 
 @api.get("/admin/business/usage-records", tags=["Admin"])
 @_require_admin
-def business_usage_records(request, page: int = 1, page_size: int = 20,
-                           start_time: int = 0, end_time: int = 0,
-                           model: str = "", provider_id: str = "", user_id: str = "",
-                           app_type: str = "", charge_mode: str = "", loss_only: bool = False):
+def business_usage_records(
+    request,
+    page: int = 1,
+    page_size: int = 20,
+    start_time: int = 0,
+    end_time: int = 0,
+    model: str = "",
+    provider_id: str = "",
+    user_id: str = "",
+    app_type: str = "",
+    charge_mode: str = "",
+    loss_only: bool = False,
+):
     start, end = _parse_time_range(start_time, end_time)
     logs = RequestLog.objects.filter(created_at__gte=start, created_at__lte=end)
     if model:
@@ -289,20 +331,31 @@ def business_usage_records(request, page: int = 1, page_size: int = 20,
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [_log_to_dict(log) for log in logs[start_idx:start_idx + page_size]],
+        "items": [_log_to_dict(log) for log in logs[start_idx : start_idx + page_size]],
     }
 
 
 @api.get("/admin/business/revenue-records", tags=["Admin"])
 @_require_admin
-def business_revenue_records(request, page: int = 1, page_size: int = 20,
-                             start_time: int = 0, end_time: int = 0,
-                             user_id: str = "", payment_provider: str = "", payment_status: str = ""):
+def business_revenue_records(
+    request,
+    page: int = 1,
+    page_size: int = 20,
+    start_time: int = 0,
+    end_time: int = 0,
+    user_id: str = "",
+    payment_provider: str = "",
+    payment_status: str = "",
+):
     start, end = _parse_time_range(start_time, end_time)
-    txs = Transaction.objects.select_related("user").filter(
-        created_at__gte=start,
-        created_at__lte=end,
-    ).filter(Q(base_amount_usd__gt=0) | Q(payment_amount__gt=0) | Q(type__in=["recharge", "credit_recharge"]))
+    txs = (
+        Transaction.objects.select_related("user")
+        .filter(
+            created_at__gte=start,
+            created_at__lte=end,
+        )
+        .filter(Q(base_amount_usd__gt=0) | Q(payment_amount__gt=0) | Q(type__in=["recharge", "credit_recharge"]))
+    )
     if user_id:
         txs = txs.filter(user_id=user_id)
     if payment_provider:
@@ -316,21 +369,24 @@ def business_revenue_records(request, page: int = 1, page_size: int = 20,
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [{
-            "id": str(tx.id),
-            "user_id": str(tx.user_id),
-            "username": tx.user.username if tx.user else None,
-            "type": tx.type,
-            "amount": str(tx.amount),
-            "payment_amount": str(tx.payment_amount),
-            "payment_currency": tx.payment_currency,
-            "base_amount_usd": str(tx.base_amount_usd),
-            "exchange_rate": str(tx.exchange_rate),
-            "payment_provider": tx.payment_provider or None,
-            "payment_status": tx.payment_status or None,
-            "description": tx.description or None,
-            "created_at": _ts(tx.created_at),
-        } for tx in txs[start_idx:start_idx + page_size]],
+        "items": [
+            {
+                "id": str(tx.id),
+                "user_id": str(tx.user_id),
+                "username": tx.user.username if tx.user else None,
+                "type": tx.type,
+                "amount": str(tx.amount),
+                "payment_amount": str(tx.payment_amount),
+                "payment_currency": tx.payment_currency,
+                "base_amount_usd": str(tx.base_amount_usd),
+                "exchange_rate": str(tx.exchange_rate),
+                "payment_provider": tx.payment_provider or None,
+                "payment_status": tx.payment_status or None,
+                "description": tx.description or None,
+                "created_at": _ts(tx.created_at),
+            }
+            for tx in txs[start_idx : start_idx + page_size]
+        ],
     }
 
 
@@ -370,8 +426,6 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
     except Provider.DoesNotExist:
         raise HttpError(404, "提供商不存在")
 
-    old_models = set(provider.supported_models or [])
-
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field == "cost_multiplier" and value is not None:
             value = Decimal(str(value))
@@ -383,7 +437,9 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
     provider.save()
 
     if payload.supported_models is not None or payload.model_mappings is not None:
-        supported_models = payload.supported_models if payload.supported_models is not None else provider.supported_models
+        supported_models = (
+            payload.supported_models if payload.supported_models is not None else provider.supported_models
+        )
         _sync_model_artifacts(provider, supported_models, payload.model_mappings)
 
     return _provider_to_dict(provider)
@@ -445,7 +501,11 @@ async def test_provider(request, provider_id: str, model: str = ""):
     try:
         if is_anthropic:
             url = f"{base_url}/v1/messages" if "/v1/messages" not in base_url else base_url
-            headers = {"x-api-key": api_key_value, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+            headers = {
+                "x-api-key": api_key_value,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            }
             body = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
             protocol = "anthropic"
         else:
@@ -453,7 +513,12 @@ async def test_provider(request, provider_id: str, model: str = ""):
             key_header = provider.api_key_header or "Authorization"
             key_val = f"Bearer {api_key_value}" if key_header.lower() == "authorization" else api_key_value
             headers = {key_header: key_val, "content-type": "application/json"}
-            body = {"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16, "stream": False}
+            body = {
+                "model": test_model,
+                "messages": [{"role": "user", "content": "Hi"}],
+                "max_tokens": 16,
+                "stream": False,
+            }
             protocol = "openai"
 
         client = get_async_client(protocol=protocol, timeout=30)
@@ -472,13 +537,16 @@ async def test_provider(request, provider_id: str, model: str = ""):
                 msg = rbody.get("choices", [{}])[0].get("message", {}).get("content", "")
         else:
             msg = rbody.get("error", {}).get("message") or resp.text[:200]
-        return TestResult(success=ok, status_code=resp.status_code, latency_ms=latency_ms, model=test_model, message=msg)
+        return TestResult(
+            success=ok, status_code=resp.status_code, latency_ms=latency_ms, model=test_model, message=msg
+        )
     except Exception as exc:
         latency_ms = int((time.time() - start) * 1000)
         return TestResult(success=False, latency_ms=latency_ms, model=test_model, message=str(exc))
 
 
 # ── Provider Keys ────────────────────────────────────────────────────────────
+
 
 @api.get("/admin/provider-keys", response=list[ProviderKeyOut], tags=["Admin"])
 @_require_admin
@@ -552,6 +620,7 @@ def reveal_provider_key(request, key_id: str):
 
 # ── Provider Health ──────────────────────────────────────────────────────────
 
+
 @api.get("/admin/health", response=HealthResponse, tags=["Admin"])
 @_require_admin
 def provider_health(request):
@@ -566,8 +635,13 @@ def provider_health(request):
         active_keys = keys_qs.filter(is_active=True, in_cooldown=False).count()
         cooldown_keys = keys_qs.filter(in_cooldown=True).count()
 
-        cb = {"state": "closed", "consecutive_failures": 0, "recovery_remaining_s": None,
-              "last_failure_ago_s": None, "last_success_ago_s": None}
+        cb = {
+            "state": "closed",
+            "consecutive_failures": 0,
+            "recovery_remaining_s": None,
+            "last_failure_ago_s": None,
+            "last_success_ago_s": None,
+        }
         probe = None
 
         if record:
@@ -599,15 +673,17 @@ def provider_health(request):
         if total_keys == 0 and status == "unknown":
             status = "no_keys"
 
-        result.append({
-            "id": str(p.id),
-            "name": p.name,
-            "is_enabled": p.is_enabled,
-            "status": status,
-            "circuit_breaker": cb,
-            "keys": {"total": total_keys, "available": active_keys, "in_cooldown": cooldown_keys},
-            "last_probe": probe,
-        })
+        result.append(
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "is_enabled": p.is_enabled,
+                "status": status,
+                "circuit_breaker": cb,
+                "keys": {"total": total_keys, "available": active_keys, "in_cooldown": cooldown_keys},
+                "last_probe": probe,
+            }
+        )
     return {"providers": result}
 
 
@@ -616,6 +692,7 @@ def provider_health(request):
 def reload_providers(request):
     from gateway.services import key_pool as _kp
     from gateway.services.model_mapping import ModelMappingService
+
     ModelMappingService.reload()
     _kp._key_cache.clear()
     return {"status": "ok", "message": "Provider 缓存已重载"}
@@ -624,15 +701,14 @@ def reload_providers(request):
 @api.post("/admin/circuit-breakers/reset", tags=["Admin"])
 @_require_admin
 def reset_circuit_breakers(request):
-    updated = ProviderHealth.objects.all().update(
-        is_healthy=True, status="healthy", consecutive_failures=0
-    )
+    ProviderHealth.objects.all().update(is_healthy=True, status="healthy", consecutive_failures=0)
     return {"reset": [str(p_id) for p_id in ProviderHealth.objects.values_list("provider_id", flat=True)]}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN USERS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 @api.get("/admin/users", response=list[UserOut], tags=["Admin"])
 @_require_admin
@@ -658,8 +734,9 @@ def create_user(request, payload: UserCreateIn):
 
 @api.put("/admin/users/{user_id}", tags=["Admin"])
 @_require_admin
-def update_user(request, user_id: str, display_name: str = "", email: str = "",
-                role: str = "", notes: str = "", status: str = ""):
+def update_user(
+    request, user_id: str, display_name: str = "", email: str = "", role: str = "", notes: str = "", status: str = ""
+):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
@@ -732,21 +809,24 @@ def user_transactions(request, user_id: str, limit: int = 50):
     except User.DoesNotExist:
         raise HttpError(404, "用户不存在")
     txs = user.transactions.all()[:limit]
-    return [{
-        "id": str(tx.id),
-        "type": tx.type,
-        "amount": str(tx.amount),
-        "payment_amount": str(tx.payment_amount),
-        "payment_currency": tx.payment_currency,
-        "base_amount_usd": str(tx.base_amount_usd),
-        "exchange_rate": str(tx.exchange_rate),
-        "payment_provider": tx.payment_provider or None,
-        "payment_status": tx.payment_status or None,
-        "balance_before": str(tx.balance_before),
-        "balance_after": str(tx.balance_after),
-        "description": tx.description or None,
-        "created_at": _ts(tx.created_at),
-    } for tx in txs]
+    return [
+        {
+            "id": str(tx.id),
+            "type": tx.type,
+            "amount": str(tx.amount),
+            "payment_amount": str(tx.payment_amount),
+            "payment_currency": tx.payment_currency,
+            "base_amount_usd": str(tx.base_amount_usd),
+            "exchange_rate": str(tx.exchange_rate),
+            "payment_provider": tx.payment_provider or None,
+            "payment_status": tx.payment_status or None,
+            "balance_before": str(tx.balance_before),
+            "balance_after": str(tx.balance_after),
+            "description": tx.description or None,
+            "created_at": _ts(tx.created_at),
+        }
+        for tx in txs
+    ]
 
 
 def _quota_to_dict(quota: UserRequestQuota) -> dict:
@@ -826,14 +906,25 @@ def reset_user_password(request, user_id: str, payload: ResetPasswordIn):
 # ADMIN REQUEST LOGS
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 @api.get("/admin/request-logs", tags=["Admin"])
 @_require_admin
-def list_request_logs(request, page: int = 1, page_size: int = 20,
-                       provider_id: str = "", provider_name: str = "",
-                       model: str = "", user_id: str = "", app_type: str = "",
-                       status_code: int = 0, is_streaming: Optional[bool] = None,
-                       key_name: str = "", sort: str = "desc",
-                       start_time: int = 0, end_time: int = 0):
+def list_request_logs(
+    request,
+    page: int = 1,
+    page_size: int = 20,
+    provider_id: str = "",
+    provider_name: str = "",
+    model: str = "",
+    user_id: str = "",
+    app_type: str = "",
+    status_code: int = 0,
+    is_streaming: bool | None = None,
+    key_name: str = "",
+    sort: str = "desc",
+    start_time: int = 0,
+    end_time: int = 0,
+):
     logs = RequestLog.objects.all()
 
     if model:
@@ -867,7 +958,7 @@ def list_request_logs(request, page: int = 1, page_size: int = 20,
 
     total = logs.count()
     start = (page - 1) * page_size
-    page_logs = logs.select_related("provider", "api_key", "user")[start:start + page_size]
+    page_logs = logs.select_related("provider", "api_key", "user")[start : start + page_size]
 
     return {
         "total": total,
@@ -881,6 +972,7 @@ def list_request_logs(request, page: int = 1, page_size: int = 20,
 # ADMIN MODEL PRICING
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 @api.get("/admin/model-pricing", tags=["Admin"])
 @_require_admin
 def list_model_pricing(request, provider_id: str = ""):
@@ -889,9 +981,7 @@ def list_model_pricing(request, provider_id: str = ""):
     mappings = ModelMapping.objects.select_related("provider").all()
     provider_map: dict[str, list[dict]] = {}
     for m in mappings:
-        provider_map.setdefault(m.platform_model, []).append(
-            {"id": str(m.provider.id), "name": m.provider.name}
-        )
+        provider_map.setdefault(m.platform_model, []).append({"id": str(m.provider.id), "name": m.provider.name})
     if provider_id:
         model_ids = set(m.platform_model for m in mappings if str(m.provider_id) == provider_id)
         pricing = pricing.filter(model_id__in=model_ids)
@@ -925,10 +1015,18 @@ def update_model_pricing(request, model_id: str, payload: ModelPricingUpdateIn):
         raise HttpError(404, "定价不存在")
 
     for field, value in payload.model_dump(exclude_unset=True).items():
-        if field in ("input_cost_per_million", "output_cost_per_million",
-                      "cache_read_cost_per_million", "cache_creation_cost_per_million",
-                      "fixed_request_cost_usd", "usd_cny_rate", "cost_buffer",
-                      "markup", "credits_per_cny", "min_charge_credits"):
+        if field in (
+            "input_cost_per_million",
+            "output_cost_per_million",
+            "cache_read_cost_per_million",
+            "cache_creation_cost_per_million",
+            "fixed_request_cost_usd",
+            "usd_cny_rate",
+            "cost_buffer",
+            "markup",
+            "credits_per_cny",
+            "min_charge_credits",
+        ):
             value = Decimal(str(value))
         setattr(mp, field, value)
     mp.save()
@@ -954,6 +1052,7 @@ def delete_model_pricing(request, model_id: str):
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN GATEWAY SETTINGS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 @api.get("/admin/gateway-settings", response=GatewaySettingsOut, tags=["Admin"])
 @_require_admin
@@ -1003,6 +1102,7 @@ def update_gateway_settings(request, payload: GatewaySettingsIn):
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN BACKUP / SETTINGS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 @api.get("/admin/backup/status", response=BackupStatusOut, tags=["Admin"])
 @_require_admin

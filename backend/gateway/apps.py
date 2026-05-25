@@ -127,4 +127,5 @@ class GatewayConfig(AppConfig):
         # Start the background metrics writer thread when Django is ready.
         # This runs in both WSGI and ASGI modes.
         from gateway.services.metrics import start_writer
+
         start_writer()

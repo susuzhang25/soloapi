@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import migrations, models
 
@@ -6,10 +6,7 @@ from django.db import migrations, models
 def backfill_request_log_amounts(apps, schema_editor):
     RequestLog = apps.get_model("gateway", "RequestLog")
     ModelPricing = apps.get_model("gateway", "ModelPricing")
-    pricing = {
-        p.model_id.lower(): (p.usd_cny_rate, p.credits_per_cny)
-        for p in ModelPricing.objects.all()
-    }
+    pricing = {p.model_id.lower(): (p.usd_cny_rate, p.credits_per_cny) for p in ModelPricing.objects.all()}
     default_rate = Decimal("7.2")
     default_credits_per_cny = Decimal("100")
 
@@ -32,7 +29,6 @@ def backfill_request_log_amounts(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("gateway", "0010_alter_transaction_type"),
     ]

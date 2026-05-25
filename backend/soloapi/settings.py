@@ -75,6 +75,7 @@ if not _raw_key:
         _raw_key = "django-insecure-test-only-not-for-production"
     else:
         from django.core.exceptions import ImproperlyConfigured
+
         raise ImproperlyConfigured("DJANGO_SECRET_KEY is required. Set it in your .env file.")
 SECRET_KEY = _raw_key
 
@@ -88,7 +89,9 @@ HTTPX_KEEPALIVE_EXPIRY = _env_int("HTTPX_KEEPALIVE_EXPIRY", 30)
 
 TASK_BACKEND = os.getenv(
     "TASK_BACKEND",
-    "django_tasks_redis.RedisTaskBackend" if os.getenv("REDIS_URL") else "django.tasks.backends.immediate.ImmediateBackend",
+    "django_tasks_redis.RedisTaskBackend"
+    if os.getenv("REDIS_URL")
+    else "django.tasks.backends.immediate.ImmediateBackend",
 )
 
 INSTALLED_APPS = [

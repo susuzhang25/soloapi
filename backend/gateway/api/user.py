@@ -3,19 +3,20 @@
 import hashlib
 import secrets
 from decimal import Decimal
-from typing import Optional
 
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from ninja.errors import HttpError
 
 from gateway.api import api
-from gateway.api.deps import _require_auth, _ts, _user_log_to_dict, _pricing_to_dict
+from gateway.api.deps import _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
 from gateway.api.schemas import (
-    UserApiKeyOut, UserApiKeyCreatedOut, UserModelOut, UserModelProvider,
-    ChangePasswordIn, RequestQuotaOut,
+    ChangePasswordIn,
+    RequestQuotaOut,
+    UserApiKeyOut,
+    UserModelOut,
 )
-from gateway.models import ApiKey, ModelPricing, ModelMapping, RequestLog, UserRequestQuota
+from gateway.models import ApiKey, ModelMapping, ModelPricing, RequestLog, UserRequestQuota
 from gateway.services.quota import expire_stale_quotas
 
 
@@ -42,23 +43,27 @@ def _usage_period_stats(logs):
 
 # ── User API Keys ────────────────────────────────────────────────────────────
 
+
 @api.get("/user/api-keys", response=list[UserApiKeyOut], tags=["User"])
 @_require_auth
 def list_my_keys(request):
     keys = request.api_user.api_keys.all()
-    return [{
-        "id": str(k.id),
-        "name": k.name or None,
-        "key_prefix": k.key_prefix or None,
-        "key_value": k.key_value or None,
-        "is_active": k.is_active,
-        "expires_at": _ts(k.expires_at),
-        "daily_limit_usd": str(k.daily_limit_usd) if k.daily_limit_usd else None,
-        "total_requests": k.total_requests,
-        "total_cost_usd": str(k.total_cost_usd),
-        "created_at": _ts(k.created_at),
-        "last_used_at": _ts(k.last_used_at),
-    } for k in keys]
+    return [
+        {
+            "id": str(k.id),
+            "name": k.name or None,
+            "key_prefix": k.key_prefix or None,
+            "key_value": k.key_value or None,
+            "is_active": k.is_active,
+            "expires_at": _ts(k.expires_at),
+            "daily_limit_usd": str(k.daily_limit_usd) if k.daily_limit_usd else None,
+            "total_requests": k.total_requests,
+            "total_cost_usd": str(k.total_cost_usd),
+            "created_at": _ts(k.created_at),
+            "last_used_at": _ts(k.last_used_at),
+        }
+        for k in keys
+    ]
 
 
 @api.post("/user/api-keys", tags=["User"])
@@ -110,6 +115,7 @@ def delete_my_key(request, key_id: str):
 
 # ── User Models ──────────────────────────────────────────────────────────────
 
+
 @api.get("/user/models", response=list[UserModelOut], tags=["User"])
 @_require_auth
 def list_user_models(request):
@@ -117,13 +123,12 @@ def list_user_models(request):
     mappings = ModelMapping.objects.select_related("provider").filter(is_active=True)
     provider_map: dict[str, list[dict]] = {}
     for m in mappings:
-        provider_map.setdefault(m.platform_model, []).append(
-            {"id": str(m.provider.id), "name": m.provider.name}
-        )
+        provider_map.setdefault(m.platform_model, []).append({"id": str(m.provider.id), "name": m.provider.name})
     return [_pricing_to_dict(mp, provider_map.get(mp.model_id)) for mp in pricing]
 
 
 # ── User Request Logs ────────────────────────────────────────────────────────
+
 
 @api.get("/user/request-logs", tags=["User"])
 @_require_auth
@@ -154,23 +159,27 @@ def list_my_logs(request, page: int = 1, page_size: int = 20, model: str = "", s
 def list_my_request_quotas(request):
     expire_stale_quotas(user_id=str(request.api_user.id))
     quotas = UserRequestQuota.objects.filter(user=request.api_user).order_by("-created_at")
-    return [{
-        "id": str(quota.id),
-        "user_id": str(quota.user_id),
-        "model_scope": quota.model_scope,
-        "total_count": quota.total_count,
-        "used_count": quota.used_count,
-        "remaining_count": quota.remaining_count,
-        "starts_at": _ts(quota.starts_at),
-        "expires_at": _ts(quota.expires_at),
-        "status": quota.status,
-        "notes": quota.notes or None,
-        "created_at": _ts(quota.created_at),
-        "updated_at": _ts(quota.updated_at),
-    } for quota in quotas]
+    return [
+        {
+            "id": str(quota.id),
+            "user_id": str(quota.user_id),
+            "model_scope": quota.model_scope,
+            "total_count": quota.total_count,
+            "used_count": quota.used_count,
+            "remaining_count": quota.remaining_count,
+            "starts_at": _ts(quota.starts_at),
+            "expires_at": _ts(quota.expires_at),
+            "status": quota.status,
+            "notes": quota.notes or None,
+            "created_at": _ts(quota.created_at),
+            "updated_at": _ts(quota.updated_at),
+        }
+        for quota in quotas
+    ]
 
 
 # ── User Dashboard ──────────────────────────────────────────────────────────
+
 
 @api.get("/user/dashboard", tags=["User"])
 @_require_auth
@@ -192,6 +201,7 @@ def user_dashboard(request):
 
 
 # ── User Account ────────────────────────────────────────────────────────────
+
 
 @api.get("/user/me", tags=["User"])
 @_require_auth

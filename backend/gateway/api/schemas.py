@@ -1,19 +1,20 @@
 """Pydantic schemas shared across API sub-modules."""
 
-from typing import Optional
-from ninja import Schema, Field
-
+from ninja import Field, Schema
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
+
 
 class LoginIn(Schema):
     username: str
     password: str
 
+
 class RegisterAdminIn(Schema):
     username: str
     password: str
     display_name: str = ""
+
 
 class AuthOut(Schema):
     token: str
@@ -21,6 +22,7 @@ class AuthOut(Schema):
 
 
 # ── Shared ───────────────────────────────────────────────────────────────────
+
 
 class PeriodStats(Schema):
     requests: int = 0
@@ -37,74 +39,79 @@ class PeriodStats(Schema):
 
 # ── Providers ────────────────────────────────────────────────────────────────
 
+
 class ProviderOut(Schema):
     id: str
     name: str
-    provider_type: Optional[str] = None
-    app_type: Optional[str] = None
-    api_key: Optional[str] = None
-    api_key_header: Optional[str] = None
-    base_url: Optional[str] = None
-    openai_url: Optional[str] = None
-    anthropic_url: Optional[str] = None
-    default_model: Optional[str] = None
-    supported_models: Optional[list[str]] = None
-    category: Optional[str] = None
-    website_url: Optional[str] = None
-    cost_multiplier: Optional[str] = None
-    limit_daily_usd: Optional[str] = None
-    limit_monthly_usd: Optional[str] = None
+    provider_type: str | None = None
+    app_type: str | None = None
+    api_key: str | None = None
+    api_key_header: str | None = None
+    base_url: str | None = None
+    openai_url: str | None = None
+    anthropic_url: str | None = None
+    default_model: str | None = None
+    supported_models: list[str] | None = None
+    category: str | None = None
+    website_url: str | None = None
+    cost_multiplier: str | None = None
+    limit_daily_usd: str | None = None
+    limit_monthly_usd: str | None = None
     is_enabled: bool = True
     in_failover_queue: bool = False
     weight: int = 100
-    config: Optional[dict] = None
-    created_at: Optional[int] = None
-    updated_at: Optional[int] = None
+    config: dict | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
+
 
 class ProviderCreateIn(Schema):
     name: str
     provider_type: str = "custom"
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None
-    openai_url: Optional[str] = None
-    anthropic_url: Optional[str] = None
-    default_model: Optional[str] = None
+    api_key: str | None = None
+    base_url: str | None = None
+    openai_url: str | None = None
+    anthropic_url: str | None = None
+    default_model: str | None = None
     supported_models: list[str] = []
-    category: Optional[str] = None
+    category: str | None = None
     weight: int = 100
     config: dict = {}
     model_mappings: dict[str, str] = {}
 
+
 class ProviderUpdateIn(Schema):
-    name: Optional[str] = None
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None
-    openai_url: Optional[str] = None
-    anthropic_url: Optional[str] = None
-    default_model: Optional[str] = None
-    supported_models: Optional[list[str]] = None
-    weight: Optional[int] = None
-    cost_multiplier: Optional[float] = None
-    limit_daily_usd: Optional[float] = None
-    limit_monthly_usd: Optional[float] = None
-    in_failover_queue: Optional[bool] = None
-    config: Optional[dict] = None
-    model_mappings: Optional[dict[str, str]] = None
+    name: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+    openai_url: str | None = None
+    anthropic_url: str | None = None
+    default_model: str | None = None
+    supported_models: list[str] | None = None
+    weight: int | None = None
+    cost_multiplier: float | None = None
+    limit_daily_usd: float | None = None
+    limit_monthly_usd: float | None = None
+    in_failover_queue: bool | None = None
+    config: dict | None = None
+    model_mappings: dict[str, str] | None = None
+
 
 class ProviderKeyOut(Schema):
     id: str
     provider_id: str
-    name: Optional[str] = None
+    name: str | None = None
     key_preview: str = ""
     is_active: bool = True
     in_cooldown: bool = False
     total_requests: int = 0
     total_errors: int = 0
-    last_used_at: Optional[int] = None
-    last_error: Optional[str] = None
+    last_used_at: int | None = None
+    last_error: str | None = None
     weight: int = 100
-    notes: Optional[str] = None
-    created_at: Optional[int] = None
+    notes: str | None = None
+    created_at: int | None = None
+
 
 class ProviderKeyIn(Schema):
     provider_id: str
@@ -112,12 +119,14 @@ class ProviderKeyIn(Schema):
     api_key: str
     weight: int = 100
 
+
 class TestResult(Schema):
     success: bool
     status_code: int = 0
     latency_ms: int = 0
     model: str = ""
-    message: Optional[str] = None
+    message: str | None = None
+
 
 class ProviderHealthOut(Schema):
     id: str
@@ -126,7 +135,8 @@ class ProviderHealthOut(Schema):
     status: str = "unknown"
     circuit_breaker: dict = {}
     keys: dict = {}
-    last_probe: Optional[dict] = None
+    last_probe: dict | None = None
+
 
 class HealthResponse(Schema):
     providers: list[ProviderHealthOut]
@@ -134,18 +144,20 @@ class HealthResponse(Schema):
 
 # ── Users ────────────────────────────────────────────────────────────────────
 
+
 class UserOut(Schema):
     id: str
     username: str
-    display_name: Optional[str] = None
-    email: Optional[str] = None
+    display_name: str | None = None
+    email: str | None = None
     role: str = "user"
     status: str = "active"
     balance: str = "0"
-    notes: Optional[str] = None
-    created_at: Optional[int] = None
-    updated_at: Optional[int] = None
-    last_login_at: Optional[int] = None
+    notes: str | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
+    last_login_at: int | None = None
+
 
 class UserCreateIn(Schema):
     username: str
@@ -155,12 +167,14 @@ class UserCreateIn(Schema):
     notes: str = ""
     password: str = ""
 
+
 class UserUpdateIn(Schema):
-    display_name: Optional[str] = None
-    email: Optional[str] = None
-    role: Optional[str] = None
-    notes: Optional[str] = None
-    status: Optional[str] = None
+    display_name: str | None = None
+    email: str | None = None
+    role: str | None = None
+    notes: str | None = None
+    status: str | None = None
+
 
 class BalanceIn(Schema):
     amount: str
@@ -170,8 +184,8 @@ class BalanceIn(Schema):
 class RequestQuotaIn(Schema):
     model_scope: str
     total_count: int
-    starts_at: Optional[int] = None
-    expires_at: Optional[int] = None
+    starts_at: int | None = None
+    expires_at: int | None = None
     notes: str = ""
 
 
@@ -182,12 +196,12 @@ class RequestQuotaOut(Schema):
     total_count: int
     used_count: int
     remaining_count: int
-    starts_at: Optional[int] = None
-    expires_at: Optional[int] = None
+    starts_at: int | None = None
+    expires_at: int | None = None
     status: str = "active"
-    notes: Optional[str] = None
-    created_at: Optional[int] = None
-    updated_at: Optional[int] = None
+    notes: str | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
 
 
 class TransactionOut(Schema):
@@ -198,12 +212,13 @@ class TransactionOut(Schema):
     payment_currency: str = ""
     base_amount_usd: str = "0"
     exchange_rate: str = "1"
-    payment_provider: Optional[str] = None
-    payment_status: Optional[str] = None
+    payment_provider: str | None = None
+    payment_status: str | None = None
     balance_before: str
     balance_after: str
-    description: Optional[str] = None
-    created_at: Optional[int] = None
+    description: str | None = None
+    created_at: int | None = None
+
 
 class ResetPasswordIn(Schema):
     new_password: str
@@ -211,17 +226,18 @@ class ResetPasswordIn(Schema):
 
 # ── Request Logs ─────────────────────────────────────────────────────────────
 
+
 class RequestLogOut(Schema):
     id: int
-    request_id: Optional[str] = None
-    provider_id: Optional[str] = None
-    provider_name: Optional[str] = None
-    api_key_name: Optional[str] = None
-    api_key_id: Optional[str] = None
-    user_id: Optional[str] = None
-    app_type: Optional[str] = None
-    model: Optional[str] = None
-    request_model: Optional[str] = None
+    request_id: str | None = None
+    provider_id: str | None = None
+    provider_name: str | None = None
+    api_key_name: str | None = None
+    api_key_id: str | None = None
+    user_id: str | None = None
+    app_type: str | None = None
+    model: str | None = None
+    request_model: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
@@ -234,32 +250,34 @@ class RequestLogOut(Schema):
     revenue_amount_usd: str = "0"
     gross_profit_usd: str = "0"
     cost_multiplier: str = "1"
-    charge_mode: Optional[str] = None
+    charge_mode: str | None = None
     charged_credits: str = "0"
-    charged_quota_id: Optional[str] = None
-    quota_count_before: Optional[int] = None
-    quota_count_after: Optional[int] = None
-    credit_balance_before: Optional[str] = None
-    credit_balance_after: Optional[str] = None
+    charged_quota_id: str | None = None
+    quota_count_before: int | None = None
+    quota_count_after: int | None = None
+    credit_balance_before: str | None = None
+    credit_balance_after: str | None = None
     is_refunded: bool = False
-    latency_ms: Optional[int] = None
-    first_token_ms: Optional[int] = None
+    latency_ms: int | None = None
+    first_token_ms: int | None = None
     status_code: int = 0
-    error_message: Optional[str] = None
-    error_type: Optional[str] = None
+    error_message: str | None = None
+    error_type: str | None = None
     is_streaming: bool = False
-    client_ip: Optional[str] = None
-    user_agent: Optional[str] = None
-    session_id: Optional[str] = None
+    client_ip: str | None = None
+    user_agent: str | None = None
+    session_id: str | None = None
     created_at: int = 0
-    completed_at: Optional[int] = None
+    completed_at: int | None = None
 
 
 # ── Model Pricing ────────────────────────────────────────────────────────────
 
+
 class ProviderRef(Schema):
     id: str
     name: str
+
 
 class ModelPricingOut(Schema):
     model_id: str
@@ -275,8 +293,8 @@ class ModelPricingOut(Schema):
     credits_per_cny: str = "100"
     min_charge_credits: str = "0.01"
     request_quota_supported: bool = True
-    context_length: Optional[int] = None
-    max_output_tokens: Optional[int] = None
+    context_length: int | None = None
+    max_output_tokens: int | None = None
     supports_streaming: bool = True
     supports_vision: bool = False
     supports_function_calling: bool = False
@@ -285,26 +303,28 @@ class ModelPricingOut(Schema):
     updated_at: int = 0
     providers: list[ProviderRef] = []
 
+
 class ModelPricingUpdateIn(Schema):
-    display_name: Optional[str] = None
-    input_cost_per_million: Optional[str] = None
-    output_cost_per_million: Optional[str] = None
-    cache_read_cost_per_million: Optional[str] = None
-    cache_creation_cost_per_million: Optional[str] = None
-    fixed_request_cost_usd: Optional[str] = None
-    usd_cny_rate: Optional[str] = None
-    cost_buffer: Optional[str] = None
-    markup: Optional[str] = None
-    credits_per_cny: Optional[str] = None
-    min_charge_credits: Optional[str] = None
-    request_quota_supported: Optional[bool] = None
-    context_length: Optional[int] = None
-    max_output_tokens: Optional[int] = None
-    supports_streaming: Optional[bool] = None
-    supports_vision: Optional[bool] = None
-    supports_function_calling: Optional[bool] = None
-    supports_json_mode: Optional[bool] = None
-    is_active: Optional[bool] = None
+    display_name: str | None = None
+    input_cost_per_million: str | None = None
+    output_cost_per_million: str | None = None
+    cache_read_cost_per_million: str | None = None
+    cache_creation_cost_per_million: str | None = None
+    fixed_request_cost_usd: str | None = None
+    usd_cny_rate: str | None = None
+    cost_buffer: str | None = None
+    markup: str | None = None
+    credits_per_cny: str | None = None
+    min_charge_credits: str | None = None
+    request_quota_supported: bool | None = None
+    context_length: int | None = None
+    max_output_tokens: int | None = None
+    supports_streaming: bool | None = None
+    supports_vision: bool | None = None
+    supports_function_calling: bool | None = None
+    supports_json_mode: bool | None = None
+    is_active: bool | None = None
+
 
 class SyncResult(Schema):
     message: str
@@ -313,16 +333,19 @@ class SyncResult(Schema):
 
 # ── Backup ───────────────────────────────────────────────────────────────────
 
+
 class BackupStatusOut(Schema):
     running: bool = False
     frequency: str = "weekly"
-    last_backup_at: Optional[int] = None
-    next_backup_at: Optional[int] = None
+    last_backup_at: int | None = None
+    next_backup_at: int | None = None
+
 
 class BackupRecordOut(Schema):
     filename: str
     size_bytes: int
     created_at: int
+
 
 class BackupCreatedOut(Schema):
     filename: str
@@ -330,63 +353,69 @@ class BackupCreatedOut(Schema):
     created_at: int
     reason: str = ""
 
+
 class BackupRestoreOut(Schema):
     filename: str
     restored_at: int
-    safety_backup: Optional[BackupCreatedOut] = None
+    safety_backup: BackupCreatedOut | None = None
 
 
 # ── User Portal ──────────────────────────────────────────────────────────────
 
+
 class UserApiKeyOut(Schema):
     id: str
-    name: Optional[str] = None
-    key_prefix: Optional[str] = None
-    key_value: Optional[str] = None
+    name: str | None = None
+    key_prefix: str | None = None
+    key_value: str | None = None
     is_active: bool = True
-    expires_at: Optional[int] = None
-    daily_limit_usd: Optional[str] = None
+    expires_at: int | None = None
+    daily_limit_usd: str | None = None
     total_requests: int = 0
     total_cost_usd: str = "0"
-    created_at: Optional[int] = None
-    last_used_at: Optional[int] = None
+    created_at: int | None = None
+    last_used_at: int | None = None
+
 
 class UserApiKeyCreatedOut(Schema):
     id: str
-    name: Optional[str] = None
-    key_prefix: Optional[str] = None
-    key_value: Optional[str] = None
+    name: str | None = None
+    key_prefix: str | None = None
+    key_value: str | None = None
     is_active: bool = True
-    expires_at: Optional[int] = None
-    daily_limit_usd: Optional[str] = None
+    expires_at: int | None = None
+    daily_limit_usd: str | None = None
     total_requests: int = 0
     total_cost_usd: str = "0"
-    created_at: Optional[int] = None
-    last_used_at: Optional[int] = None
+    created_at: int | None = None
+    last_used_at: int | None = None
     raw_key: str
+
 
 class UserRequestLogOut(Schema):
     id: int
-    provider_id: Optional[str] = None
-    provider_name: Optional[str] = None
-    api_key_name: Optional[str] = None
-    model: Optional[str] = None
+    provider_id: str | None = None
+    provider_name: str | None = None
+    api_key_name: str | None = None
+    model: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     total_cost_usd: str = "0"
-    charge_mode: Optional[str] = None
+    charge_mode: str | None = None
     charged_credits: str = "0"
-    quota_count_before: Optional[int] = None
-    quota_count_after: Optional[int] = None
-    latency_ms: Optional[int] = None
+    quota_count_before: int | None = None
+    quota_count_after: int | None = None
+    latency_ms: int | None = None
     status_code: int = 0
-    error_message: Optional[str] = None
+    error_message: str | None = None
     is_streaming: bool = False
     created_at: int = 0
+
 
 class UserModelProvider(Schema):
     id: str
     name: str
+
 
 class UserModelOut(Schema):
     model_id: str
@@ -395,8 +424,8 @@ class UserModelOut(Schema):
     output_cost_per_million: str = "0"
     cache_read_cost_per_million: str = "0"
     cache_creation_cost_per_million: str = "0"
-    context_length: Optional[int] = None
-    max_output_tokens: Optional[int] = None
+    context_length: int | None = None
+    max_output_tokens: int | None = None
     supports_streaming: bool = True
     supports_vision: bool = False
     supports_function_calling: bool = False
@@ -404,23 +433,26 @@ class UserModelOut(Schema):
     is_active: bool = True
     providers: list[UserModelProvider] = []
 
+
 class UserDashboardOut(Schema):
     balance: float = 0
     active_api_keys: int = 0
     today: PeriodStats = Field(default_factory=PeriodStats)
     total: PeriodStats = Field(default_factory=PeriodStats)
 
+
 class UserProfileOut(Schema):
     id: str
     username: str
-    email: Optional[str] = None
+    email: str | None = None
     display_name: str = ""
     role: str = "user"
     status: str = "active"
     balance: str = "0"
-    notes: Optional[str] = None
-    created_at: Optional[int] = None
-    last_login_at: Optional[int] = None
+    notes: str | None = None
+    created_at: int | None = None
+    last_login_at: int | None = None
+
 
 class ChangePasswordIn(Schema):
     old_password: str
@@ -428,6 +460,7 @@ class ChangePasswordIn(Schema):
 
 
 # ── Gateway Settings ─────────────────────────────────────────────────────────
+
 
 class GatewaySettingsOut(Schema):
     thinking_mode: str = "force_disable"
@@ -458,27 +491,27 @@ class GatewaySettingsOut(Schema):
 
 
 class GatewaySettingsIn(Schema):
-    thinking_mode: Optional[str] = None
-    provider_selection_mode: Optional[str] = None
-    provider_cache_enabled: Optional[bool] = None
-    provider_cache_ttl: Optional[int] = None
-    max_provider_attempts: Optional[int] = None
-    max_key_attempts_per_provider: Optional[int] = None
-    failover_enabled: Optional[bool] = None
-    failover_max_attempts: Optional[int] = None
-    request_timeout: Optional[int] = None
-    stream_timeout: Optional[int] = None
-    upstream_connect_timeout: Optional[int] = None
-    cb_failure_threshold: Optional[int] = None
-    cb_recovery_timeout: Optional[int] = None
-    cooldown_auth_error: Optional[int] = None
-    cooldown_rate_limit: Optional[int] = None
-    cooldown_server_error: Optional[int] = None
-    cooldown_quota_exhausted: Optional[int] = None
-    cooldown_timeout: Optional[int] = None
-    prompt_caching_enabled: Optional[bool] = None
-    max_tokens_cap: Optional[int] = None
-    default_max_tokens: Optional[int] = None
-    log_level: Optional[str] = None
-    request_trace_enabled: Optional[bool] = None
-    log_request_body: Optional[bool] = None
+    thinking_mode: str | None = None
+    provider_selection_mode: str | None = None
+    provider_cache_enabled: bool | None = None
+    provider_cache_ttl: int | None = None
+    max_provider_attempts: int | None = None
+    max_key_attempts_per_provider: int | None = None
+    failover_enabled: bool | None = None
+    failover_max_attempts: int | None = None
+    request_timeout: int | None = None
+    stream_timeout: int | None = None
+    upstream_connect_timeout: int | None = None
+    cb_failure_threshold: int | None = None
+    cb_recovery_timeout: int | None = None
+    cooldown_auth_error: int | None = None
+    cooldown_rate_limit: int | None = None
+    cooldown_server_error: int | None = None
+    cooldown_quota_exhausted: int | None = None
+    cooldown_timeout: int | None = None
+    prompt_caching_enabled: bool | None = None
+    max_tokens_cap: int | None = None
+    default_max_tokens: int | None = None
+    log_level: str | None = None
+    request_trace_enabled: bool | None = None
+    log_request_body: bool | None = None

@@ -53,19 +53,13 @@ class ProviderStateManager:
         current_version = cls._version()
         now = time.monotonic()
         with cls._lock:
-            if (
-                cls._providers_cache
-                and cls._cache_version == current_version
-                and now - cls._cache_at < cls._ttl
-            ):
+            if cls._providers_cache and cls._cache_version == current_version and now - cls._cache_at < cls._ttl:
                 return list(cls._providers_cache)
 
         from gateway.models import Provider
 
         providers = list(
-            Provider.objects.filter(is_enabled=True)
-            .select_related("health")
-            .order_by("-weight", "sort_index", "name")
+            Provider.objects.filter(is_enabled=True).select_related("health").order_by("-weight", "sort_index", "name")
         )
         with cls._lock:
             cls._providers_cache = providers
