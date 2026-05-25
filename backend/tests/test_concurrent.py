@@ -31,9 +31,11 @@ from tests.conftest import openai_chat_response, anthropic_response
 
 def _fake_api_key():
     user = MagicMock()
+    user.id = ""
     user.balance = Decimal("1000.00")
     key = MagicMock()
     key.id = "concurrent-key-id"
+    key.pk = None
     key.user = user
     key.daily_limit_usd = None
     key.rate_limit_per_minute = 0

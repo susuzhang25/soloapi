@@ -193,6 +193,53 @@ def test_detect_client_app_uses_beta_hint_for_claude_code():
     assert proxy._detect_client_app(request, "claude") == "claude-code"
 
 
+def test_detect_client_app_uses_claude_cli_user_agent():
+    request = SimpleNamespace(headers={"User-Agent": "claude-cli/2.1.140 (external, cli)"})
+
+    assert proxy._detect_client_app(request, "claude") == "claude-code"
+
+
+def test_anthropic_normalize_request_preserves_tool_blocks():
+    from gateway.adapters.anthropic_adapter import AnthropicAdapter
+
+    tool_result = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_123",
+        "content": "command output",
+    }
+    tool_use = {
+        "type": "tool_use",
+        "id": "toolu_123",
+        "name": "Bash",
+        "input": {"command": "pwd"},
+    }
+    body = {
+        "messages": [
+            {"role": "assistant", "content": [tool_use]},
+            {"role": "user", "content": [tool_result]},
+        ],
+    }
+
+    normalized = AnthropicAdapter.normalize_request(body)
+
+    assert normalized["messages"][0]["content"] == [tool_use]
+    assert normalized["messages"][1]["content"] == [tool_result]
+
+
+def test_anthropic_normalize_request_converts_input_text_blocks():
+    from gateway.adapters.anthropic_adapter import AnthropicAdapter
+
+    body = {
+        "messages": [
+            {"role": "user", "content": [{"type": "input_text", "text": "hello"}]},
+        ],
+    }
+
+    normalized = AnthropicAdapter.normalize_request(body)
+
+    assert normalized["messages"][0]["content"] == [{"type": "text", "text": "hello"}]
+
+
 def test_extract_usage_from_sse_accepts_compact_data_field():
     lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
 

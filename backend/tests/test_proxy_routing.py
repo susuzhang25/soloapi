@@ -5,12 +5,14 @@ so tests are fast and focus on routing / protocol-bridge logic.
 """
 import json
 import time
+import uuid
 from decimal import Decimal
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
 import pytest_asyncio
+import httpx
 from django.test import AsyncClient
 
 from tests.conftest import openai_chat_response, anthropic_response
@@ -32,9 +34,11 @@ class _DetailedResult:
 def _fake_api_key():
     """Build a minimal mock ApiKey + User."""
     user = MagicMock()
+    user.id = ""
     user.balance = Decimal("100.00")
     key = MagicMock()
     key.id = "fake-key-id"
+    key.pk = None
     key.user = user
     key.daily_limit_usd = None
     key.rate_limit_per_minute = 0
@@ -88,6 +92,15 @@ class _FakeStreamResponse:
             yield line
 
 
+class _InterruptedStreamResponse(_FakeStreamResponse):
+    async def aiter_lines(self):
+        for line in self._lines:
+            yield line
+        raise httpx.RemoteProtocolError(
+            "peer closed connection without sending complete message body"
+        )
+
+
 class _FakeStreamClient:
     def __init__(self, lines, status_code=200, error_body=None, headers=None):
         self._lines = lines
@@ -97,6 +110,16 @@ class _FakeStreamClient:
 
     def stream(self, method, url, json, headers):
         return _FakeStreamResponse(self._lines, self._status_code, self._error_body, self._headers)
+
+
+class _InterruptedStreamClient(_FakeStreamClient):
+    def stream(self, method, url, json, headers):
+        return _InterruptedStreamResponse(
+            self._lines,
+            self._status_code,
+            self._error_body,
+            self._headers,
+        )
 
 
 class _SequencedStreamClient:
@@ -856,6 +879,80 @@ async def test_openai_streaming_records_output_and_costs(provider_openai, api_ke
     assert log.total_cost_usd == Decimal("0.000023")
     assert log.charge_mode == "credit"
     assert log.charged_credits == Decimal("0.039744")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_stream_interruption_records_failed_status(provider_openai, api_key_user):
+    from gateway.proxy import _stream_with_failover
+    from gateway.models import ApiKey
+
+    _, api_key_obj = api_key_user
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    billing_payloads = []
+    provider_failures = []
+
+    async def _capture_billing(**kwargs):
+        billing_payloads.append(kwargs)
+
+    def _capture_provider_failure(provider_id, error=""):
+        provider_failures.append((provider_id, error))
+
+    lines = [
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
+    ]
+
+    with (
+        patch("gateway.proxy.get_async_client", return_value=_InterruptedStreamClient(lines)),
+        patch("gateway.proxy._record_and_bill", side_effect=_capture_billing),
+        patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure),
+    ):
+        chunks = []
+        async for chunk in _stream_with_failover(
+            providers=[provider_openai],
+            body={"model": "test-model", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            model="test-model",
+            client_protocol="openai",
+            api_key=api_key,
+            app_type="codex",
+            request_id="req-stream-interrupted",
+            start=time.monotonic(),
+            client_ip="127.0.0.1",
+            max_attempts=1,
+            max_key_attempts=1,
+            timeout=30,
+        ):
+            chunks.append(chunk.decode())
+
+    assert chunks == []
+    assert billing_payloads[0]["status_code"] == 502
+    assert "peer closed connection" in billing_payloads[0]["error_message"]
+    assert provider_failures
+
+
+@pytest.mark.django_db(transaction=True)
+def test_estimated_input_cost_blocks_obvious_insufficient_balance(db):
+    from gateway.models import ModelPricing
+    from gateway.proxy import _check_estimated_input_cost
+    from gateway.services.cost import CostService
+
+    ModelPricing.objects.create(
+        model_id="expensive-input-model",
+        input_cost_per_million=Decimal("1000.000000"),
+        output_cost_per_million=Decimal("0.000000"),
+        is_active=True,
+    )
+    CostService._loaded = False
+    user = MagicMock()
+    user.id = str(uuid.uuid4())
+    user.balance = Decimal("1.000000")
+    api_key = MagicMock()
+    api_key.user = user
+    body = {"messages": [{"role": "user", "content": "x" * 10000}]}
+
+    response = _check_estimated_input_cost(api_key, "expensive-input-model", body)
+
+    assert response is not None
+    assert response.status_code == 402
 
 
 @pytest.mark.django_db(transaction=True)

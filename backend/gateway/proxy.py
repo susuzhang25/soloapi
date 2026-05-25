@@ -822,9 +822,18 @@ def _sse_event_has_data(lines: list[str]) -> bool:
     return any(line.startswith("data:") for line in lines)
 
 
+def _valid_uuid(value) -> str:
+    if value in (None, ""):
+        return ""
+    try:
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
 def _check_balance(api_key: Optional[ApiKey], model: str = "") -> Optional[JsonResponse]:
     """Return 402 when the key has exhausted its spending controls."""
-    api_key_id = getattr(api_key, "pk", None)
+    api_key_id = _valid_uuid(getattr(api_key, "pk", None))
     if api_key_id:
         try:
             key_limits = ApiKey.objects.only("daily_limit_usd").get(pk=api_key_id)
@@ -863,10 +872,83 @@ def _check_balance(api_key: Optional[ApiKey], model: str = "") -> Optional[JsonR
     if balance is None:
         return None
     if balance <= Decimal("0"):
-        if has_usable_request_quota(str(getattr(user, "id", "") or ""), model):
+        user_id = _valid_uuid(getattr(user, "id", None))
+        if user_id and has_usable_request_quota(user_id, model):
             return None
         return JsonResponse(
             {"error": {"type": "insufficient_balance", "message": "Insufficient balance"}},
+            status=402,
+        )
+    return None
+
+
+def _iter_text_for_token_estimate(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        parts: list[str] = []
+        for key in ("text", "content", "partial_json"):
+            parts.extend(_iter_text_for_token_estimate(value.get(key)))
+        return parts
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            parts.extend(_iter_text_for_token_estimate(item))
+        return parts
+    return [str(value)]
+
+
+def _estimate_input_tokens(body: dict) -> int:
+    """Cheap lower-bound token estimate for preflight credit checks."""
+    text_parts: list[str] = []
+    text_parts.extend(_iter_text_for_token_estimate(body.get("system")))
+    for message in body.get("messages", []) or []:
+        if isinstance(message, dict):
+            text_parts.extend(_iter_text_for_token_estimate(message.get("content")))
+    for item in body.get("input", []) or []:
+        text_parts.extend(_iter_text_for_token_estimate(item))
+    text = "\n".join(part for part in text_parts if part)
+    if not text:
+        text = json.dumps(body, ensure_ascii=False, default=str)
+    return max(1, (len(text) + 3) // 4)
+
+
+def _check_estimated_input_cost(
+    api_key: Optional[ApiKey],
+    model: str,
+    body: dict,
+) -> Optional[JsonResponse]:
+    user = getattr(api_key, "user", None) if api_key else None
+    if user is None:
+        return None
+    user_id = _valid_uuid(getattr(user, "id", None))
+    if not user_id:
+        return None
+    if user_id and has_usable_request_quota(user_id, model):
+        return None
+
+    balance = getattr(user, "balance", None)
+    if balance is None and user_id:
+        balance = AccountStateService.get_balance(user_id)
+    if balance is None:
+        return None
+
+    input_tokens = _estimate_input_tokens(body)
+    costs = CostService.calculate(model, input_tokens=input_tokens)
+    estimated_credits = costs.get("charged_credits", Decimal("0"))
+    if estimated_credits > balance:
+        return JsonResponse(
+            {
+                "error": {
+                    "type": "insufficient_balance",
+                    "message": "Insufficient balance for estimated input cost",
+                    "estimated_input_tokens": input_tokens,
+                    "estimated_credits": str(estimated_credits),
+                    "balance": str(balance),
+                }
+            },
             status=402,
         )
     return None
@@ -1151,8 +1233,15 @@ async def _stream_with_failover(
                     except Exception as exc:
                         stream_ok = False
                         stream_error = str(exc)[:200]
+                        logger.warning(
+                            "Upstream stream interrupted: provider=%s url=%s model=%s error=%s",
+                            provider.name,
+                            url,
+                            model,
+                            stream_error,
+                        )
                     finally:
-                        if committed and not success_recorded:
+                        if stream_ok and committed and not success_recorded:
                             latency = int((time.monotonic() - start) * 1000)
                             await sync_to_async(_key_success)(key)
                             await sync_to_async(HealthService.record_success)(
@@ -1162,6 +1251,14 @@ async def _stream_with_failover(
                                 str(provider.id), model, latency
                             )
                             success_recorded = True
+                        if not stream_ok:
+                            await sync_to_async(_key_error)(key, stream_error)
+                            await sync_to_async(HealthService.record_failure)(
+                                str(provider.id), stream_error
+                            )
+                            await sync_to_async(HealthService.record_model_failure)(
+                                str(provider.id), model, stream_error
+                            )
                         # Always record billing for what was received
                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_from_sse(
                             collected_lines, effective_protocol
@@ -1279,6 +1376,12 @@ async def _dispatch(
     balance_err = await sync_to_async(_check_balance, thread_sensitive=False)(api_key, model)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
+
+    estimated_cost_err = await sync_to_async(_check_estimated_input_cost, thread_sensitive=False)(
+        api_key, model, body
+    )
+    if estimated_cost_err:
+        return _attach_request_id(estimated_cost_err, request_id)
 
     select_started = time.monotonic()
     providers = await sync_to_async(_select_providers, thread_sensitive=False)(model)

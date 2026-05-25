@@ -12,8 +12,15 @@ class AnthropicAdapter:
         if isinstance(content, str):
             return content
         if isinstance(content, list):
-            if len(content) == 1 and content[0].get("type") == "text" and "text" in content[0]:
-                return content  # already standard
+            if all(isinstance(block, dict) for block in content):
+                normalized = []
+                for block in content:
+                    block_type = block.get("type")
+                    if block_type == "input_text":
+                        normalized.append({"type": "text", "text": block.get("text", "")})
+                    else:
+                        normalized.append(block)
+                return normalized
             parts = []
             for block in content:
                 if isinstance(block, str):
