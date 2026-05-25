@@ -126,6 +126,7 @@ jobs:
             sudo sed -i "s|DEPLOY_DIR|$DEPLOY_DIR|g" /etc/systemd/system/soloapi-staging-worker.service
             sudo systemctl daemon-reload
             sudo systemctl enable soloapi-staging soloapi-staging-worker
+            sudo systemctl reset-failed soloapi-staging soloapi-staging-worker || true
 
             echo "11. Restart backend & worker services"
             sudo systemctl stop soloapi-staging soloapi-staging-worker || true
@@ -133,6 +134,13 @@ jobs:
             if systemctl is-active --quiet soloapi-staging 2>/dev/null; then
               echo "Force killing lingering soloapi-staging process"
               sudo systemctl kill soloapi-staging
+              sleep 2
+            fi
+            if command -v ss >/dev/null 2>&1; then
+              sudo ss -ltnp "sport = :$APP_PORT" || true
+            fi
+            if command -v fuser >/dev/null 2>&1; then
+              sudo fuser -k "$APP_PORT/tcp" || true
               sleep 2
             fi
             sudo systemctl start soloapi-staging soloapi-staging-worker
@@ -151,6 +159,8 @@ jobs:
 
             if [ "$HEALTH_OK" = false ]; then
               echo "ERROR: Health check FAILED after $MAX_RETRIES attempts"
+              sudo systemctl status soloapi-staging soloapi-staging-worker --no-pager || true
+              sudo journalctl -u soloapi-staging -n 100 --no-pager || true
               echo "Rolling back to previous commit: $PREV_COMMIT"
               cd "$DEPLOY_DIR"
               git reset --hard "$PREV_COMMIT"
