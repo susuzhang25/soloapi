@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -140,24 +141,70 @@ def test_sse_event_has_data_detects_payload_field():
     ) is True
 
 
-def test_prepare_upstream_body_disables_qianfan_deepseek_thinking():
+def test_rewrite_anthropic_sse_for_claude_code_drops_thinking_and_reindexes():
+    state = {}
+
+    assert proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: message_start",
+            'data: {"type":"message_start","message":{"content":[]}}',
+        ],
+        state,
+    ) is not None
+    assert proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}',
+        ],
+        state,
+    ) is None
+    assert proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_delta",
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hidden"}}',
+        ],
+        state,
+    ) is None
+
+    text_start = proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}',
+        ],
+        state,
+    )
+    tool_start = proxy._rewrite_anthropic_sse_for_claude_code(
+        [
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"Glob","input":{}}}',
+        ],
+        state,
+    )
+
+    text_payload = json.loads(text_start[1][5:].strip())
+    tool_payload = json.loads(tool_start[1][5:].strip())
+    assert text_payload["index"] == 0
+    assert tool_payload["index"] == 1
+
+
+def test_prepare_upstream_body_disables_qianfan_thinking_for_all_models():
     provider = SimpleNamespace(
         name="百度千帆",
         base_url="",
         openai_url="",
         anthropic_url="https://qianfan.baidubce.com/anthropic/coding",
     )
-    body = {"messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}
+    body = {"messages": []}
 
     send_body = proxy._prepare_upstream_body(
         body,
         provider,
         "https://qianfan.baidubce.com/anthropic/coding/v1/messages",
         "anthropic",
-        "deepseek-v4-flash",
+        "kimi-k2.5",
     )
 
-    assert send_body["model"] == "deepseek-v4-flash"
+    assert send_body["model"] == "kimi-k2.5"
     assert send_body["thinking"] == {"type": "disabled"}
 
 
@@ -191,6 +238,59 @@ def test_detect_client_app_uses_beta_hint_for_claude_code():
     request = SimpleNamespace(headers={"anthropic-beta": "fine-grained-tool-streaming-2025-05-14"})
 
     assert proxy._detect_client_app(request, "claude") == "claude-code"
+
+
+def test_detect_client_app_uses_claude_cli_user_agent():
+    request = SimpleNamespace(headers={"User-Agent": "claude-cli/2.1.140 (external, cli)"})
+
+    assert proxy._detect_client_app(request, "claude") == "claude-code"
+
+
+def test_detect_client_app_uses_opencode_user_agent():
+    request = SimpleNamespace(headers={"User-Agent": "opencode/1.15.10 ai-sdk/provider-utils/4.0.23"})
+
+    assert proxy._detect_client_app(request, "codex") == "opencode"
+
+
+def test_anthropic_normalize_request_preserves_tool_blocks():
+    from gateway.adapters.anthropic_adapter import AnthropicAdapter
+
+    tool_result = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_123",
+        "content": "command output",
+    }
+    tool_use = {
+        "type": "tool_use",
+        "id": "toolu_123",
+        "name": "Bash",
+        "input": {"command": "pwd"},
+    }
+    body = {
+        "messages": [
+            {"role": "assistant", "content": [tool_use]},
+            {"role": "user", "content": [tool_result]},
+        ],
+    }
+
+    normalized = AnthropicAdapter.normalize_request(body)
+
+    assert normalized["messages"][0]["content"] == [tool_use]
+    assert normalized["messages"][1]["content"] == [tool_result]
+
+
+def test_anthropic_normalize_request_converts_input_text_blocks():
+    from gateway.adapters.anthropic_adapter import AnthropicAdapter
+
+    body = {
+        "messages": [
+            {"role": "user", "content": [{"type": "input_text", "text": "hello"}]},
+        ],
+    }
+
+    normalized = AnthropicAdapter.normalize_request(body)
+
+    assert normalized["messages"][0]["content"] == [{"type": "text", "text": "hello"}]
 
 
 def test_extract_usage_from_sse_accepts_compact_data_field():

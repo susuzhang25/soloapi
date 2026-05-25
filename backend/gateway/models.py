@@ -54,6 +54,12 @@ class Transaction(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="transactions")
     type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     amount = models.DecimalField(max_digits=16, decimal_places=6)
+    payment_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    payment_currency = models.CharField(max_length=10, blank=True, default="")
+    base_amount_usd = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    exchange_rate = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("1.000000"))
+    payment_provider = models.CharField(max_length=50, blank=True, default="")
+    payment_status = models.CharField(max_length=30, blank=True, default="")
     balance_before = models.DecimalField(max_digits=16, decimal_places=6)
     balance_after = models.DecimalField(max_digits=16, decimal_places=6)
     description = models.TextField(blank=True, default="")
@@ -340,6 +346,8 @@ class RequestLog(models.Model):
     cache_read_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
     cache_creation_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
     total_cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
+    revenue_amount_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
+    gross_profit_usd = models.DecimalField(max_digits=12, decimal_places=8, default=Decimal("0"))
     cost_multiplier = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("1.0"))
     charge_mode = models.CharField(max_length=30, blank=True, default="")
     charged_credits = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
@@ -442,3 +450,89 @@ class ProviderModelHealth(models.Model):
 
     def __str__(self):
         return f"{self.provider.name} - {self.model_id}"
+
+
+class GatewaySettings(models.Model):
+    """Singleton model for gateway runtime configuration.
+
+    Admin can override these values via Web UI.  When a field is left at
+    its default, ``GatewayConfigService.get()`` falls back to the
+    environment-variable / settings.py value.
+    """
+
+    # ── Thinking 控制 ──────────────────────────────────────────────────────
+    thinking_mode = models.CharField(
+        max_length=20,
+        default="force_disable",
+        choices=[
+            ("force_disable", "强制关闭"),
+            ("force_enable", "强制开启"),
+            ("user_choice", "自主选择"),
+        ],
+        help_text="Anthropic extended thinking 控制策略",
+    )
+
+    # ── 请求调度 ──────────────────────────────────────────────────────────
+    provider_selection_mode = models.CharField(
+        max_length=20,
+        default="load_balance",
+        choices=[
+            ("load_balance", "负载均衡"),
+            ("speed_priority", "速度优先"),
+        ],
+    )
+    provider_cache_enabled = models.BooleanField(default=True)
+    provider_cache_ttl = models.IntegerField(default=30)
+    max_provider_attempts = models.IntegerField(default=4)
+    max_key_attempts_per_provider = models.IntegerField(default=3)
+    failover_enabled = models.BooleanField(default=True)
+    failover_max_attempts = models.IntegerField(default=3)
+
+    # ── 超时与连接 ────────────────────────────────────────────────────────
+    request_timeout = models.IntegerField(default=120, help_text="非流式请求超时(秒)")
+    stream_timeout = models.IntegerField(default=300, help_text="流式请求超时(秒)")
+    upstream_connect_timeout = models.IntegerField(default=10, help_text="上游连接超时(秒)")
+
+    # ── 熔断与错误处理 ────────────────────────────────────────────────────
+    cb_failure_threshold = models.IntegerField(default=5, help_text="熔断失败阈值")
+    cb_recovery_timeout = models.IntegerField(default=60, help_text="熔断恢复超时(秒)")
+    cooldown_auth_error = models.IntegerField(default=600, help_text="认证错误冷却(秒)")
+    cooldown_rate_limit = models.IntegerField(default=30, help_text="限流冷却(秒)")
+    cooldown_server_error = models.IntegerField(default=120, help_text="服务器错误冷却(秒)")
+    cooldown_quota_exhausted = models.IntegerField(default=3600, help_text="配额耗尽冷却(秒)")
+    cooldown_timeout = models.IntegerField(default=60, help_text="超时冷却(秒)")
+
+    # ── Token 优化 ────────────────────────────────────────────────────────
+    prompt_caching_enabled = models.BooleanField(default=False)
+    max_tokens_cap = models.IntegerField(default=4096, help_text="全局 max_tokens 上限")
+    default_max_tokens = models.IntegerField(default=2048, help_text="默认 max_tokens")
+
+    # ── 日志与追踪 ────────────────────────────────────────────────────────
+    log_level = models.CharField(
+        max_length=10,
+        default="INFO",
+        choices=[
+            ("DEBUG", "Debug"),
+            ("INFO", "Info"),
+            ("WARNING", "Warning"),
+            ("ERROR", "Error"),
+        ],
+    )
+    request_trace_enabled = models.BooleanField(default=True)
+    log_request_body = models.BooleanField(default=False)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "gateway_settings"
+        verbose_name = "网关设置"
+        verbose_name_plural = verbose_name
+
+    @classmethod
+    def load(cls):
+        """Get-or-create the singleton row."""
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return f"GatewaySettings (updated {self.updated_at})"

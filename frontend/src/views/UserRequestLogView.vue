@@ -79,11 +79,11 @@ watch(searchQuery, () => {
   fetchLogs()
 })
 
-function formatCost(v: number): string {
-  if (v >= 100) return `$${v.toFixed(2)}`
-  if (v >= 1) return `$${v.toFixed(3)}`
-  if (v >= 0.01) return `$${v.toFixed(4)}`
-  return `$${v.toFixed(6)}`
+function formatCredits(credits: number): string {
+  if (credits >= 10000) return `${(credits / 1000).toFixed(1)}K`
+  if (credits >= 100) return credits.toFixed(2)
+  if (credits >= 1) return credits.toFixed(3)
+  return credits.toFixed(4)
 }
 
 function formatTime(ts: number | null): string {
@@ -128,7 +128,7 @@ onMounted(() => {
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.consumption.balance') }}</p>
-              <p class="text-xl font-bold text-emerald-600">${{ dashStats.balance.toFixed(4) }}</p>
+              <p class="text-xl font-bold text-emerald-600">{{ dashStats.balance.toFixed(4) }}</p>
             </div>
           </CardContent>
         </Card>
@@ -140,7 +140,7 @@ onMounted(() => {
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.consumption.todayCost') }}</p>
-              <p class="text-xl font-bold text-rose-600">{{ formatCost(dashStats.today.cost_usd) }}</p>
+              <p class="text-xl font-bold text-rose-600">{{ formatCredits(dashStats.today.charged_credits) }}</p>
               <p class="text-xs text-muted-foreground">{{ dashStats.today.requests }} {{ t('user.consumption.requests') }}</p>
             </div>
           </CardContent>
@@ -153,7 +153,7 @@ onMounted(() => {
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.consumption.totalCost') }}</p>
-              <p class="text-xl font-bold text-violet-600">{{ formatCost(dashStats.total.cost_usd) }}</p>
+              <p class="text-xl font-bold text-violet-600">{{ formatCredits(dashStats.total.charged_credits) }}</p>
               <p class="text-xs text-muted-foreground">{{ dashStats.total.requests }} {{ t('user.consumption.requests') }}</p>
             </div>
           </CardContent>
@@ -227,7 +227,7 @@ onMounted(() => {
               <TableCell class="align-top font-mono text-sm">{{ log.model || '—' }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ log.input_tokens }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ log.output_tokens }}</TableCell>
-              <TableCell class="align-top font-mono text-sm">${{ Number(log.total_cost_usd || 0).toFixed(4) }}</TableCell>
+              <TableCell class="align-top font-mono text-sm">{{ Number(log.charged_credits || 0).toFixed(4) }}</TableCell>
               <TableCell class="align-top whitespace-nowrap text-sm">{{ formatLatency(log.latency_ms) }}</TableCell>
               <TableCell class="align-top">
                 <span :class="['inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',

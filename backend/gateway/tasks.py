@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.db.models import F
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
 
@@ -77,6 +78,11 @@ def process_record_and_bill(
         request_quota_supported=request_quota_supported,
         status_code=status_code,
     )
+    revenue_amount_usd = CostService.calculate_revenue_usd_from_credits(
+        model,
+        charge["charged_credits"],
+    )
+    gross_profit_usd = revenue_amount_usd - total_cost
 
     RequestLog.objects.create(
         request_id=request_id,
@@ -96,6 +102,8 @@ def process_record_and_bill(
         cache_read_cost_usd=costs["cache_read_cost_usd"],
         cache_creation_cost_usd=costs["cache_creation_cost_usd"],
         total_cost_usd=total_cost,
+        revenue_amount_usd=revenue_amount_usd,
+        gross_profit_usd=gross_profit_usd,
         cost_multiplier=multiplier,
         charge_mode=charge["charge_mode"],
         charged_credits=charge["charged_credits"],
@@ -112,6 +120,13 @@ def process_record_and_bill(
         session_id=(trace_id or "")[:100],
         error_message=error_message[:500] if error_message else "",
     )
+
+    if api_key:
+        ApiKey.objects.filter(pk=api_key.pk).update(
+            total_requests=F("total_requests") + 1,
+            total_cost_usd=F("total_cost_usd") + total_cost,
+            last_used_at=timezone.now(),
+        )
 
 
 @task(queue_name="billing")

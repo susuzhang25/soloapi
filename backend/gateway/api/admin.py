@@ -3,7 +3,7 @@
 import gzip
 import io
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core import management
 from django.db import transaction as db_transaction
 from django.db.models import Q, Sum, Count, Avg
+from django.db.models.functions import TruncDay, TruncMonth, TruncWeek, TruncYear
 from django.http import FileResponse, StreamingHttpResponse
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -29,14 +30,61 @@ from gateway.api.schemas import (
     UserOut, UserCreateIn, BalanceIn, TransactionOut, ResetPasswordIn,
     RequestQuotaIn, RequestQuotaOut, SyncResult, ModelPricingUpdateIn,
     BackupStatusOut, BackupCreatedOut, BackupRecordOut,
+    GatewaySettingsOut, GatewaySettingsIn,
 )
 from gateway.models import (
     User, Transaction, Provider, ProviderKey, ProviderHealth,
     ModelMapping, ModelPricing, ApiKey, RequestLog, UserRequestQuota,
+    GatewaySettings,
 )
+from gateway.services.gateway_config import GatewayConfigService
 from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
 from gateway.services.quota import expire_stale_quotas, normalize_model_scope
+
+
+def _money_period_stats(logs):
+    cost = logs.aggregate(total=Sum("total_cost_usd"))["total"] or Decimal("0")
+    credits = logs.aggregate(total=Sum("charged_credits"))["total"] or Decimal("0")
+    revenue = logs.aggregate(total=Sum("revenue_amount_usd"))["total"] or Decimal("0")
+    gross_profit = logs.aggregate(total=Sum("gross_profit_usd"))["total"] or Decimal("0")
+    gross_margin = (gross_profit / revenue * Decimal("100")) if revenue > 0 else Decimal("0")
+    return {
+        "cost_usd": float(cost),
+        "charged_credits": float(credits),
+        "revenue_usd": float(revenue),
+        "gross_profit_usd": float(gross_profit),
+        "gross_margin": float(gross_margin),
+    }
+
+
+def _parse_time_range(start_time: int = 0, end_time: int = 0, default_days: int = 30):
+    tz = timezone.get_current_timezone()
+    end = datetime.fromtimestamp(end_time, tz=tz) if end_time else timezone.now()
+    start = datetime.fromtimestamp(start_time, tz=tz) if start_time else end - timedelta(days=default_days)
+    if start > end:
+        start, end = end, start
+    return start, end
+
+
+def _trunc_for_group(group_by: str):
+    if group_by == "week":
+        return TruncWeek("created_at")
+    if group_by == "month":
+        return TruncMonth("created_at")
+    if group_by == "year":
+        return TruncYear("created_at")
+    return TruncDay("created_at")
+
+
+def _bucket_key(dt) -> str:
+    return dt.date().isoformat() if hasattr(dt, "date") else str(dt)
+
+
+def _gross_margin(revenue: Decimal, profit: Decimal) -> float:
+    if revenue <= 0:
+        return 0
+    return float(profit / revenue * Decimal("100"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -59,13 +107,13 @@ def admin_dashboard(request):
     today_requests = today_logs.count()
     today_success = today_logs.filter(status_code__gte=200, status_code__lt=400).count()
     today_errors = today_logs.filter(status_code__gte=400).count()
-    today_cost = float(today_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0)
+    today_money = _money_period_stats(today_logs)
     today_input_tokens = today_logs.aggregate(total=Sum("input_tokens"))["total"] or 0
     today_output_tokens = today_logs.aggregate(total=Sum("output_tokens"))["total"] or 0
 
     all_logs = RequestLog.objects.all()
     total_requests = all_logs.count()
-    total_cost = float(all_logs.aggregate(total=Sum("total_cost_usd"))["total"] or 0)
+    total_money = _money_period_stats(all_logs)
     total_success = all_logs.filter(status_code__gte=200, status_code__lt=400).count()
     total_errors = all_logs.filter(status_code__gte=400).count()
     total_input_tokens = all_logs.aggregate(total=Sum("input_tokens"))["total"] or 0
@@ -84,7 +132,7 @@ def admin_dashboard(request):
             "errors": today_errors,
             "input_tokens": today_input_tokens,
             "output_tokens": today_output_tokens,
-            "cost_usd": today_cost,
+            **today_money,
         },
         "total": {
             "requests": total_requests,
@@ -92,7 +140,7 @@ def admin_dashboard(request):
             "errors": total_errors,
             "input_tokens": total_input_tokens,
             "output_tokens": total_output_tokens,
-            "cost_usd": total_cost,
+            **total_money,
             "avg_latency_ms": round(avg_latency, 1),
         },
     }
@@ -101,6 +149,190 @@ def admin_dashboard(request):
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN PROVIDERS
 # ═══════════════════════════════════════════════════════════════════════════════
+
+# Business management endpoints.
+
+@api.get("/admin/business/summary", tags=["Admin"])
+@_require_admin
+def business_summary(request, start_time: int = 0, end_time: int = 0):
+    start, end = _parse_time_range(start_time, end_time)
+    usage = RequestLog.objects.filter(created_at__gte=start, created_at__lte=end)
+    payments = Transaction.objects.filter(created_at__gte=start, created_at__lte=end)
+
+    usage_totals = usage.aggregate(
+        requests=Count("id"),
+        success=Count("id", filter=Q(status_code__gte=200, status_code__lt=400)),
+        charged_credits=Sum("charged_credits"),
+        revenue=Sum("revenue_amount_usd"),
+        cost=Sum("total_cost_usd"),
+        profit=Sum("gross_profit_usd"),
+    )
+    payment_totals = payments.aggregate(
+        sales=Sum("base_amount_usd"),
+        recharged_credits=Sum("amount", filter=Q(amount__gt=0)),
+    )
+
+    revenue = usage_totals["revenue"] or Decimal("0")
+    profit = usage_totals["profit"] or Decimal("0")
+    return {
+        "start_time": int(start.timestamp()),
+        "end_time": int(end.timestamp()),
+        "sales_amount_usd": float(payment_totals["sales"] or Decimal("0")),
+        "recharged_credits": float(payment_totals["recharged_credits"] or Decimal("0")),
+        "charged_credits": float(usage_totals["charged_credits"] or Decimal("0")),
+        "recognized_revenue_usd": float(revenue),
+        "cost_usd": float(usage_totals["cost"] or Decimal("0")),
+        "gross_profit_usd": float(profit),
+        "gross_margin": _gross_margin(revenue, profit),
+        "requests": usage_totals["requests"] or 0,
+        "success": usage_totals["success"] or 0,
+    }
+
+
+@api.get("/admin/business/timeseries", tags=["Admin"])
+@_require_admin
+def business_timeseries(request, start_time: int = 0, end_time: int = 0, group_by: str = "day"):
+    start, end = _parse_time_range(start_time, end_time)
+    bucket = _trunc_for_group(group_by)
+
+    usage_rows = (
+        RequestLog.objects
+        .filter(created_at__gte=start, created_at__lte=end)
+        .annotate(bucket=bucket)
+        .values("bucket")
+        .annotate(
+            requests=Count("id"),
+            charged_credits=Sum("charged_credits"),
+            revenue=Sum("revenue_amount_usd"),
+            cost=Sum("total_cost_usd"),
+            profit=Sum("gross_profit_usd"),
+        )
+        .order_by("bucket")
+    )
+    payment_rows = (
+        Transaction.objects
+        .filter(created_at__gte=start, created_at__lte=end)
+        .annotate(bucket=bucket)
+        .values("bucket")
+        .annotate(
+            sales=Sum("base_amount_usd"),
+            recharged_credits=Sum("amount", filter=Q(amount__gt=0)),
+        )
+        .order_by("bucket")
+    )
+
+    series: dict[str, dict] = {}
+    for row in usage_rows:
+        key = _bucket_key(row["bucket"])
+        revenue = row["revenue"] or Decimal("0")
+        profit = row["profit"] or Decimal("0")
+        series.setdefault(key, {"bucket": key})
+        series[key].update({
+            "requests": row["requests"] or 0,
+            "charged_credits": float(row["charged_credits"] or Decimal("0")),
+            "recognized_revenue_usd": float(revenue),
+            "cost_usd": float(row["cost"] or Decimal("0")),
+            "gross_profit_usd": float(profit),
+            "gross_margin": _gross_margin(revenue, profit),
+        })
+    for row in payment_rows:
+        key = _bucket_key(row["bucket"])
+        series.setdefault(key, {"bucket": key})
+        series[key].update({
+            "sales_amount_usd": float(row["sales"] or Decimal("0")),
+            "recharged_credits": float(row["recharged_credits"] or Decimal("0")),
+        })
+
+    defaults = {
+        "sales_amount_usd": 0,
+        "recharged_credits": 0,
+        "charged_credits": 0,
+        "recognized_revenue_usd": 0,
+        "cost_usd": 0,
+        "gross_profit_usd": 0,
+        "gross_margin": 0,
+        "requests": 0,
+    }
+    return {
+        "start_time": int(start.timestamp()),
+        "end_time": int(end.timestamp()),
+        "group_by": group_by,
+        "items": [{**defaults, **item} for _, item in sorted(series.items())],
+    }
+
+
+@api.get("/admin/business/usage-records", tags=["Admin"])
+@_require_admin
+def business_usage_records(request, page: int = 1, page_size: int = 20,
+                           start_time: int = 0, end_time: int = 0,
+                           model: str = "", provider_id: str = "", user_id: str = "",
+                           app_type: str = "", charge_mode: str = "", loss_only: bool = False):
+    start, end = _parse_time_range(start_time, end_time)
+    logs = RequestLog.objects.filter(created_at__gte=start, created_at__lte=end)
+    if model:
+        logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
+    if provider_id:
+        logs = logs.filter(provider_id=provider_id)
+    if user_id:
+        logs = logs.filter(user_id=user_id)
+    if app_type:
+        logs = logs.filter(app_type=app_type)
+    if charge_mode:
+        logs = logs.filter(charge_mode=charge_mode)
+    if loss_only:
+        logs = logs.filter(gross_profit_usd__lt=0)
+
+    logs = logs.select_related("provider", "api_key", "user").order_by("-created_at")
+    total = logs.count()
+    start_idx = (page - 1) * page_size
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": [_log_to_dict(log) for log in logs[start_idx:start_idx + page_size]],
+    }
+
+
+@api.get("/admin/business/revenue-records", tags=["Admin"])
+@_require_admin
+def business_revenue_records(request, page: int = 1, page_size: int = 20,
+                             start_time: int = 0, end_time: int = 0,
+                             user_id: str = "", payment_provider: str = "", payment_status: str = ""):
+    start, end = _parse_time_range(start_time, end_time)
+    txs = Transaction.objects.select_related("user").filter(
+        created_at__gte=start,
+        created_at__lte=end,
+    ).filter(Q(base_amount_usd__gt=0) | Q(payment_amount__gt=0) | Q(type__in=["recharge", "credit_recharge"]))
+    if user_id:
+        txs = txs.filter(user_id=user_id)
+    if payment_provider:
+        txs = txs.filter(payment_provider=payment_provider)
+    if payment_status:
+        txs = txs.filter(payment_status=payment_status)
+    txs = txs.order_by("-created_at")
+    total = txs.count()
+    start_idx = (page - 1) * page_size
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": [{
+            "id": str(tx.id),
+            "user_id": str(tx.user_id),
+            "username": tx.user.username if tx.user else None,
+            "type": tx.type,
+            "amount": str(tx.amount),
+            "payment_amount": str(tx.payment_amount),
+            "payment_currency": tx.payment_currency,
+            "base_amount_usd": str(tx.base_amount_usd),
+            "exchange_rate": str(tx.exchange_rate),
+            "payment_provider": tx.payment_provider or None,
+            "payment_status": tx.payment_status or None,
+            "description": tx.description or None,
+            "created_at": _ts(tx.created_at),
+        } for tx in txs[start_idx:start_idx + page_size]],
+    }
+
 
 @api.get("/admin/providers", response=list[ProviderOut], tags=["Admin"])
 @_require_admin
@@ -504,6 +736,12 @@ def user_transactions(request, user_id: str, limit: int = 50):
         "id": str(tx.id),
         "type": tx.type,
         "amount": str(tx.amount),
+        "payment_amount": str(tx.payment_amount),
+        "payment_currency": tx.payment_currency,
+        "base_amount_usd": str(tx.base_amount_usd),
+        "exchange_rate": str(tx.exchange_rate),
+        "payment_provider": tx.payment_provider or None,
+        "payment_status": tx.payment_status or None,
         "balance_before": str(tx.balance_before),
         "balance_after": str(tx.balance_after),
         "description": tx.description or None,
@@ -710,6 +948,55 @@ def delete_model_pricing(request, model_id: str):
         raise HttpError(404, "Pricing not found")
     mp.delete()
     return {"detail": "Deleted"}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN GATEWAY SETTINGS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@api.get("/admin/gateway-settings", response=GatewaySettingsOut, tags=["Admin"])
+@_require_admin
+def get_gateway_settings(request):
+    gs = GatewaySettings.load()
+    return {
+        "thinking_mode": gs.thinking_mode,
+        "provider_selection_mode": gs.provider_selection_mode,
+        "provider_cache_enabled": gs.provider_cache_enabled,
+        "provider_cache_ttl": gs.provider_cache_ttl,
+        "max_provider_attempts": gs.max_provider_attempts,
+        "max_key_attempts_per_provider": gs.max_key_attempts_per_provider,
+        "failover_enabled": gs.failover_enabled,
+        "failover_max_attempts": gs.failover_max_attempts,
+        "request_timeout": gs.request_timeout,
+        "stream_timeout": gs.stream_timeout,
+        "upstream_connect_timeout": gs.upstream_connect_timeout,
+        "cb_failure_threshold": gs.cb_failure_threshold,
+        "cb_recovery_timeout": gs.cb_recovery_timeout,
+        "cooldown_auth_error": gs.cooldown_auth_error,
+        "cooldown_rate_limit": gs.cooldown_rate_limit,
+        "cooldown_server_error": gs.cooldown_server_error,
+        "cooldown_quota_exhausted": gs.cooldown_quota_exhausted,
+        "cooldown_timeout": gs.cooldown_timeout,
+        "prompt_caching_enabled": gs.prompt_caching_enabled,
+        "max_tokens_cap": gs.max_tokens_cap,
+        "default_max_tokens": gs.default_max_tokens,
+        "log_level": gs.log_level,
+        "request_trace_enabled": gs.request_trace_enabled,
+        "log_request_body": gs.log_request_body,
+        "updated_at": gs.updated_at.isoformat() if gs.updated_at else "",
+    }
+
+
+@api.put("/admin/gateway-settings", tags=["Admin"])
+@_require_admin
+def update_gateway_settings(request, payload: GatewaySettingsIn):
+    gs = GatewaySettings.load()
+    data = payload.dict(exclude_unset=True)
+    for field, value in data.items():
+        setattr(gs, field, value)
+    gs.save()
+    GatewayConfigService.invalidate_cache()
+    return {"detail": "Gateway settings updated", "fields_updated": list(data.keys())}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

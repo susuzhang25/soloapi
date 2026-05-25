@@ -147,7 +147,7 @@ function formatTime(ts: number | null): string {
           </div>
           <div>
             <div class="text-xs text-muted-foreground">{{ t('common.balance') }}</div>
-            <div class="font-medium font-mono">${{ Number(profile.balance || 0).toFixed(2) }}</div>
+            <div class="font-medium font-mono">{{ Number(profile.balance || 0).toFixed(2) }}</div>
           </div>
           <div>
             <div class="text-xs text-muted-foreground">{{ t('account.lastLogin') }}</div>

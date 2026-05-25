@@ -11,8 +11,10 @@ import UserManagementView from '@/views/UserManagementView.vue'
 import UserKeyManagementView from '@/views/UserKeyManagementView.vue'
 import UserModelListView from '@/views/UserModelListView.vue'
 import UserRequestLogView from '@/views/UserRequestLogView.vue'
+import UserCreditsView from '@/views/UserCreditsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import AdminDashboardView from '@/views/AdminDashboardView.vue'
+import BusinessManagementView from '@/views/BusinessManagementView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -35,6 +37,7 @@ const router = createRouter({
         { path: '/admin/dashboard', name: 'dashboard', component: AdminDashboardView },
         { path: '/admin/providers', name: 'providers', component: ProviderManagementView },
         { path: '/admin/users', name: 'users', component: UserManagementView },
+        { path: '/admin/business', name: 'business', component: BusinessManagementView },
         { path: '/admin/request-logs', name: 'request-logs', component: RequestLogView },
         { path: '/admin/model-pricing', name: 'model-pricing', component: ModelPricingView },
         { path: '/admin/settings', name: 'settings', component: SettingsView },
@@ -49,6 +52,7 @@ const router = createRouter({
         { path: '/user/keys', name: 'user-keys', component: UserKeyManagementView },
         { path: '/user/models', name: 'user-models', component: UserModelListView },
         { path: '/user/request-logs', name: 'user-logs', component: UserRequestLogView },
+        { path: '/user/credits', name: 'user-credits', component: UserCreditsView },
         { path: '/user/account', name: 'user-account', component: AccountView },
       ],
     },

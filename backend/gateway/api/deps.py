@@ -197,6 +197,8 @@ def _log_to_dict(log: RequestLog) -> dict:
         "cache_read_cost_usd": str(log.cache_read_cost_usd),
         "cache_creation_cost_usd": str(log.cache_creation_cost_usd),
         "total_cost_usd": str(log.total_cost_usd),
+        "revenue_amount_usd": str(log.revenue_amount_usd),
+        "gross_profit_usd": str(log.gross_profit_usd),
         "cost_multiplier": str(log.cost_multiplier),
         "charge_mode": log.charge_mode or None,
         "charged_credits": str(log.charged_credits),

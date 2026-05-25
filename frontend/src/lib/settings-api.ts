@@ -96,3 +96,54 @@ export async function downloadBackup(config: AdminConnectionConfig, filename: st
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
+
+
+// ── Gateway Settings ─────────────────────────────────────────────────────────
+
+export interface GatewaySettings {
+  thinking_mode: string
+  provider_selection_mode: string
+  provider_cache_enabled: boolean
+  provider_cache_ttl: number
+  max_provider_attempts: number
+  max_key_attempts_per_provider: number
+  failover_enabled: boolean
+  failover_max_attempts: number
+  request_timeout: number
+  stream_timeout: number
+  upstream_connect_timeout: number
+  cb_failure_threshold: number
+  cb_recovery_timeout: number
+  cooldown_auth_error: number
+  cooldown_rate_limit: number
+  cooldown_server_error: number
+  cooldown_quota_exhausted: number
+  cooldown_timeout: number
+  prompt_caching_enabled: boolean
+  max_tokens_cap: number
+  default_max_tokens: number
+  log_level: string
+  request_trace_enabled: boolean
+  log_request_body: boolean
+  updated_at: string
+}
+
+export async function getGatewaySettings(config: AdminConnectionConfig): Promise<GatewaySettings> {
+  try {
+    const r = await apiClient(config).get<GatewaySettings>('/admin/gateway-settings')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateGatewaySettings(
+  config: AdminConnectionConfig,
+  data: Partial<GatewaySettings>,
+): Promise<{ detail: string; fields_updated: string[] }> {
+  try {
+    const r = await apiClient(config).put<{ detail: string; fields_updated: string[] }>(
+      '/admin/gateway-settings',
+      data,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}

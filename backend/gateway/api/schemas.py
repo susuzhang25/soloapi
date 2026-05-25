@@ -29,6 +29,10 @@ class PeriodStats(Schema):
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float = 0
+    charged_credits: float = 0
+    revenue_usd: float = 0
+    gross_profit_usd: float = 0
+    gross_margin: float = 0
 
 
 # ── Providers ────────────────────────────────────────────────────────────────
@@ -190,6 +194,12 @@ class TransactionOut(Schema):
     id: str
     type: str
     amount: str
+    payment_amount: str = "0"
+    payment_currency: str = ""
+    base_amount_usd: str = "0"
+    exchange_rate: str = "1"
+    payment_provider: Optional[str] = None
+    payment_status: Optional[str] = None
     balance_before: str
     balance_after: str
     description: Optional[str] = None
@@ -221,6 +231,8 @@ class RequestLogOut(Schema):
     cache_read_cost_usd: str = "0"
     cache_creation_cost_usd: str = "0"
     total_cost_usd: str = "0"
+    revenue_amount_usd: str = "0"
+    gross_profit_usd: str = "0"
     cost_multiplier: str = "1"
     charge_mode: Optional[str] = None
     charged_credits: str = "0"
@@ -413,3 +425,60 @@ class UserProfileOut(Schema):
 class ChangePasswordIn(Schema):
     old_password: str
     new_password: str
+
+
+# ── Gateway Settings ─────────────────────────────────────────────────────────
+
+class GatewaySettingsOut(Schema):
+    thinking_mode: str = "force_disable"
+    provider_selection_mode: str = "load_balance"
+    provider_cache_enabled: bool = True
+    provider_cache_ttl: int = 30
+    max_provider_attempts: int = 4
+    max_key_attempts_per_provider: int = 3
+    failover_enabled: bool = True
+    failover_max_attempts: int = 3
+    request_timeout: int = 120
+    stream_timeout: int = 300
+    upstream_connect_timeout: int = 10
+    cb_failure_threshold: int = 5
+    cb_recovery_timeout: int = 60
+    cooldown_auth_error: int = 600
+    cooldown_rate_limit: int = 30
+    cooldown_server_error: int = 120
+    cooldown_quota_exhausted: int = 3600
+    cooldown_timeout: int = 60
+    prompt_caching_enabled: bool = False
+    max_tokens_cap: int = 4096
+    default_max_tokens: int = 2048
+    log_level: str = "INFO"
+    request_trace_enabled: bool = True
+    log_request_body: bool = False
+    updated_at: str = ""
+
+
+class GatewaySettingsIn(Schema):
+    thinking_mode: Optional[str] = None
+    provider_selection_mode: Optional[str] = None
+    provider_cache_enabled: Optional[bool] = None
+    provider_cache_ttl: Optional[int] = None
+    max_provider_attempts: Optional[int] = None
+    max_key_attempts_per_provider: Optional[int] = None
+    failover_enabled: Optional[bool] = None
+    failover_max_attempts: Optional[int] = None
+    request_timeout: Optional[int] = None
+    stream_timeout: Optional[int] = None
+    upstream_connect_timeout: Optional[int] = None
+    cb_failure_threshold: Optional[int] = None
+    cb_recovery_timeout: Optional[int] = None
+    cooldown_auth_error: Optional[int] = None
+    cooldown_rate_limit: Optional[int] = None
+    cooldown_server_error: Optional[int] = None
+    cooldown_quota_exhausted: Optional[int] = None
+    cooldown_timeout: Optional[int] = None
+    prompt_caching_enabled: Optional[bool] = None
+    max_tokens_cap: Optional[int] = None
+    default_max_tokens: Optional[int] = None
+    log_level: Optional[str] = None
+    request_trace_enabled: Optional[bool] = None
+    log_request_body: Optional[bool] = None

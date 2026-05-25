@@ -11,6 +11,7 @@ import {
   Wallet,
   History,
   KeyRound,
+  TicketCheck,
 } from 'lucide-vue-next'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -56,10 +57,13 @@ import {
   adjustBalance,
   getUserTransactions,
   adminResetUserPassword,
+  listAdminUserQuotas,
+  grantAdminUserQuota,
   type UserFormValues,
   type UserRecord,
   type UserRole,
   type UserTransaction,
+  type UserRequestQuota,
 } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -104,6 +108,19 @@ const balanceForm = reactive({
 // and the target — null means closed, populated means show dialog for user.
 const resetUser = ref<UserRecord | null>(null)
 const resetPasswordValue = ref('')
+
+// ── Quota dialog state ──────────────────────────────────────────────────────
+const quotasDialogOpen = ref(false)
+const quotas = ref<UserRequestQuota[]>([])
+const loadingQuotas = ref(false)
+const grantForm = reactive({
+  model_scope: '',
+  total_count: '',
+  starts_at: '',
+  expires_at: '',
+  notes: '',
+})
+const isGranting = ref(false)
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -210,6 +227,51 @@ async function openTransactionsDialog(user: UserRecord) {
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
+}
+
+async function openQuotasDialog(user: UserRecord) {
+  balanceUser.value = user
+  quotasDialogOpen.value = true
+  grantForm.model_scope = ''
+  grantForm.total_count = ''
+  grantForm.starts_at = ''
+  grantForm.expires_at = ''
+  grantForm.notes = ''
+  loadingQuotas.value = true
+  quotas.value = []
+  try {
+    quotas.value = await listAdminUserQuotas(connection.value, user.id)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('users.quotaLoadFailed'))
+  } finally {
+    loadingQuotas.value = false
+  }
+}
+
+async function handleGrantQuota() {
+  if (!balanceUser.value || !grantForm.model_scope || !grantForm.total_count) return
+  isGranting.value = true
+  try {
+    const payload: Record<string, unknown> = {
+      model_scope: grantForm.model_scope,
+      total_count: Number(grantForm.total_count),
+    }
+    if (grantForm.starts_at) payload.starts_at = Math.floor(new Date(grantForm.starts_at).getTime() / 1000)
+    if (grantForm.expires_at) payload.expires_at = Math.floor(new Date(grantForm.expires_at).getTime() / 1000)
+    if (grantForm.notes) payload.notes = grantForm.notes
+    await grantAdminUserQuota(connection.value, balanceUser.value.id, payload as any)
+    setFeedback('success', t('users.grantSuccess'))
+    quotas.value = await listAdminUserQuotas(connection.value, balanceUser.value.id)
+    grantForm.model_scope = ''
+    grantForm.total_count = ''
+    grantForm.starts_at = ''
+    grantForm.expires_at = ''
+    grantForm.notes = ''
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('users.grantFailed'))
+  } finally {
+    isGranting.value = false
+  }
 }
 
 async function fetchUsers() {
@@ -346,7 +408,7 @@ fetchUsers()
           <div class="text-xs text-muted-foreground">{{ t('common.admin') }}</div>
         </div>
         <div class="text-center">
-          <div class="text-lg font-semibold">${{ userStats.totalBalance.toFixed(2) }}</div>
+          <div class="text-lg font-semibold">{{ userStats.totalBalance.toFixed(2) }}</div>
           <div class="text-xs text-muted-foreground">{{ t('users.totalBalance') }}</div>
         </div>
       </div>
@@ -450,7 +512,7 @@ fetchUsers()
                     </button>
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
-                    ${{ Number(user.balance || 0).toFixed(2) }}
+                    {{ Number(user.balance || 0).toFixed(2) }}
                   </TableCell>
                   <TableCell class="align-top text-xs text-muted-foreground">
                     {{ user.created_at ? new Date(user.created_at * 1000).toLocaleString(locale) : '—' }}
@@ -459,6 +521,9 @@ fetchUsers()
                     <div class="flex justify-end gap-2">
                       <Button variant="secondary" size="sm" @click="openTransactionsDialog(user)">
                         <History class="mr-2 size-4" /> {{ t('users.transactions') }}
+                      </Button>
+                      <Button variant="secondary" size="sm" @click="openQuotasDialog(user)">
+                        <TicketCheck class="mr-2 size-4" /> {{ t('users.quotas') }}
                       </Button>
                       <Button variant="secondary" size="sm" @click="openBalanceDialog(user)">
                         <Wallet class="mr-2 size-4" /> {{ t('users.adjustBalance') }}
@@ -663,13 +728,13 @@ fetchUsers()
                 <TableCell :class="['font-mono text-sm', Number(txn.amount) >= 0 ? 'text-emerald-600' : 'text-rose-600']">
                   {{ Number(txn.amount) >= 0 ? '+' : '' }}{{ txn.amount }}
                 </TableCell>
-                <TableCell class="font-mono text-sm">${{ Number(txn.balance_before).toFixed(2) }}</TableCell>
-                <TableCell class="font-mono text-sm">${{ Number(txn.balance_after).toFixed(2) }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ Number(txn.balance_before).toFixed(2) }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ Number(txn.balance_after).toFixed(2) }}</TableCell>
                 <TableCell class="max-w-[200px] truncate text-muted-foreground">
                   {{ txn.description || '—' }}
                 </TableCell>
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
-                  {{ txn.created_at ? new Date(txn.created_at * 1000).toLocaleString(locale) : '鈥?' }}
+                  {{ txn.created_at ? new Date(txn.created_at * 1000).toLocaleString(locale) : '—' }}
                 </TableCell>
               </TableRow>
 
@@ -691,6 +756,98 @@ fetchUsers()
 
         <DialogFooter>
           <Button variant="secondary" @click="transactionsDialogOpen = false">{{ t('common.close') }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- Quotas Dialog -->
+    <Dialog v-model:open="quotasDialogOpen">
+      <DialogContent class="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{{ t('users.quotaTitle', { name: balanceUser?.display_name }) }}</DialogTitle>
+        </DialogHeader>
+
+        <ScrollArea class="max-h-[250px]">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{{ t('user.credits.modelScope') }}</TableHead>
+                <TableHead>{{ t('user.credits.totalCount') }}</TableHead>
+                <TableHead>{{ t('user.credits.usedCount') }}</TableHead>
+                <TableHead>{{ t('user.credits.remainingCount') }}</TableHead>
+                <TableHead>{{ t('user.credits.status') }}</TableHead>
+                <TableHead>{{ t('user.credits.expiresAt') }}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="q in quotas" :key="q.id">
+                <TableCell class="font-mono text-sm">{{ q.model_scope }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ q.total_count }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ q.used_count }}</TableCell>
+                <TableCell class="font-mono text-sm">{{ q.remaining_count }}</TableCell>
+                <TableCell>
+                  <span
+                    :class="[
+                      'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium',
+                      q.status === 'active' ? 'bg-emerald-100 text-emerald-700' :
+                      q.status === 'expired' ? 'bg-rose-100 text-rose-700' :
+                      'bg-amber-100 text-amber-700',
+                    ]"
+                  >{{ q.status }}</span>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
+                  {{ q.expires_at ? new Date(q.expires_at * 1000).toLocaleString(locale) : '—' }}
+                </TableCell>
+              </TableRow>
+
+              <TableRow v-if="!loadingQuotas && !quotas.length">
+                <TableCell colspan="6" class="py-10 text-center text-sm text-muted-foreground">
+                  {{ t('users.noQuotas') }}
+                </TableCell>
+              </TableRow>
+
+              <TableRow v-if="loadingQuotas">
+                <TableCell colspan="6" class="py-10 text-center text-sm text-muted-foreground">
+                  <LoaderCircle class="mr-2 inline size-4 animate-spin" />
+                  {{ t('common.loading') }}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </ScrollArea>
+
+        <div class="mt-4 space-y-3 rounded-lg border p-4">
+          <p class="text-sm font-medium">{{ t('users.grantQuotaTitle') }}</p>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1">
+              <Label for="quota-scope">{{ t('users.modelScope') }}</Label>
+              <Input id="quota-scope" v-model="grantForm.model_scope" :placeholder="t('users.modelScopePlaceholder')" />
+            </div>
+            <div class="space-y-1">
+              <Label for="quota-count">{{ t('users.totalCount') }}</Label>
+              <Input id="quota-count" v-model="grantForm.total_count" type="number" :placeholder="t('users.totalCountPlaceholder')" />
+            </div>
+            <div class="space-y-1">
+              <Label for="quota-starts">{{ t('users.startsAt') }}</Label>
+              <Input id="quota-starts" v-model="grantForm.starts_at" type="datetime-local" />
+            </div>
+            <div class="space-y-1">
+              <Label for="quota-expires">{{ t('users.expiresAt') }}</Label>
+              <Input id="quota-expires" v-model="grantForm.expires_at" type="datetime-local" />
+            </div>
+          </div>
+          <div class="space-y-1">
+            <Label for="quota-notes">{{ t('users.quotaNotes') }}</Label>
+            <Input id="quota-notes" v-model="grantForm.notes" :placeholder="t('users.quotaNotesPlaceholder')" />
+          </div>
+          <Button :disabled="isGranting || !grantForm.model_scope || !grantForm.total_count" @click="handleGrantQuota">
+            <LoaderCircle v-if="isGranting" class="mr-2 size-4 animate-spin" />
+            {{ t('users.grantButton') }}
+          </Button>
+        </div>
+
+        <DialogFooter>
+          <Button variant="secondary" @click="quotasDialogOpen = false">{{ t('common.close') }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -69,9 +69,12 @@ const totalPages = computed(() => Math.ceil(totalLogs.value / pageSize.value))
 const stats = computed(() => {
   const total = totalLogs.value
   const success = logs.value.filter((l) => l.status_code >= 200 && l.status_code < 400).length
+  const totalCredits = logs.value.reduce((sum, l) => sum + Number(l.charged_credits || 0), 0)
+  const totalRevenue = logs.value.reduce((sum, l) => sum + Number(l.revenue_amount_usd || 0), 0)
   const totalCost = logs.value.reduce((sum, l) => sum + Number(l.total_cost_usd || 0), 0)
+  const grossProfit = logs.value.reduce((sum, l) => sum + Number(l.gross_profit_usd || 0), 0)
   const avgLatency = logs.value.filter((l) => l.latency_ms != null).reduce((sum, l, _i, arr) => sum + (l.latency_ms ?? 0) / arr.length, 0)
-  return { total, success, totalCost, avgLatency }
+  return { total, success, totalCredits, totalRevenue, totalCost, grossProfit, avgLatency }
 })
 
 function setFeedback(type: 'success' | 'error', message: string) {
@@ -142,6 +145,15 @@ function formatLatency(ms: number | null): string {
   return `${ms}ms`
 }
 
+function formatUsd(v: number | string | null | undefined): string {
+  return new Intl.NumberFormat(locale.value, {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  }).format(Number(v || 0))
+}
+
 function statusLabel(code: number): { label: string; color: string } {
   if (code >= 200 && code < 300) return { label: String(code), color: 'text-emerald-700 bg-emerald-100' }
   if (code >= 400 && code < 500) return { label: String(code), color: 'text-amber-700 bg-amber-100' }
@@ -185,8 +197,16 @@ onMounted(fetchLogs)
           <div class="text-xs text-muted-foreground">{{ t('logs.success') }}</div>
         </div>
         <div class="text-center">
-          <div class="text-lg font-semibold">${{ stats.totalCost.toFixed(4) }}</div>
+          <div class="text-lg font-semibold">{{ stats.totalCredits.toFixed(4) }}</div>
           <div class="text-xs text-muted-foreground">{{ t('logs.pageCost') }}</div>
+        </div>
+        <div class="text-center">
+          <div class="text-lg font-semibold text-emerald-600">{{ formatUsd(stats.totalRevenue) }}</div>
+          <div class="text-xs text-muted-foreground">Page revenue</div>
+        </div>
+        <div class="text-center">
+          <div :class="['text-lg font-semibold', stats.grossProfit >= 0 ? 'text-emerald-600' : 'text-rose-600']">{{ formatUsd(stats.grossProfit) }}</div>
+          <div class="text-xs text-muted-foreground">Page profit</div>
         </div>
         <div class="text-center">
           <div class="text-lg font-semibold">{{ formatLatency(Math.round(stats.avgLatency)) }}</div>
@@ -298,8 +318,11 @@ onMounted(fetchLogs)
                   <TableHead>{{ t('logs.outputTokens') }}</TableHead>
                   <TableHead>Cache Read</TableHead>
                   <TableHead>Cache Write</TableHead>
-                  <TableHead>{{ t('logs.costUsd') }}</TableHead>
                   <TableHead>Credits</TableHead>
+                  <TableHead>Revenue USD</TableHead>
+                  <TableHead>Cost USD</TableHead>
+                  <TableHead>Gross profit</TableHead>
+                  <TableHead>Charge mode</TableHead>
                   <TableHead>{{ t('logs.latency') }}</TableHead>
                   <TableHead>{{ t('common.status') }}</TableHead>
                   <TableHead>{{ t('logs.mode') }}</TableHead>
@@ -349,7 +372,21 @@ onMounted(fetchLogs)
                     {{ log.cache_creation_tokens || 0 }}
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">
-                    ${{ Number(log.total_cost_usd || 0).toFixed(4) }}
+                    {{ Number(log.charged_credits || 0).toFixed(4) }}
+                  </TableCell>
+                  <TableCell class="align-top font-mono text-sm">
+                    {{ formatUsd(log.revenue_amount_usd) }}
+                  </TableCell>
+                  <TableCell class="align-top font-mono text-sm">
+                    {{ formatUsd(log.total_cost_usd) }}
+                  </TableCell>
+                  <TableCell
+                    :class="[
+                      'align-top font-mono text-sm',
+                      Number(log.gross_profit_usd || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600',
+                    ]"
+                  >
+                    {{ formatUsd(log.gross_profit_usd) }}
                   </TableCell>
                   <TableCell class="align-top whitespace-nowrap text-sm">
                     <Badge
@@ -392,13 +429,13 @@ onMounted(fetchLogs)
                 </TableRow>
 
                 <TableRow v-if="!isLoading && !logs.length">
-                  <TableCell colspan="13" class="py-14 text-center text-sm text-muted-foreground">
+                  <TableCell colspan="19" class="py-14 text-center text-sm text-muted-foreground">
                   {{ t('logs.noLogs') }}
                   </TableCell>
                 </TableRow>
 
                 <TableRow v-if="isLoading">
-                  <TableCell colspan="13" class="py-14 text-center text-sm text-muted-foreground">
+                  <TableCell colspan="19" class="py-14 text-center text-sm text-muted-foreground">
                     <LoaderCircle class="mr-2 inline size-4 animate-spin" />
                   {{ t('common.loading') }}
                   </TableCell>

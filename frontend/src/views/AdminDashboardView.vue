@@ -20,7 +20,7 @@ import { getAdminDashboard, type AdminDashboardStats } from '@/lib/dashboard-api
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 
 const stats = ref<AdminDashboardStats | null>(null)
@@ -41,11 +41,24 @@ async function fetchDashboard() {
   }
 }
 
-function formatCost(v: number): string {
-  if (v >= 1000) return `$${(v / 1000).toFixed(2)}K`
-  if (v >= 1) return `$${v.toFixed(2)}`
-  if (v >= 0.01) return `$${v.toFixed(3)}`
-  return `$${v.toFixed(4)}`
+function formatCredits(credits: number): string {
+  if (credits >= 10000) return `${(credits / 1000).toFixed(1)}K`
+  if (credits >= 100) return credits.toFixed(2)
+  if (credits >= 1) return credits.toFixed(3)
+  return credits.toFixed(4)
+}
+
+function formatUsd(v: number): string {
+  return new Intl.NumberFormat(locale.value, {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(v || 0)
+}
+
+function formatPercent(v: number): string {
+  return `${(v || 0).toFixed(1)}%`
 }
 
 function formatTokens(v: number): string {
@@ -117,7 +130,7 @@ onMounted(fetchDashboard)
             <div class="rounded-lg bg-emerald-100 p-2"><CircleDollarSign class="size-4 text-emerald-600" /></div>
             <div>
               <p class="text-xs text-slate-500">{{ t('dashboard.totalBalance') }}</p>
-              <p class="text-xl font-bold text-emerald-600">${{ stats.total_balance.toFixed(2) }}</p>
+              <p class="text-xl font-bold text-emerald-600">{{ stats.total_balance.toFixed(2) }} <span class="text-xs font-normal">{{ t('common.credits') }}</span></p>
             </div>
           </div>
         </div>
@@ -144,11 +157,11 @@ onMounted(fetchDashboard)
           <div class="flex items-center gap-3">
             <div class="rounded-lg bg-rose-100 p-2"><CircleDollarSign class="size-4 text-rose-600" /></div>
             <div>
-              <p class="text-xs text-slate-500">{{ t('dashboard.todayCost') }}</p>
-              <p class="text-xl font-bold text-rose-600">{{ formatCost(stats.today.cost_usd) }}</p>
+              <p class="text-xs text-slate-500">{{ t('dashboard.todayCost') }} USD</p>
+              <p class="text-xl font-bold text-rose-600">{{ formatUsd(stats.today.cost_usd) }}</p>
             </div>
           </div>
-          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatCost(stats.total.cost_usd) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatUsd(stats.total.cost_usd) }}</p>
         </div>
 
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -171,6 +184,37 @@ onMounted(fetchDashboard)
             </div>
           </div>
           <p class="mt-2 text-[11px] text-slate-400">{{ t('dashboard.avgLatency') }}: {{ stats.total.avg_latency_ms.toFixed(0) }}ms</p>
+        </div>
+      </div>
+
+      <!-- Row 3: Business stats -->
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p class="text-xs text-slate-500">Today credits consumed</p>
+          <p class="mt-2 text-xl font-bold text-slate-900">{{ formatCredits(stats.today.charged_credits) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatCredits(stats.total.charged_credits) }}</p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p class="text-xs text-slate-500">Today recognized revenue</p>
+          <p class="mt-2 text-xl font-bold text-emerald-600">{{ formatUsd(stats.today.revenue_usd) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatUsd(stats.total.revenue_usd) }}</p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p class="text-xs text-slate-500">Today gross profit</p>
+          <p :class="['mt-2 text-xl font-bold', stats.today.gross_profit_usd >= 0 ? 'text-emerald-600' : 'text-rose-600']">
+            {{ formatUsd(stats.today.gross_profit_usd) }}
+          </p>
+          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatUsd(stats.total.gross_profit_usd) }}</p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p class="text-xs text-slate-500">Gross margin</p>
+          <p :class="['mt-2 text-xl font-bold', stats.today.gross_margin >= 0 ? 'text-emerald-600' : 'text-rose-600']">
+            {{ formatPercent(stats.today.gross_margin) }}
+          </p>
+          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatPercent(stats.total.gross_margin) }}</p>
         </div>
       </div>
 
