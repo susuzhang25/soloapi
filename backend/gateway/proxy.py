@@ -628,18 +628,6 @@ def _provider_looks_like_qianfan(provider: Provider, url: str) -> bool:
     return any(marker in text for marker in ("qianfan", "baidu", "baidubce", "百度"))
 
 
-def _should_disable_qianfan_thinking(
-    provider: Provider,
-    url: str,
-    protocol: str,
-    model: str,
-) -> bool:
-    return (
-        protocol == "anthropic"
-        and _provider_looks_like_qianfan(provider, url)
-    )
-
-
 def _prepare_upstream_body(
     body: dict,
     provider: Provider,
@@ -648,11 +636,13 @@ def _prepare_upstream_body(
     model: str,
 ) -> dict:
     send_body = {**body, "model": model}
-    if _should_disable_qianfan_thinking(provider, url, protocol, model):
-        # Qianfan's Anthropic-compatible coding endpoint may auto-inject
-        # extended thinking blocks before tool_use. Claude Code expects the
-        # tool block to be actionable, and these extra blocks can be rendered
-        # as assistant text by non-Claude upstreams.
+    # Disable extended thinking for all Anthropic-compatible providers.
+    # Most third-party providers do not implement Anthropic's extended
+    # thinking properly: they return unverified thinking blocks with fake
+    # signatures that waste tokens and increase latency. Providers that
+    # genuinely support extended thinking with valid cryptographic
+    # signatures should be rare and can be handled as exceptions.
+    if protocol == "anthropic" and "thinking" not in send_body:
         send_body["thinking"] = {"type": "disabled"}
     return send_body
 
