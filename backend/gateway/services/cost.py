@@ -1,30 +1,77 @@
 from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
 
 from gateway.models import ModelPricing
+from gateway.services.redis_client import safe_delete, safe_get_json, safe_set_json
 
 
 class CostService:
+    REDIS_TTL_SECONDS = 300
+    NULL_SENTINEL_TTL_SECONDS = 60
     _cache: dict[str, dict] = {}
-    _loaded = False
+
+    @classmethod
+    def _serialize_pricing(cls, p) -> dict:
+        return {
+            "input": str(p.input_cost_per_million),
+            "output": str(p.output_cost_per_million),
+            "cache_read": str(p.cache_read_cost_per_million),
+            "cache_creation": str(p.cache_creation_cost_per_million),
+            "fixed_request": str(p.fixed_request_cost_usd),
+            "usd_cny_rate": str(p.usd_cny_rate),
+            "cost_buffer": str(p.cost_buffer),
+            "markup": str(p.markup),
+            "credits_per_cny": str(p.credits_per_cny),
+            "min_charge_credits": str(p.min_charge_credits),
+            "request_quota_supported": "1" if p.request_quota_supported else "",
+        }
+
+    @classmethod
+    def _redis_key(cls, model: str) -> str:
+        return f"gateway:pricing:{model.lower()}"
 
     @classmethod
     def reload(cls):
         cls._cache.clear()
         for p in ModelPricing.objects.filter(is_active=True):
-            cls._cache[p.model_id.lower()] = {
-                "input": p.input_cost_per_million,
-                "output": p.output_cost_per_million,
-                "cache_read": p.cache_read_cost_per_million,
-                "cache_creation": p.cache_creation_cost_per_million,
-                "fixed_request": p.fixed_request_cost_usd,
-                "usd_cny_rate": p.usd_cny_rate,
-                "cost_buffer": p.cost_buffer,
-                "markup": p.markup,
-                "credits_per_cny": p.credits_per_cny,
-                "min_charge_credits": p.min_charge_credits,
-                "request_quota_supported": p.request_quota_supported,
-            }
-        cls._loaded = True
+            cls._cache[p.model_id.lower()] = cls._serialize_pricing(p)
+
+    @classmethod
+    def invalidate(cls, model: str):
+        model_lower = model.lower()
+        cls._cache.pop(model_lower, None)
+        safe_delete(cls._redis_key(model_lower))
+
+    @classmethod
+    def _get_pricing(cls, model: str) -> dict:
+        model_lower = model.lower()
+        cached = cls._cache.get(model_lower)
+        if cached is not None:
+            return cached
+
+        redis_data = safe_get_json(cls._redis_key(model_lower))
+        if redis_data is not None:
+            if not redis_data:
+                return {}
+            cls._cache[model_lower] = redis_data
+            return redis_data
+
+        try:
+            p = ModelPricing.objects.only(
+                "input_cost_per_million", "output_cost_per_million",
+                "cache_read_cost_per_million", "cache_creation_cost_per_million",
+                "fixed_request_cost_usd", "usd_cny_rate", "cost_buffer",
+                "markup", "credits_per_cny", "min_charge_credits",
+                "request_quota_supported",
+            ).get(model_id__iexact=model_lower, is_active=True)
+            data = cls._serialize_pricing(p)
+        except ModelPricing.DoesNotExist:
+            data = {}
+            safe_set_json(cls._redis_key(model_lower), {}, ex=cls.NULL_SENTINEL_TTL_SECONDS)
+
+        if data:
+            safe_set_json(cls._redis_key(model_lower), data, ex=cls.REDIS_TTL_SECONDS)
+        cls._cache[model_lower] = data
+        return data
 
     @classmethod
     def calculate(
@@ -36,9 +83,7 @@ class CostService:
         cache_creation_tokens: int = 0,
         multiplier: Decimal = Decimal("1.0"),
     ) -> dict:
-        if not cls._loaded:
-            cls.reload()
-        pricing = cls._cache.get(model.lower(), {})
+        pricing = cls._get_pricing(model)
         input_cost = Decimal(str(pricing.get("input", 0))) * input_tokens / 1_000_000
         output_cost = Decimal(str(pricing.get("output", 0))) * output_tokens / 1_000_000
         cache_read_cost = Decimal(str(pricing.get("cache_read", 0))) * cache_read_tokens / 1_000_000
@@ -59,9 +104,7 @@ class CostService:
 
     @classmethod
     def calculate_credits_from_usd(cls, model: str, cost_usd: Decimal) -> Decimal:
-        if not cls._loaded:
-            cls.reload()
-        pricing = cls._cache.get(model.lower(), {})
+        pricing = cls._get_pricing(model)
         usd_cny_rate = Decimal(str(pricing.get("usd_cny_rate", Decimal("7.2"))))
         cost_buffer = Decimal(str(pricing.get("cost_buffer", Decimal("1.2"))))
         markup = Decimal(str(pricing.get("markup", Decimal("2.0"))))
@@ -75,14 +118,14 @@ class CostService:
 
     @classmethod
     def calculate_revenue_usd_from_credits(cls, model: str, credits: Decimal) -> Decimal:
-        if not cls._loaded:
-            cls.reload()
         if credits <= 0:
             return Decimal("0")
-        pricing = cls._cache.get(model.lower(), {})
+        pricing = cls._get_pricing(model)
         usd_cny_rate = Decimal(str(pricing.get("usd_cny_rate", Decimal("7.2"))))
+        cost_buffer = Decimal(str(pricing.get("cost_buffer", Decimal("1.2"))))
+        markup = Decimal(str(pricing.get("markup", Decimal("2.0"))))
         credits_per_cny = Decimal(str(pricing.get("credits_per_cny", Decimal("100"))))
-        denominator = usd_cny_rate * credits_per_cny
+        denominator = usd_cny_rate * cost_buffer * markup * credits_per_cny
         if denominator <= 0:
             return Decimal("0")
         return (credits / denominator).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)

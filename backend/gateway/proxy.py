@@ -827,6 +827,27 @@ def _extract_usage_from_sse(
 # ── Balance / billing helpers ─────────────────────────────────────────────────
 
 
+def _write_dead_letter(payload: dict) -> None:
+    import json
+    import os
+    from datetime import datetime, timezone as tz
+
+    dead_letter_dir = os.environ.get("BILLING_DEAD_LETTER_DIR", "")
+    if not dead_letter_dir:
+        return
+    try:
+        os.makedirs(dead_letter_dir, exist_ok=True)
+        filepath = os.path.join(dead_letter_dir, "billing_dead_letter.jsonl")
+        entry = {
+            "written_at": datetime.now(tz.utc).isoformat(),
+            "payload": payload,
+        }
+        with open(filepath, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, default=str, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 def _normalize_sse_line(line: str) -> str:
     """Normalize SSE field formatting while preserving the event payload."""
     if line.startswith("event:") and not line.startswith("event: "):
@@ -1056,12 +1077,15 @@ async def _record_and_bill(
     client_ip: str,
     error_message: str = "",
 ) -> None:
-    """Enqueue billing via Django's async task backend integration."""
+    """Enqueue billing asynchronously via Django task backend."""
+    import logging
+
+    _logger = logging.getLogger(__name__)
     from gateway.tasks import record_and_bill as _billing_task
-    from gateway.tasks import process_record_and_bill
 
     provider_id = str(provider.id) if provider else None
     api_key_id = str(api_key.pk) if api_key else None
+    precomputed_costs = None
 
     if provider_id:
         costs = await sync_to_async(CostService.calculate, thread_sensitive=True)(
@@ -1073,6 +1097,15 @@ async def _record_and_bill(
             multiplier=provider.cost_multiplier,
         )
         QuotaStateService.record_usage(provider_id, costs["total_cost_usd"])
+        precomputed_costs = {
+            "input_cost_usd": str(costs["input_cost_usd"]),
+            "output_cost_usd": str(costs["output_cost_usd"]),
+            "cache_read_cost_usd": str(costs["cache_read_cost_usd"]),
+            "cache_creation_cost_usd": str(costs["cache_creation_cost_usd"]),
+            "total_cost_usd": str(costs["total_cost_usd"]),
+            "charged_credits": str(costs["charged_credits"]),
+            "request_quota_supported": costs["request_quota_supported"],
+        }
 
     payload = dict(
         request_id=request_id,
@@ -1093,15 +1126,26 @@ async def _record_and_bill(
         is_streaming=is_streaming,
         client_ip=client_ip,
         error_message=error_message,
+        precomputed_costs=precomputed_costs,
     )
 
     try:
-        await sync_to_async(process_record_and_bill, thread_sensitive=True)(**payload)
-    except Exception:
+        await _billing_task.aenqueue(**payload)
+    except Exception as exc:
+        _logger.warning(
+            "billing aenqueue failed, falling back to sync: request_id=%s model=%s error=%s",
+            request_id, model, exc,
+        )
         try:
-            await _billing_task.aenqueue(**payload)
-        except Exception:
-            pass
+            from gateway.tasks import process_record_and_bill
+            await sync_to_async(process_record_and_bill, thread_sensitive=True)(**payload)
+        except Exception as fallback_exc:
+            _logger.error(
+                "billing sync fallback also failed: request_id=%s model=%s error=%s",
+                request_id, model, fallback_exc,
+                exc_info=True,
+            )
+            _write_dead_letter(payload)
 
 
 # ── Streaming response wrapper ────────────────────────────────────────────────

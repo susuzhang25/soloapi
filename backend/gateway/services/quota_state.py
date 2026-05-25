@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
-from gateway.services.redis_client import safe_delete, safe_expire, safe_get, safe_incrbyfloat, safe_set
+from gateway.services.redis_client import safe_delete, safe_expire, safe_get, safe_incrbyfloat, safe_setnx
 
 
 class QuotaStateService:
@@ -63,7 +63,15 @@ class QuotaStateService:
             except Exception:
                 pass
 
-        safe_set(key, str(aggregate_value), ex=ttl_seconds)
+        if safe_setnx(key, str(aggregate_value), ex=ttl_seconds):
+            return aggregate_value
+
+        raw = safe_get(key)
+        if raw is not None:
+            try:
+                return Decimal(str(raw))
+            except Exception:
+                pass
         return aggregate_value
 
     @classmethod

@@ -932,7 +932,7 @@ def update_model_pricing(request, model_id: str, payload: ModelPricingUpdateIn):
             value = Decimal(str(value))
         setattr(mp, field, value)
     mp.save()
-    CostService.reload()
+    CostService.invalidate(mp.model_id)
 
     mappings = ModelMapping.objects.select_related("provider").filter(platform_model=mp.model_id)
     providers = [{"id": str(m.provider.id), "name": m.provider.name} for m in mappings]
@@ -947,6 +947,7 @@ def delete_model_pricing(request, model_id: str):
     except ModelPricing.DoesNotExist:
         raise HttpError(404, "定价不存在")
     mp.delete()
+    CostService.invalidate(model_id)
     return {"detail": "已删除"}
 
 

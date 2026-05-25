@@ -41,6 +41,7 @@ def process_record_and_bill(
     is_streaming: bool,
     client_ip: str,
     error_message: str = "",
+    precomputed_costs: dict | None = None,
 ) -> None:
     """Persist a RequestLog row and update billing state."""
     provider: Provider | None = None
@@ -57,15 +58,23 @@ def process_record_and_bill(
         except ApiKey.DoesNotExist:
             api_key = None
 
+    if precomputed_costs and "total_cost_usd" in precomputed_costs:
+        costs = precomputed_costs
+        for key in ("total_cost_usd", "charged_credits"):
+            if key in costs and not isinstance(costs[key], Decimal):
+                costs[key] = Decimal(str(costs[key]))
+    else:
+        multiplier = provider.cost_multiplier if provider else Decimal("1.0")
+        costs = CostService.calculate(
+            model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            multiplier=multiplier,
+        )
     multiplier = provider.cost_multiplier if provider else Decimal("1.0")
-    costs = CostService.calculate(
-        model,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cache_read_tokens=cache_read_tokens,
-        cache_creation_tokens=cache_creation_tokens,
-        multiplier=multiplier,
-    )
+
     total_cost = costs["total_cost_usd"]
     charged_credits = costs["charged_credits"]
     request_quota_supported = costs.get("request_quota_supported", True)
@@ -150,6 +159,7 @@ def record_and_bill(
     is_streaming: bool,
     client_ip: str,
     error_message: str = "",
+    precomputed_costs: dict | None = None,
 ) -> None:
     """Compute cost, persist a RequestLog row, and deduct user balance.
 
@@ -176,6 +186,7 @@ def record_and_bill(
         is_streaming=is_streaming,
         client_ip=client_ip,
         error_message=error_message,
+        precomputed_costs=precomputed_costs,
     )
 
 
@@ -283,11 +294,13 @@ def _settle_usage_charge(
 
 def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: str) -> tuple[Decimal | None, Decimal | None, bool]:
     """Deduct credits from the owner's balance inside an atomic transaction."""
-    import sys
+    import logging
 
     from django.db import transaction as db_transaction
 
     from gateway.models import Transaction as TxModel
+
+    _logger = logging.getLogger(__name__)
 
     user = api_key.user
     if not user:
@@ -295,7 +308,6 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
 
     try:
         with db_transaction.atomic():
-            # Lock the user row to prevent concurrent over-spend.
             from gateway.models import User
             locked_user = User.objects.select_for_update().get(pk=user.pk)
             balance_before = locked_user.balance
@@ -319,7 +331,11 @@ def _deduct_credits(api_key: ApiKey, credits: Decimal, request_id: str, model: s
             )
             return balance_before, balance_after, True
     except Exception as exc:
-        print(f"[billing] deduct_balance failed: {exc}", file=sys.stderr)
+        _logger.error(
+            "billing deduct_credits failed: user_id=%s request_id=%s model=%s credits=%s error=%s",
+            str(user.pk), request_id, model, str(credits), exc,
+            exc_info=True,
+        )
     return None, None, False
 
 

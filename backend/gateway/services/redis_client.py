@@ -65,6 +65,16 @@ def safe_set(key: str, value: str, ex: int | None = None) -> bool:
         return False
 
 
+def safe_setnx(key: str, value: str, ex: int | None = None) -> bool:
+    client = get_redis_client()
+    if client is None:
+        return False
+    try:
+        return bool(client.set(key, value, ex=ex, nx=True))
+    except Exception:
+        return False
+
+
 def safe_delete(*keys: str) -> None:
     client = get_redis_client()
     if client is None or not keys:
