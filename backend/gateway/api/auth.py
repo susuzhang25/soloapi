@@ -26,9 +26,9 @@ def setup_status(request):
 def login(request, payload: LoginIn):
     user = authenticate(username=payload.username, password=payload.password)
     if not user:
-        raise HttpError(401, "Invalid credentials")
+        raise HttpError(401, "用户名或密码错误")
     if user.status != "active":
-        raise HttpError(403, "Account disabled")
+        raise HttpError(403, "账号已被停用")
     token = secrets.token_hex(32)
     _store_token(token, str(user.id))
     user.last_login_at = timezone.now()
@@ -39,9 +39,9 @@ def login(request, payload: LoginIn):
 @auth_api.post("/register-admin", response=AuthOut, tags=["Auth"])
 def register_admin(request, payload: RegisterAdminIn):
     if User.objects.filter(role="admin").exists():
-        raise HttpError(400, "Admin already exists")
+        raise HttpError(400, "管理员已存在，请直接登录")
     if User.objects.filter(username=payload.username).exists():
-        raise HttpError(400, "Username already taken")
+        raise HttpError(400, "用户名已被占用")
     user = User.objects.create_user(
         username=payload.username,
         password=payload.password,

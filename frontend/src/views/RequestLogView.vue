@@ -202,11 +202,11 @@ onMounted(fetchLogs)
         </div>
         <div class="text-center">
           <div class="text-lg font-semibold text-emerald-600">{{ formatUsd(stats.totalRevenue) }}</div>
-          <div class="text-xs text-muted-foreground">Page revenue</div>
+          <div class="text-xs text-muted-foreground">{{ t('logs.pageRevenue') }}</div>
         </div>
         <div class="text-center">
           <div :class="['text-lg font-semibold', stats.grossProfit >= 0 ? 'text-emerald-600' : 'text-rose-600']">{{ formatUsd(stats.grossProfit) }}</div>
-          <div class="text-xs text-muted-foreground">Page profit</div>
+          <div class="text-xs text-muted-foreground">{{ t('logs.pageProfit') }}</div>
         </div>
         <div class="text-center">
           <div class="text-lg font-semibold">{{ formatLatency(Math.round(stats.avgLatency)) }}</div>
@@ -316,13 +316,13 @@ onMounted(fetchLogs)
                   <TableHead>{{ t('common.user') }}</TableHead>
                   <TableHead>{{ t('logs.inputTokens') }}</TableHead>
                   <TableHead>{{ t('logs.outputTokens') }}</TableHead>
-                  <TableHead>Cache Read</TableHead>
-                  <TableHead>Cache Write</TableHead>
-                  <TableHead>Credits</TableHead>
-                  <TableHead>Revenue USD</TableHead>
-                  <TableHead>Cost USD</TableHead>
-                  <TableHead>Gross profit</TableHead>
-                  <TableHead>Charge mode</TableHead>
+                  <TableHead>{{ t('common.cacheRead') }}</TableHead>
+                  <TableHead>{{ t('common.cacheCreate') }}</TableHead>
+                  <TableHead>{{ t('common.credits') }}</TableHead>
+                  <TableHead>{{ t('logs.revenueUsd') }}</TableHead>
+                  <TableHead>{{ t('logs.costUsd') }}</TableHead>
+                  <TableHead>{{ t('logs.grossProfit') }}</TableHead>
+                  <TableHead>{{ t('logs.chargeMode') }}</TableHead>
                   <TableHead>{{ t('logs.latency') }}</TableHead>
                   <TableHead>{{ t('common.status') }}</TableHead>
                   <TableHead>{{ t('logs.mode') }}</TableHead>

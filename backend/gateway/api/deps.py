@@ -49,14 +49,14 @@ def _get_user_from_store(token: str) -> User:
     if not uid and token in _fallback_store:
         uid = _fallback_store[token]
     if not uid:
-        raise AuthError("Invalid token")
+        raise AuthError("令牌无效")
     try:
         user = User.objects.get(pk=uid)
     except User.DoesNotExist:
         safe_delete(key)
-        raise AuthError("Invalid token")
+        raise AuthError("令牌无效")
     if user.status != "active":
-        raise AuthError("Account disabled")
+        raise AuthError("账号已被停用")
     return user
 
 
@@ -64,7 +64,7 @@ def _api_auth(request):
     """Authenticate request via Bearer token. Attaches request.api_user."""
     token = _resolve_token(request)
     if not token:
-        raise AuthError("Authentication required")
+        raise AuthError("需要登录认证")
     request.api_user = _get_user_from_store(token)
 
 
@@ -89,7 +89,7 @@ def _require_admin(func):
         except AuthError as e:
             raise HttpError(401, str(e))
         if request.api_user.role != "admin":
-            raise HttpError(403, "Admin access required")
+            raise HttpError(403, "需要管理员权限")
         return func(request, *args, **kwargs)
     return wrapper
 
@@ -101,7 +101,7 @@ def _require_admin_check(request):
     except AuthError as e:
         raise HttpError(401, str(e))
     if request.api_user.role != "admin":
-        raise HttpError(403, "Admin access required")
+        raise HttpError(403, "需要管理员权限")
 
 
 # ── Serialization helpers ─────────────────────────────────────────────────────
@@ -296,7 +296,7 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
             defaults={
                 "provider_model": provider_model,
                 "is_active": True,
-                "notes": f"Synced from provider {provider.name}",
+                "notes": f"从提供商 {provider.name} 同步",
             },
         )
         if created:

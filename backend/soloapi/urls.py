@@ -4,6 +4,10 @@ from django.urls import path, re_path
 from django.http import JsonResponse, FileResponse
 from django.conf import settings
 
+admin.site.site_header = "SoloAPI 管理后台"
+admin.site.site_title = "SoloAPI"
+admin.site.index_title = "系统管理"
+
 from gateway import proxy
 from gateway.api import api, auth_api
 

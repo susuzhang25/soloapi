@@ -51,7 +51,7 @@ def _reload_cost_cache(sender, instance, **kwargs) -> None:
 class GatewayConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "gateway"
-    verbose_name = "SoloAPI Gateway"
+    verbose_name = "AI 网关"
 
     def ready(self) -> None:
         from gateway.models import ApiKey, ModelMapping, ModelPricing, Provider, ProviderHealth, ProviderKey, User

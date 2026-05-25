@@ -21,7 +21,7 @@ function handleLogout() {
 const navItems = [
   { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/providers' },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
-  { labelKey: 'layout.nav.business', label: '经营管理', icon: BriefcaseBusiness, to: '/admin/business' },
+  { labelKey: 'layout.nav.business', icon: BriefcaseBusiness, to: '/admin/business' },
   { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/request-logs' },
   { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-pricing' },
   { labelKey: 'layout.nav.dashboard', icon: BarChart3, to: '/admin/dashboard' },
@@ -40,7 +40,7 @@ const navItems = [
           <Zap class="size-3.5 text-white" />
         </div>
         <span class="text-sm font-bold tracking-tight text-slate-900">SoloAPI</span>
-        <span class="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">ADMIN</span>
+        <span class="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">管理端</span>
       </div>
 
       <!-- Nav -->

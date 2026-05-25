@@ -368,7 +368,7 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
     try:
         provider = Provider.objects.get(pk=provider_id)
     except Provider.DoesNotExist:
-        raise HttpError(404, "Provider not found")
+        raise HttpError(404, "提供商不存在")
 
     old_models = set(provider.supported_models or [])
 
@@ -395,7 +395,7 @@ def toggle_provider(request, provider_id: str, enabled: bool = True):
     try:
         provider = Provider.objects.get(pk=provider_id)
     except Provider.DoesNotExist:
-        raise HttpError(404, "Provider not found")
+        raise HttpError(404, "提供商不存在")
     provider.is_enabled = enabled
     provider.save(update_fields=["is_enabled", "updated_at"])
     return _provider_to_dict(provider)
@@ -407,9 +407,9 @@ def delete_provider(request, provider_id: str):
     try:
         provider = Provider.objects.get(pk=provider_id)
     except Provider.DoesNotExist:
-        raise HttpError(404, "Provider not found")
+        raise HttpError(404, "提供商不存在")
     provider.delete()
-    return {"detail": "Deleted"}
+    return {"detail": "已删除"}
 
 
 @api.post("/admin/providers/{provider_id}/test", response=TestResult, tags=["Admin"])
@@ -421,12 +421,12 @@ async def test_provider(request, provider_id: str, model: str = ""):
     try:
         provider = await sync_to_async(Provider.objects.get)(pk=provider_id)
     except Provider.DoesNotExist:
-        raise HttpError(404, "Provider not found")
+        raise HttpError(404, "提供商不存在")
 
     pool_key = await sync_to_async(KeyPool.get_key)(str(provider.id))
     api_key_value = (pool_key.api_key if pool_key else None) or provider.api_key
     if not api_key_value:
-        return TestResult(success=False, message="No API key configured")
+        return TestResult(success=False, message="未配置 API Key")
 
     base_url = (provider.base_url or "").rstrip("/")
     ptype = (provider.provider_type or "").lower()
@@ -438,7 +438,7 @@ async def test_provider(request, provider_id: str, model: str = ""):
     if model:
         models_to_test = [model]
     if not models_to_test:
-        return TestResult(success=False, message="No model configured")
+        return TestResult(success=False, message="未配置模型")
     test_model = models_to_test[0]
 
     start = time.time()
@@ -495,7 +495,7 @@ def add_provider_key(request, payload: ProviderKeyIn):
     try:
         provider = Provider.objects.get(pk=payload.provider_id)
     except Provider.DoesNotExist:
-        raise HttpError(404, "Provider not found")
+        raise HttpError(404, "提供商不存在")
     key = ProviderKey.objects.create(
         provider=provider,
         name=payload.name,
@@ -511,9 +511,9 @@ def delete_provider_key(request, key_id: str):
     try:
         key = ProviderKey.objects.get(pk=key_id)
     except ProviderKey.DoesNotExist:
-        raise HttpError(404, "Key not found")
+        raise HttpError(404, "密钥不存在")
     key.delete()
-    return {"detail": "Deleted"}
+    return {"detail": "已删除"}
 
 
 @api.post("/admin/provider-keys/{key_id}/enable", response=ProviderKeyOut, tags=["Admin"])
@@ -522,7 +522,7 @@ def enable_provider_key(request, key_id: str):
     try:
         key = ProviderKey.objects.get(pk=key_id)
     except ProviderKey.DoesNotExist:
-        raise HttpError(404, "Key not found")
+        raise HttpError(404, "密钥不存在")
     key.is_active = True
     key.save(update_fields=["is_active"])
     return _provider_key_to_dict(key)
@@ -534,7 +534,7 @@ def disable_provider_key(request, key_id: str):
     try:
         key = ProviderKey.objects.get(pk=key_id)
     except ProviderKey.DoesNotExist:
-        raise HttpError(404, "Key not found")
+        raise HttpError(404, "密钥不存在")
     key.is_active = False
     key.save(update_fields=["is_active"])
     return _provider_key_to_dict(key)
@@ -546,7 +546,7 @@ def reveal_provider_key(request, key_id: str):
     try:
         key = ProviderKey.objects.get(pk=key_id)
     except ProviderKey.DoesNotExist:
-        raise HttpError(404, "Key not found")
+        raise HttpError(404, "密钥不存在")
     return {"api_key": key.api_key}
 
 
@@ -618,7 +618,7 @@ def reload_providers(request):
     from gateway.services.model_mapping import ModelMappingService
     ModelMappingService.reload()
     _kp._key_cache.clear()
-    return {"status": "ok", "message": "Provider caches reloaded"}
+    return {"status": "ok", "message": "Provider 缓存已重载"}
 
 
 @api.post("/admin/circuit-breakers/reset", tags=["Admin"])
@@ -644,7 +644,7 @@ def list_users(request):
 @_require_admin
 def create_user(request, payload: UserCreateIn):
     if User.objects.filter(username=payload.username).exists():
-        raise HttpError(400, "Username already exists")
+        raise HttpError(400, "用户名已存在")
     user = User.objects.create_user(
         username=payload.username,
         password=payload.password,
@@ -663,7 +663,7 @@ def update_user(request, user_id: str, display_name: str = "", email: str = "",
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
 
     if display_name:
         user.display_name = display_name
@@ -685,11 +685,11 @@ def delete_user(request, user_id: str):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
     if str(user.id) == str(request.api_user.id):
-        raise HttpError(400, "Cannot delete yourself")
+        raise HttpError(400, "不能删除自己的账号")
     user.delete()
-    return {"detail": "Deleted"}
+    return {"detail": "已删除"}
 
 
 @api.post("/admin/users/{user_id}/balance", tags=["Admin"])
@@ -698,7 +698,7 @@ def adjust_balance(request, user_id: str, payload: BalanceIn):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
 
     amount = Decimal(payload.amount)
     description = payload.description or f"Admin credit adjustment: {amount}"
@@ -708,7 +708,7 @@ def adjust_balance(request, user_id: str, payload: BalanceIn):
         balance_before = locked_user.balance
         balance_after = balance_before + amount
         if balance_after < 0:
-            raise HttpError(400, "Credit balance cannot be negative")
+            raise HttpError(400, "积分余额不能为负数")
         Transaction.objects.create(
             user=locked_user,
             type="admin_adjustment",
@@ -730,7 +730,7 @@ def user_transactions(request, user_id: str, limit: int = 50):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
     txs = user.transactions.all()[:limit]
     return [{
         "id": str(tx.id),
@@ -772,7 +772,7 @@ def user_request_quotas(request, user_id: str):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
     expire_stale_quotas(user_id=str(user.id))
     return [_quota_to_dict(quota) for quota in user.request_quotas.all()]
 
@@ -783,9 +783,9 @@ def grant_request_quota(request, user_id: str, payload: RequestQuotaIn):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
     if payload.total_count <= 0:
-        raise HttpError(400, "total_count must be positive")
+        raise HttpError(400, "total_count 必须为正数")
     try:
         model_scope = normalize_model_scope(payload.model_scope)
     except ValueError as exc:
@@ -795,7 +795,7 @@ def grant_request_quota(request, user_id: str, payload: RequestQuotaIn):
     starts_at = datetime.fromtimestamp(payload.starts_at, tz=tz) if payload.starts_at else timezone.now()
     expires_at = datetime.fromtimestamp(payload.expires_at, tz=tz) if payload.expires_at else None
     if expires_at and expires_at <= starts_at:
-        raise HttpError(400, "expires_at must be after starts_at")
+        raise HttpError(400, "expires_at 必须晚于 starts_at")
     quota = UserRequestQuota.objects.create(
         user=user,
         model_scope=model_scope,
@@ -816,10 +816,10 @@ def reset_user_password(request, user_id: str, payload: ResetPasswordIn):
     try:
         user = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        raise HttpError(404, "User not found")
+        raise HttpError(404, "用户不存在")
     user.set_password(payload.new_password)
     user.save()
-    return {"detail": "Password reset"}
+    return {"detail": "密码已重置"}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -913,7 +913,7 @@ def sync_model_pricing(request):
                 )
                 if created:
                     count += 1
-    return {"message": f"Synced {count} new pricing entries", "created": count}
+    return {"message": f"已同步 {count} 条新定价记录", "created": count}
 
 
 @api.put("/admin/model-pricing/{model_id}", tags=["Admin"])
@@ -922,7 +922,7 @@ def update_model_pricing(request, model_id: str, payload: ModelPricingUpdateIn):
     try:
         mp = ModelPricing.objects.get(pk=model_id)
     except ModelPricing.DoesNotExist:
-        raise HttpError(404, "Pricing not found")
+        raise HttpError(404, "定价不存在")
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field in ("input_cost_per_million", "output_cost_per_million",
@@ -945,9 +945,9 @@ def delete_model_pricing(request, model_id: str):
     try:
         mp = ModelPricing.objects.get(pk=model_id)
     except ModelPricing.DoesNotExist:
-        raise HttpError(404, "Pricing not found")
+        raise HttpError(404, "定价不存在")
     mp.delete()
-    return {"detail": "Deleted"}
+    return {"detail": "已删除"}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -996,7 +996,7 @@ def update_gateway_settings(request, payload: GatewaySettingsIn):
         setattr(gs, field, value)
     gs.save()
     GatewayConfigService.invalidate_cache()
-    return {"detail": "Gateway settings updated", "fields_updated": list(data.keys())}
+    return {"detail": "网关设置已更新", "fields_updated": list(data.keys())}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1032,7 +1032,7 @@ def backup_now(request):
         "filename": backup_file.name,
         "size_bytes": backup_file.stat().st_size,
         "created_at": int(backup_file.stat().st_mtime),
-        "reason": "Manual backup",
+        "reason": "手动备份",
     }
 
 
@@ -1040,7 +1040,7 @@ def backup_now(request):
 @_require_admin
 def set_backup_frequency(request, frequency: str):
     if frequency not in ("daily", "weekly", "monthly"):
-        raise HttpError(400, "Invalid frequency")
+        raise HttpError(400, "无效的备份频率")
     settings.GATEWAY_SETTINGS["backup_frequency"] = frequency
     return {"frequency": frequency}
 
@@ -1056,7 +1056,7 @@ def list_backups(request):
 def upload_backup(request, filename: str = "upload"):
     body = request.body
     if not body:
-        raise HttpError(400, "No file uploaded")
+        raise HttpError(400, "未上传文件")
 
     backup_dir = _backup_dir()
     ts = timezone.now().strftime("%Y%m%d_%H%M%S")
@@ -1078,7 +1078,7 @@ def upload_backup(request, filename: str = "upload"):
         "filename": dest.name,
         "size_bytes": dest.stat().st_size,
         "created_at": int(dest.stat().st_mtime),
-        "reason": "Uploaded",
+        "reason": "上传",
     }
 
 
@@ -1089,7 +1089,7 @@ def delete_backup(request, filename: str):
     file_path = backup_dir / filename
     if file_path.exists() and ".." not in filename:
         file_path.unlink()
-    return {"detail": "Deleted"}
+    return {"detail": "已删除"}
 
 
 @api.post("/admin/backup/{filename}/restore", tags=["Admin"])
@@ -1099,7 +1099,7 @@ def restore_backup(request, filename: str):
     file_path = backup_dir / filename
 
     if not file_path.exists() or ".." in filename:
-        raise HttpError(404, "Backup not found")
+        raise HttpError(404, "备份不存在")
 
     # Create safety backup first
     safety = None
@@ -1114,7 +1114,7 @@ def restore_backup(request, filename: str):
             "filename": safety_file.name,
             "size_bytes": safety_file.stat().st_size,
             "created_at": int(safety_file.stat().st_mtime),
-            "reason": "Pre-restore safety backup",
+            "reason": "还原前安全备份",
         }
     except Exception:
         pass
@@ -1126,7 +1126,7 @@ def restore_backup(request, filename: str):
         elif filename.endswith(".json"):
             data = file_path.read_text(encoding="utf-8")
         else:
-            raise HttpError(400, "Unsupported backup format")
+            raise HttpError(400, "不支持该备份格式")
 
         tmp = backup_dir / "_restore_tmp.json"
         tmp.write_text(data, encoding="utf-8")
@@ -1137,7 +1137,7 @@ def restore_backup(request, filename: str):
     except Exception as e:
         tmp = backup_dir / "_restore_tmp.json"
         tmp.unlink(missing_ok=True)
-        raise HttpError(500, f"Restore failed: {e}")
+        raise HttpError(500, f"还原失败: {e}")
 
     return {
         "filename": filename,
@@ -1166,4 +1166,4 @@ def download_backup(request, filename: str):
     file_path = backup_dir / filename
     if file_path.exists() and ".." not in filename:
         return FileResponse(open(str(file_path), "rb"), as_attachment=True, filename=filename)
-    raise HttpError(404, "Backup not found")
+    raise HttpError(404, "备份不存在")

@@ -40,7 +40,7 @@ ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, 
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 
 const summary = ref<BusinessSummary | null>(null)
 const series = ref<BusinessTimeseriesPoint[]>([])
@@ -127,7 +127,7 @@ const businessChartData = computed<ChartData<'line'>>(() => ({
   labels: series.value.map(item => shortBucket(item.bucket)),
   datasets: [
     {
-      label: '销售收入',
+      label: t('business.sales'),
       data: series.value.map(item => Number(item.sales_amount_usd || 0)),
       borderColor: chartColors.sales,
       backgroundColor: 'rgba(37, 99, 235, 0.08)',
@@ -139,7 +139,7 @@ const businessChartData = computed<ChartData<'line'>>(() => ({
       fill: true,
     },
     {
-      label: '折算收入',
+      label: t('business.recognizedRevenue'),
       data: series.value.map(item => Number(item.recognized_revenue_usd || 0)),
       borderColor: chartColors.revenue,
       backgroundColor: 'rgba(5, 150, 105, 0.06)',
@@ -151,7 +151,7 @@ const businessChartData = computed<ChartData<'line'>>(() => ({
       fill: true,
     },
     {
-      label: '上游成本',
+      label: t('business.cost'),
       data: series.value.map(item => Number(item.cost_usd || 0)),
       borderColor: chartColors.cost,
       backgroundColor: 'rgba(225, 29, 72, 0.05)',
@@ -163,7 +163,7 @@ const businessChartData = computed<ChartData<'line'>>(() => ({
       fill: false,
     },
     {
-      label: '毛利',
+      label: t('business.grossProfit'),
       data: series.value.map(item => Number(item.gross_profit_usd || 0)),
       borderColor: chartColors.profit,
       backgroundColor: 'rgba(124, 58, 237, 0.05)',
@@ -210,9 +210,9 @@ const businessChartOptions = computed<ChartOptions<'line'>>(() => ({
           const point = series.value[index]
           if (!point) return []
           return [
-            `消费积分: ${formatCredits(point.charged_credits)}`,
-            `请求数: ${Number(point.requests || 0).toLocaleString()}`,
-            `毛利率: ${formatPercent(point.gross_margin)}`,
+            `${t('business.chargedCredits')}: ${formatCredits(point.charged_credits)}`,
+            `${t('business.requestCountLabel')}: ${Number(point.requests || 0).toLocaleString()}`,
+            `${t('business.grossMarginLabel')}: ${formatPercent(point.gross_margin)}`,
           ]
         },
       },
@@ -308,8 +308,8 @@ onMounted(fetchBusiness)
   <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-xl font-semibold tracking-tight text-slate-900">经营管理</h1>
-        <p class="mt-0.5 text-sm text-slate-500">查看平台销售收入、积分消耗、上游成本、毛利和经营明细。</p>
+        <h1 class="text-xl font-semibold tracking-tight text-slate-900">{{ t('business.title') }}</h1>
+        <p class="mt-0.5 text-sm text-slate-500">{{ t('business.description') }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1">
@@ -324,7 +324,7 @@ onMounted(fetchBusiness)
         </div>
         <Button variant="outline" size="sm" class="border-slate-200 bg-white" :disabled="isLoading" @click="fetchBusiness">
           <RefreshCw class="mr-2 size-3.5" />
-          刷新
+          {{ t('business.refresh') }}
         </Button>
       </div>
     </div>
@@ -336,49 +336,49 @@ onMounted(fetchBusiness)
     <template v-if="summary">
       <div class="grid grid-cols-2 gap-3 xl:grid-cols-6">
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-2 text-xs text-slate-500"><WalletCards class="size-4 text-blue-600" /> 销售收入</div>
+          <div class="flex items-center gap-2 text-xs text-slate-500"><WalletCards class="size-4 text-blue-600" /> {{ t('business.sales') }}</div>
           <p class="mt-2 text-xl font-bold text-slate-900">{{ formatUsd(summary.sales_amount_usd) }}</p>
-          <p class="mt-1 text-[11px] text-slate-400">充值 {{ formatCredits(summary.recharged_credits) }} 积分</p>
+          <p class="mt-1 text-[11px] text-slate-400">{{ t('business.rechargedCredits', { credits: formatCredits(summary.recharged_credits) }) }}</p>
         </div>
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-2 text-xs text-slate-500"><CircleDollarSign class="size-4 text-emerald-600" /> 折算收入</div>
+          <div class="flex items-center gap-2 text-xs text-slate-500"><CircleDollarSign class="size-4 text-emerald-600" /> {{ t('business.recognizedRevenue') }}</div>
           <p class="mt-2 text-xl font-bold text-emerald-600">{{ formatUsd(summary.recognized_revenue_usd) }}</p>
-          <p class="mt-1 text-[11px] text-slate-400">消耗 {{ formatCredits(summary.charged_credits) }} 积分</p>
+          <p class="mt-1 text-[11px] text-slate-400">{{ t('business.consumedCredits', { credits: formatCredits(summary.charged_credits) }) }}</p>
         </div>
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-2 text-xs text-slate-500"><TrendingDown class="size-4 text-rose-600" /> 上游成本</div>
+          <div class="flex items-center gap-2 text-xs text-slate-500"><TrendingDown class="size-4 text-rose-600" /> {{ t('business.cost') }}</div>
           <p class="mt-2 text-xl font-bold text-rose-600">{{ formatUsd(summary.cost_usd) }}</p>
-          <p class="mt-1 text-[11px] text-slate-400">{{ summary.requests.toLocaleString() }} requests</p>
+          <p class="mt-1 text-[11px] text-slate-400">{{ t('business.requestCount', { count: summary.requests.toLocaleString() }) }}</p>
         </div>
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-2 text-xs text-slate-500"><BarChart3 class="size-4 text-violet-600" /> 毛利</div>
+          <div class="flex items-center gap-2 text-xs text-slate-500"><BarChart3 class="size-4 text-violet-600" /> {{ t('business.grossProfit') }}</div>
           <p :class="['mt-2 text-xl font-bold', summary.gross_profit_usd >= 0 ? 'text-emerald-600' : 'text-rose-600']">{{ formatUsd(summary.gross_profit_usd) }}</p>
-          <p class="mt-1 text-[11px] text-slate-400">毛利率 {{ formatPercent(summary.gross_margin) }}</p>
+          <p class="mt-1 text-[11px] text-slate-400">{{ t('business.grossMargin', { percent: formatPercent(summary.gross_margin) }) }}</p>
         </div>
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <p class="text-xs text-slate-500">成功请求</p>
+          <p class="text-xs text-slate-500">{{ t('business.successRequests') }}</p>
           <p class="mt-2 text-xl font-bold text-slate-900">{{ summary.success.toLocaleString() }}</p>
-          <p class="mt-1 text-[11px] text-slate-400">总请求 {{ summary.requests.toLocaleString() }}</p>
+          <p class="mt-1 text-[11px] text-slate-400">{{ t('business.totalRequests', { count: summary.requests.toLocaleString() }) }}</p>
         </div>
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <p class="text-xs text-slate-500">当前明细范围</p>
-          <p class="mt-2 text-sm font-semibold text-slate-900">{{ selectedBucket || '全部范围' }}</p>
-          <button v-if="selectedBucket" class="mt-2 text-xs text-blue-600 hover:underline" @click="resetBucket">清除选择</button>
+          <p class="text-xs text-slate-500">{{ t('business.currentRange') }}</p>
+          <p class="mt-2 text-sm font-semibold text-slate-900">{{ selectedBucket || t('business.allRange') }}</p>
+          <button v-if="selectedBucket" class="mt-2 text-xs text-blue-600 hover:underline" @click="resetBucket">{{ t('business.clearSelection') }}</button>
         </div>
       </div>
 
       <Card class="border-border/60 shadow-sm">
         <CardHeader class="flex flex-row items-center justify-between">
-          <CardTitle class="text-base font-medium">收入 / 成本 / 毛利趋势</CardTitle>
+          <CardTitle class="text-base font-medium">{{ t('business.revenueCostTrend') }}</CardTitle>
           <div class="flex items-center gap-3 text-xs text-slate-500">
-            <span v-if="selectedBucket">已选择 {{ selectedBucket }}</span>
-            <button v-if="selectedBucket" class="text-blue-600 hover:underline" @click="resetBucket">清除</button>
+            <span v-if="selectedBucket">{{ t('business.selectedBucket', { bucket: selectedBucket }) }}</span>
+            <button v-if="selectedBucket" class="text-blue-600 hover:underline" @click="resetBucket">{{ t('business.clear') }}</button>
           </div>
         </CardHeader>
         <CardContent>
           <div class="h-[320px] w-full rounded-lg border border-slate-100 bg-white p-4">
             <Line v-if="series.length" :data="businessChartData" :options="businessChartOptions" />
-            <div v-else class="flex h-full items-center justify-center text-sm text-slate-500">暂无趋势数据</div>
+            <div v-else class="flex h-full items-center justify-center text-sm text-slate-500">{{ t('business.noTrendData') }}</div>
           </div>
         </CardContent>
       </Card>
@@ -387,28 +387,28 @@ onMounted(fetchBusiness)
         <Card class="border-border/60 shadow-sm">
           <CardHeader class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
-              <CardTitle class="text-base font-medium">消费明细</CardTitle>
+              <CardTitle class="text-base font-medium">{{ t('business.usageDetail') }}</CardTitle>
               <div class="flex items-center gap-2">
-                <Input v-model="modelFilter" class="h-9 w-[220px]" placeholder="筛选模型" @keyup.enter="fetchDetails" />
-                <button :class="['h-9 rounded-md border px-3 text-xs', lossOnly ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-500']" @click="lossOnly = !lossOnly; fetchDetails()">只看亏损</button>
-                <Button variant="outline" size="sm" @click="fetchDetails">筛选</Button>
+                <Input v-model="modelFilter" class="h-9 w-[220px]" :placeholder="t('business.filterModel')" @keyup.enter="fetchDetails" />
+                <button :class="['h-9 rounded-md border px-3 text-xs', lossOnly ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-500']" @click="lossOnly = !lossOnly; fetchDetails()">{{ t('business.lossOnly') }}</button>
+                <Button variant="outline" size="sm" @click="fetchDetails">{{ t('business.filter') }}</Button>
               </div>
             </div>
-            <p class="text-xs text-slate-500">{{ usageTotal.toLocaleString() }} 条记录</p>
+            <p class="text-xs text-slate-500">{{ t('business.recordCount', { count: usageTotal.toLocaleString() }) }}</p>
           </CardHeader>
           <CardContent>
             <div class="w-full overflow-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>时间</TableHead>
-                    <TableHead>用户</TableHead>
-                    <TableHead>模型</TableHead>
-                    <TableHead>积分</TableHead>
-                    <TableHead>收入</TableHead>
-                    <TableHead>成本</TableHead>
-                    <TableHead>毛利</TableHead>
-                    <TableHead>状态</TableHead>
+                    <TableHead>{{ t('business.time') }}</TableHead>
+                    <TableHead>{{ t('business.user') }}</TableHead>
+                    <TableHead>{{ t('business.model') }}</TableHead>
+                    <TableHead>{{ t('business.credits') }}</TableHead>
+                    <TableHead>{{ t('business.revenue') }}</TableHead>
+                    <TableHead>{{ t('business.costLabel') }}</TableHead>
+                    <TableHead>{{ t('business.profit') }}</TableHead>
+                    <TableHead>{{ t('business.status') }}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -423,7 +423,7 @@ onMounted(fetchBusiness)
                     <TableCell><Badge variant="outline" class="font-mono text-xs">{{ log.charge_mode || log.status_code }}</Badge></TableCell>
                   </TableRow>
                   <TableRow v-if="!usageRecords.length">
-                    <TableCell colspan="8" class="py-12 text-center text-sm text-slate-500">暂无消费明细</TableCell>
+                    <TableCell colspan="8" class="py-12 text-center text-sm text-slate-500">{{ t('business.noUsageData') }}</TableCell>
                   </TableRow>
                 </TableBody>
               </Table>
@@ -433,8 +433,8 @@ onMounted(fetchBusiness)
 
         <Card class="border-border/60 shadow-sm">
           <CardHeader>
-            <CardTitle class="text-base font-medium">收入明细</CardTitle>
-            <p class="text-xs text-slate-500">{{ revenueTotal.toLocaleString() }} 条记录</p>
+            <CardTitle class="text-base font-medium">{{ t('business.revenueDetail') }}</CardTitle>
+            <p class="text-xs text-slate-500">{{ t('business.recordCount', { count: revenueTotal.toLocaleString() }) }}</p>
           </CardHeader>
           <CardContent>
             <div class="space-y-3">
@@ -447,13 +447,13 @@ onMounted(fetchBusiness)
                   <p class="font-mono text-sm font-semibold text-emerald-600">{{ formatUsd(tx.base_amount_usd) }}</p>
                 </div>
                 <div class="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-500">
-                  <span>积分 {{ formatCredits(tx.amount) }}</span>
+                  <span>{{ t('business.creditsAmount', { amount: formatCredits(tx.amount) }) }}</span>
                   <span>{{ tx.payment_provider || '-' }}</span>
                   <span>{{ tx.payment_currency || '-' }} {{ tx.payment_amount }}</span>
                   <span>{{ tx.payment_status || '-' }}</span>
                 </div>
               </div>
-              <div v-if="!revenueRecords.length" class="py-12 text-center text-sm text-slate-500">暂无收入明细</div>
+              <div v-if="!revenueRecords.length" class="py-12 text-center text-sm text-slate-500">{{ t('business.noRevenueData') }}</div>
             </div>
           </CardContent>
         </Card>

@@ -775,7 +775,7 @@ onUnmounted(stopHealthPolling)
           @click="closeDialog"
         >
           <X class="size-4" />
-          <span class="sr-only">Close</span>
+          <span class="sr-only">关闭</span>
         </button>
         <DialogHeader>
           <DialogTitle>{{ editingProvider ? t('providers.editTitle') : t('providers.createTitle') }}</DialogTitle>

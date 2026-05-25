@@ -37,7 +37,7 @@ const navItems = [
           <Zap class="size-3.5 text-white" />
         </div>
         <span class="text-sm font-bold tracking-tight text-slate-900">SoloAPI</span>
-        <span class="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">USER</span>
+        <span class="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">用户端</span>
       </div>
 
       <!-- Nav -->

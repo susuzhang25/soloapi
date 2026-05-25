@@ -111,30 +111,30 @@ async function handleSubmit() {
         </div>
 
         <h1 class="text-4xl leading-tight font-bold text-slate-800">
-          Product Backend<br>
-          <span class="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">for AI Apps</span>
+          面向 AI 应用的<br>
+          <span class="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">产品后端基础平台</span>
         </h1>
 
         <p class="text-lg leading-relaxed text-slate-500">
-          SoloAPI is more than an API gateway — it's an open-source product backend for AI apps. Users, credits, model gateway, usage billing, task tracking and artifact management.
+          SoloAPI 不仅是 API 网关 — 更是面向 AI 应用的开源产品后端平台。涵盖用户、积分、模型网关、用量计费、任务追踪与交付物管理。
         </p>
 
         <div class="flex flex-wrap gap-x-6 gap-y-3 pt-4">
           <div class="space-y-1">
             <div class="text-sm font-semibold text-slate-700">模型网关</div>
-            <div class="text-xs text-slate-400">Multi-provider routing</div>
+            <div class="text-xs text-slate-400">多提供商路由调度</div>
           </div>
           <div class="space-y-1">
             <div class="text-sm font-semibold text-slate-700">用量计费</div>
-            <div class="text-xs text-slate-400">Usage &amp; billing</div>
+            <div class="text-xs text-slate-400">使用量与账单管理</div>
           </div>
           <div class="space-y-1">
             <div class="text-sm font-semibold text-slate-700">用户管理</div>
-            <div class="text-xs text-slate-400">Credits &amp; keys</div>
+            <div class="text-xs text-slate-400">积分与密钥管理</div>
           </div>
           <div class="space-y-1">
             <div class="text-sm font-semibold text-slate-700">开源</div>
-            <div class="text-xs text-slate-400">AGPL + Commercial</div>
+            <div class="text-xs text-slate-400">AGPL + 商业授权</div>
           </div>
         </div>
       </div>
@@ -244,7 +244,7 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <p class="text-center text-xs text-slate-400">SoloAPI &mdash; Open Source Product Backend for AI Apps</p>
+        <p class="text-center text-xs text-slate-400">SoloAPI &mdash; 面向 AI 应用的开源产品后端平台</p>
       </div>
     </div>
   </div>

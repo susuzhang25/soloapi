@@ -16,11 +16,11 @@ def normalize_model_scope(scope: str) -> str:
     """Normalize and validate a comma-separated model scope list."""
     value = ",".join(part.strip().lower() for part in (scope or "").split(",") if part.strip())
     if not value:
-        raise ValueError("model_scope is required")
+        raise ValueError("model_scope 不能为空")
     if len(value) > 200:
-        raise ValueError("model_scope is too long")
+        raise ValueError("model_scope 过长，最大支持 200 字符")
     if not _SCOPE_RE.fullmatch(value):
-        raise ValueError("model_scope contains unsupported characters")
+        raise ValueError("model_scope 包含不支持的字符")
     return value
 
 

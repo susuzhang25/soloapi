@@ -190,31 +190,31 @@ onMounted(fetchDashboard)
       <!-- Row 3: Business stats -->
       <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p class="text-xs text-slate-500">Today credits consumed</p>
+          <p class="text-xs text-slate-500">{{ t('dashboard.todayCredits') }}</p>
           <p class="mt-2 text-xl font-bold text-slate-900">{{ formatCredits(stats.today.charged_credits) }}</p>
-          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatCredits(stats.total.charged_credits) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatCredits(stats.total.charged_credits) }}</p>
         </div>
 
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p class="text-xs text-slate-500">Today recognized revenue</p>
+          <p class="text-xs text-slate-500">{{ t('dashboard.todayRevenue') }}</p>
           <p class="mt-2 text-xl font-bold text-emerald-600">{{ formatUsd(stats.today.revenue_usd) }}</p>
-          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatUsd(stats.total.revenue_usd) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatUsd(stats.total.revenue_usd) }}</p>
         </div>
 
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p class="text-xs text-slate-500">Today gross profit</p>
+          <p class="text-xs text-slate-500">{{ t('dashboard.todayProfit') }}</p>
           <p :class="['mt-2 text-xl font-bold', stats.today.gross_profit_usd >= 0 ? 'text-emerald-600' : 'text-rose-600']">
             {{ formatUsd(stats.today.gross_profit_usd) }}
           </p>
-          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatUsd(stats.total.gross_profit_usd) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatUsd(stats.total.gross_profit_usd) }}</p>
         </div>
 
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p class="text-xs text-slate-500">Gross margin</p>
+          <p class="text-xs text-slate-500">{{ t('dashboard.grossMargin') }}</p>
           <p :class="['mt-2 text-xl font-bold', stats.today.gross_margin >= 0 ? 'text-emerald-600' : 'text-rose-600']">
             {{ formatPercent(stats.today.gross_margin) }}
           </p>
-          <p class="mt-2 text-[11px] text-slate-400">Total: {{ formatPercent(stats.total.gross_margin) }}</p>
+          <p class="mt-2 text-[11px] text-slate-400">{{ t('common.total') }}: {{ formatPercent(stats.total.gross_margin) }}</p>
         </div>
       </div>
 

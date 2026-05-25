@@ -105,7 +105,7 @@ def delete_my_key(request, key_id: str):
     key = ApiKey.objects.filter(pk=key_id, user=request.api_user).first()
     if key:
         key.delete()
-    return {"detail": "Deleted"}
+    return {"detail": "已删除"}
 
 
 # ── User Models ──────────────────────────────────────────────────────────────
@@ -216,7 +216,7 @@ def get_me(request):
 def change_my_password(request, payload: ChangePasswordIn):
     user = request.api_user
     if not user.check_password(payload.old_password):
-        raise HttpError(400, "Incorrect password")
+        raise HttpError(400, "当前密码不正确")
     user.set_password(payload.new_password)
     user.save()
-    return {"detail": "Password changed"}
+    return {"detail": "密码已修改"}
