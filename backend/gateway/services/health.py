@@ -34,12 +34,35 @@ class HealthService:
 
     @classmethod
     def is_circuit_open(cls, provider_id: str) -> bool:
-        """Return True if the provider's circuit breaker is open (too many failures)."""
+        """Return True if the provider's circuit breaker is fully open (no recovery yet)."""
         try:
             h = ProviderHealth.objects.get(provider_id=provider_id)
             return not h.is_healthy
         except ProviderHealth.DoesNotExist:
             return False
+
+    @classmethod
+    def should_try_provider(cls, provider, recovery_timeout: int = 60) -> bool:
+        """Return True if the provider should be tried for this request.
+
+        - Healthy providers: always True.
+        - Unhealthy providers: True only if *recovery_timeout* seconds have
+          passed since the last failure (half-open trial). If the trial
+          succeeds, ``record_success()`` will mark it healthy again.
+        """
+        health = getattr(provider, "health", None)
+        if health is None:
+            return True  # no health record → assume healthy
+
+        if health.is_healthy:
+            return True
+
+        # Circuit is open — check if it's time for a trial recovery
+        if health.last_failure_at is None:
+            return False
+
+        elapsed = (timezone.now() - health.last_failure_at).total_seconds()
+        return elapsed >= recovery_timeout
 
     @classmethod
     def record_success(cls, provider_id: str, latency_ms: int = 0) -> None:

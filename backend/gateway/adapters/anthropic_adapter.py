@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, AsyncGenerator
+from collections.abc import AsyncGenerator
 
 
 class AnthropicAdapter:
@@ -219,6 +219,11 @@ class AnthropicAdapter:
         Consumes raw SSE *lines* (e.g. ``data: {...}``) from *stream* and yields
         Anthropic-format SSE event strings (each includes ``event:`` + ``data:``
         lines and a trailing blank line).
+
+        OpenAI sends the final ``usage`` chunk at stream end, so ``input_tokens``
+        is unknown at ``message_start`` time. Both ``input_tokens`` and
+        ``output_tokens`` are included in the final ``message_delta`` event;
+        Anthropic SDKs accumulate usage across events correctly.
         """
         input_tokens = 0
         output_tokens = 0
@@ -246,7 +251,7 @@ class AnthropicAdapter:
                     started = True
                     yield (
                         "event: message_start\n"
-                        f"data: {json.dumps({'type':'message_start','message':{'id':message_id,'type':'message','role':'assistant','model':model,'content':[],'stop_reason':None,'usage':{'input_tokens':input_tokens,'output_tokens':0}}})}\n\n"
+                        f"data: {json.dumps({'type':'message_start','message':{'id':message_id,'type':'message','role':'assistant','model':model,'content':[],'stop_reason':None,'usage':{'input_tokens':0,'output_tokens':0}}})}\n\n"
                     )
                     yield 'event: ping\ndata: {"type":"ping"}\n\n'
 
@@ -317,7 +322,7 @@ class AnthropicAdapter:
                     )
                     yield (
                         "event: message_delta\n"
-                        f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':stop_reason,'stop_sequence':None},'usage':{'output_tokens':output_tokens}})}\n\n"
+                        f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':stop_reason,'stop_sequence':None},'usage':{'input_tokens':input_tokens,'output_tokens':output_tokens}})}\n\n"
                     )
                     yield (
                         "event: message_stop\n"
@@ -339,7 +344,7 @@ class AnthropicAdapter:
                     )
                 yield (
                     "event: message_delta\n"
-                    f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':'end_turn','stop_sequence':None},'usage':{'output_tokens':output_tokens}})}\n\n"
+                    f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':'end_turn','stop_sequence':None},'usage':{'input_tokens':input_tokens,'output_tokens':output_tokens}})}\n\n"
                 )
                 yield (
                     "event: message_stop\n"

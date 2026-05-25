@@ -3,10 +3,19 @@ from __future__ import annotations
 import threading
 import time
 
-from gateway.services.redis_client import safe_get, safe_incr
+from gateway.services.redis_client import cache_version_bump, cache_version_get
 
 
 class ProviderStateManager:
+    """Provider cache with thread-safe access.
+
+    All public methods are safe to call from thread-pool workers (sync_to_async).
+    threading.Lock is the correct choice here because:
+    - get_enabled_providers() and get_model_latencies() run in thread-pool threads
+    - The lock is never held during I/O (DB queries happen outside the lock)
+    - The critical section is sub-microsecond (just dict read/write in memory)
+    """
+
     _lock = threading.Lock()
     _providers_cache = []
     _cache_at = 0.0
@@ -27,18 +36,20 @@ class ProviderStateManager:
 
     @classmethod
     def _version(cls) -> str:
-        return safe_get(cls.VERSION_KEY) or "0"
+        return cache_version_get(cls.VERSION_KEY)
 
     @classmethod
     def invalidate(cls, provider_id: str | None = None) -> None:
+        """Invalidate the provider cache, forcing a DB reload on next access."""
         with cls._lock:
             cls._providers_cache = []
             cls._cache_at = 0.0
             cls._cache_version = "0"
-        safe_incr(cls.VERSION_KEY, 1)
+        cache_version_bump(cls.VERSION_KEY)
 
     @classmethod
     def get_enabled_providers(cls) -> list:
+        """Return cached enabled providers, refreshing from DB if TTL expired."""
         current_version = cls._version()
         now = time.monotonic()
         with cls._lock:
@@ -67,7 +78,7 @@ class ProviderStateManager:
     @classmethod
     def invalidate_model_health(cls, provider_id: str | None = None, model_id: str | None = None) -> None:
         """Bump the model-health version so next read refreshes from DB."""
-        safe_incr(cls.MODEL_HEALTH_VERSION_KEY, 1)
+        cache_version_bump(cls.MODEL_HEALTH_VERSION_KEY)
 
     @classmethod
     def get_model_latencies(cls, model_id: str) -> dict[str, int]:
@@ -75,7 +86,7 @@ class ProviderStateManager:
 
         Cached for the same TTL as provider cache, with Redis version invalidation.
         """
-        current_version = safe_get(cls.MODEL_HEALTH_VERSION_KEY) or "0"
+        current_version = cache_version_get(cls.MODEL_HEALTH_VERSION_KEY)
         now = time.monotonic()
         with cls._model_health_lock:
             if (

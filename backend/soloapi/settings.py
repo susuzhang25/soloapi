@@ -69,7 +69,14 @@ def _build_database_config() -> dict:
     return _build_postgres_config()
 
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-change-me-in-production")
+_raw_key = os.getenv("DJANGO_SECRET_KEY", "")
+if not _raw_key:
+    if IS_TESTING:
+        _raw_key = "django-insecure-test-only-not-for-production"
+    else:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY is required. Set it in your .env file.")
+SECRET_KEY = _raw_key
 
 DEBUG = _env_bool("DEBUG", True)
 

@@ -132,3 +132,15 @@ def safe_set_json(key: str, value: dict[str, Any], ex: int | None = None) -> boo
     except (TypeError, ValueError):
         return False
     return safe_set(key, payload, ex=ex)
+
+
+# ── Cache version helpers (used by provider_state.py and key_pool.py) ──────────
+
+def cache_version_get(key: str) -> str:
+    """Read a cache version from Redis. Returns ``"0"`` on miss or failure."""
+    return safe_get(key) or "0"
+
+
+def cache_version_bump(key: str) -> None:
+    """Bump a cache version counter in Redis by 1."""
+    safe_incr(key, 1)

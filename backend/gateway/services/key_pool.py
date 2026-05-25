@@ -1,9 +1,8 @@
 """Key pool service with in-memory cache to avoid per-request DB queries."""
 import time
-from typing import Optional
 
 from gateway.models import ProviderKey
-from gateway.services.redis_client import safe_get, safe_incr
+from gateway.services.redis_client import cache_version_bump, cache_version_get, safe_incr
 
 # provider_id -> (keys list, cached_at timestamp)
 _key_cache: dict[str, tuple[list, float]] = {}
@@ -53,7 +52,7 @@ class KeyPool:
     @classmethod
     def _get_keys(cls, provider_id: str) -> list[ProviderKey]:
         """Return cached key list, refreshing if TTL expired."""
-        current_version = safe_get(_version_key(provider_id)) or "0"
+        current_version = cache_version_get(_version_key(provider_id))
         cached = _key_cache.get(provider_id)
         if cached is not None:
             keys, cached_at = cached
@@ -67,7 +66,7 @@ class KeyPool:
         return keys
 
     @classmethod
-    def get_key(cls, provider_id: str) -> Optional[ProviderKey]:
+    def get_key(cls, provider_id: str) -> ProviderKey | None:
         keys = cls._get_keys(provider_id)
         if not keys:
             return None
@@ -84,12 +83,13 @@ class KeyPool:
         """Force cache refresh on next access for this provider."""
         _key_cache.pop(provider_id, None)
         cls._cache_version.pop(provider_id, None)
-        safe_incr(_version_key(provider_id), 1)
+        cache_version_bump(_version_key(provider_id))
 
     @classmethod
     def mark_cooldown(cls, key: ProviderKey, seconds: int = 60) -> None:
-        from django.utils import timezone
         from datetime import timedelta
+
+        from django.utils import timezone
 
         key.in_cooldown = True
         key.cooldown_until = timezone.now() + timedelta(seconds=seconds)
