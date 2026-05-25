@@ -1274,9 +1274,7 @@ async def _stream_with_failover(
         # All keys for this provider exhausted without success – CB already updated per error
 
     # All providers failed
-    yield (
-        f'data: {{"error": {{"type": "upstream_error", "message": "{last_error}"}}}}\n\n' f"data: [DONE]\n\n"
-    ).encode()
+    yield (f'data: {{"error": {{"type": "upstream_error", "message": "{last_error}"}}}}\n\ndata: [DONE]\n\n').encode()
     _emit_request_trace(
         trace_id=trace_id,
         request_id=request_id,

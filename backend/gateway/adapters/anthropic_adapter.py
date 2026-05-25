@@ -257,7 +257,7 @@ class AnthropicAdapter:
                     started = True
                     yield (
                         "event: message_start\n"
-                        f"data: {json.dumps({'type':'message_start','message':{'id':message_id,'type':'message','role':'assistant','model':model,'content':[],'stop_reason':None,'usage':{'input_tokens':0,'output_tokens':0}}})}\n\n"
+                        f"data: {json.dumps({'type': 'message_start', 'message': {'id': message_id, 'type': 'message', 'role': 'assistant', 'model': model, 'content': [], 'stop_reason': None, 'usage': {'input_tokens': 0, 'output_tokens': 0}}})}\n\n"
                     )
                     yield 'event: ping\ndata: {"type":"ping"}\n\n'
 
@@ -280,12 +280,12 @@ class AnthropicAdapter:
                         next_block_index += 1
                         yield (
                             "event: content_block_start\n"
-                            f"data: {json.dumps({'type':'content_block_start','index':text_block_index,'content_block':{'type':'text','text':''}})}\n\n"
+                            f"data: {json.dumps({'type': 'content_block_start', 'index': text_block_index, 'content_block': {'type': 'text', 'text': ''}})}\n\n"
                         )
                     output_tokens += 1
                     yield (
                         "event: content_block_delta\n"
-                        f"data: {json.dumps({'type':'content_block_delta','index':text_block_index,'delta':{'type':'text_delta','text':content}})}\n\n"
+                        f"data: {json.dumps({'type': 'content_block_delta', 'index': text_block_index, 'delta': {'type': 'text_delta', 'text': content}})}\n\n"
                     )
 
                 for tc in tool_calls:
@@ -297,7 +297,7 @@ class AnthropicAdapter:
                         open_tool_blocks[upstream_tool_index] = tool_block_index
                         yield (
                             "event: content_block_start\n"
-                            f"data: {json.dumps({'type':'content_block_start','index':tool_block_index,'content_block':{'type':'tool_use','id':tc.get('id') or f'toolu_{uuid.uuid4().hex}','name':fn.get('name') or 'tool','input':{}}})}\n\n"
+                            f"data: {json.dumps({'type': 'content_block_start', 'index': tool_block_index, 'content_block': {'type': 'tool_use', 'id': tc.get('id') or f'toolu_{uuid.uuid4().hex}', 'name': fn.get('name') or 'tool', 'input': {}}})}\n\n"
                         )
                     tool_block_index = open_tool_blocks[upstream_tool_index]
                     args_chunk = fn.get("arguments", "")
@@ -305,7 +305,7 @@ class AnthropicAdapter:
                         output_tokens += 1
                         yield (
                             "event: content_block_delta\n"
-                            f"data: {json.dumps({'type':'content_block_delta','index':tool_block_index,'delta':{'type':'input_json_delta','partial_json':args_chunk}})}\n\n"
+                            f"data: {json.dumps({'type': 'content_block_delta', 'index': tool_block_index, 'delta': {'type': 'input_json_delta', 'partial_json': args_chunk}})}\n\n"
                         )
 
                 finish = choice.get("finish_reason")
@@ -314,21 +314,21 @@ class AnthropicAdapter:
                     if text_block_index is not None:
                         yield (
                             "event: content_block_stop\n"
-                            f"data: {json.dumps({'type':'content_block_stop','index':text_block_index})}\n\n"
+                            f"data: {json.dumps({'type': 'content_block_stop', 'index': text_block_index})}\n\n"
                         )
                     for tool_block_index in open_tool_blocks.values():
                         yield (
                             "event: content_block_stop\n"
-                            f"data: {json.dumps({'type':'content_block_stop','index':tool_block_index})}\n\n"
+                            f"data: {json.dumps({'type': 'content_block_stop', 'index': tool_block_index})}\n\n"
                         )
                     stop_reason = (
                         "end_turn" if finish == "stop" else ("max_tokens" if finish == "length" else "tool_use")
                     )
                     yield (
                         "event: message_delta\n"
-                        f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':stop_reason,'stop_sequence':None},'usage':{'input_tokens':input_tokens,'output_tokens':output_tokens}})}\n\n"
+                        f"data: {json.dumps({'type': 'message_delta', 'delta': {'stop_reason': stop_reason, 'stop_sequence': None}, 'usage': {'input_tokens': input_tokens, 'output_tokens': output_tokens}})}\n\n"
                     )
-                    yield ("event: message_stop\n" f"data: {json.dumps({'type':'message_stop'})}\n\n")
+                    yield (f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n")
                     return
 
         finally:
@@ -336,15 +336,15 @@ class AnthropicAdapter:
                 if text_block_index is not None:
                     yield (
                         "event: content_block_stop\n"
-                        f"data: {json.dumps({'type':'content_block_stop','index':text_block_index})}\n\n"
+                        f"data: {json.dumps({'type': 'content_block_stop', 'index': text_block_index})}\n\n"
                     )
                 for tool_block_index in open_tool_blocks.values():
                     yield (
                         "event: content_block_stop\n"
-                        f"data: {json.dumps({'type':'content_block_stop','index':tool_block_index})}\n\n"
+                        f"data: {json.dumps({'type': 'content_block_stop', 'index': tool_block_index})}\n\n"
                     )
                 yield (
                     "event: message_delta\n"
-                    f"data: {json.dumps({'type':'message_delta','delta':{'stop_reason':'end_turn','stop_sequence':None},'usage':{'input_tokens':input_tokens,'output_tokens':output_tokens}})}\n\n"
+                    f"data: {json.dumps({'type': 'message_delta', 'delta': {'stop_reason': 'end_turn', 'stop_sequence': None}, 'usage': {'input_tokens': input_tokens, 'output_tokens': output_tokens}})}\n\n"
                 )
-                yield ("event: message_stop\n" f"data: {json.dumps({'type':'message_stop'})}\n\n")
+                yield (f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n")
