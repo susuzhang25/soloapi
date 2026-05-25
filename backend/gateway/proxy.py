@@ -60,6 +60,11 @@ def _normalize_client_model(model: str) -> str:
     return model
 
 
+def _stream_error_chunk(error_type: str, message: str) -> bytes:
+    payload = json.dumps({"error": {"type": error_type, "message": message}}, ensure_ascii=False)
+    return f"data: {payload}\n\ndata: [DONE]\n\n".encode()
+
+
 @dataclass(slots=True)
 class AuthenticatedUserRef:
     id: str | None
@@ -1282,7 +1287,7 @@ async def _stream_with_failover(
         # All keys for this provider exhausted without success – CB already updated per error
 
     # All providers failed
-    yield (f'data: {{"error": {{"type": "upstream_error", "message": "{last_error}"}}}}\n\ndata: [DONE]\n\n').encode()
+    yield _stream_error_chunk("upstream_error", last_error)
     _emit_request_trace(
         trace_id=trace_id,
         request_id=request_id,

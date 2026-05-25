@@ -56,7 +56,11 @@ def extract_error_message(payload: object) -> str:
 
     if isinstance(payload, bytes):
         try:
-            return payload.decode("utf-8", errors="ignore")[:200]
+            decoded = payload.decode("utf-8", errors="ignore")
+            try:
+                return extract_error_message(json.loads(decoded))
+            except Exception:
+                return decoded[:200]
         except Exception:
             return ""
 

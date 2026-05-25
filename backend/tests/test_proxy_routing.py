@@ -1044,6 +1044,39 @@ async def test_stream_preflight_insufficient_quota_retries_next_key(provider_ope
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_stream_terminal_error_escapes_json_message(provider_openai):
+    from gateway.proxy import _stream_with_failover
+
+    client = _FakeStreamClient(
+        [],
+        status_code=400,
+        error_body=b'{"error":{"message":"Expected \',\' or \'}\' after property value"}}',
+    )
+
+    with patch("gateway.proxy.get_async_client", return_value=client):
+        chunks = []
+        async for chunk in _stream_with_failover(
+            providers=[provider_openai],
+            body={"model": "test-model", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            model="test-model",
+            client_protocol="openai",
+            api_key=None,
+            app_type="codex",
+            request_id="req-stream-json-error",
+            start=time.monotonic(),
+            client_ip="127.0.0.1",
+            max_attempts=1,
+            max_key_attempts=1,
+            timeout=30,
+        ):
+            chunks.append(chunk.decode())
+
+    error_line = next(line for line in "".join(chunks).splitlines() if line.startswith("data: {"))
+    payload = json.loads(error_line.removeprefix("data: "))
+    assert payload["error"]["message"] == "Expected ',' or '}' after property value"
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_anthropic_client_openai_upstream_bridge(transactional_db):
     """Anthropic client /v1/messages -> OpenAI upstream -> protocol bridge applied.
 
