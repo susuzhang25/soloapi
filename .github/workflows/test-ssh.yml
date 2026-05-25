@@ -85,22 +85,22 @@ jobs:
             echo "10. Install & enable worker service"
             if [ ! -f /etc/systemd/system/soloapi-staging-worker.service ]; then
               sudo tee /etc/systemd/system/soloapi-staging-worker.service > /dev/null <<'SVC'
-[Unit]
-Description=SoloAPI Staging Task Worker
-After=network.target
+            [Unit]
+            Description=SoloAPI Staging Task Worker
+            After=network.target
 
-[Service]
-User=jiugeagent
-Group=jiugeagent
-WorkingDirectory=DEPLOY_DIR/backend
-EnvironmentFile=DEPLOY_DIR/backend/.env
-ExecStart=/home/jiugeagent/.local/bin/uv run python manage.py run_redis_tasks --continuous
-Restart=always
-RestartSec=3
+            [Service]
+            User=jiugeagent
+            Group=jiugeagent
+            WorkingDirectory=DEPLOY_DIR/backend
+            EnvironmentFile=DEPLOY_DIR/backend/.env
+            ExecStart=/home/jiugeagent/.local/bin/uv run python manage.py run_redis_tasks --continuous
+            Restart=always
+            RestartSec=3
 
-[Install]
-WantedBy=multi-user.target
-SVC
+            [Install]
+            WantedBy=multi-user.target
+            SVC
               sudo sed -i "s|DEPLOY_DIR|$DEPLOY_DIR|g" /etc/systemd/system/soloapi-staging-worker.service
               sudo systemctl daemon-reload
               sudo systemctl enable soloapi-staging-worker
