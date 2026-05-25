@@ -664,6 +664,7 @@ def _detect_client_app(request, fallback: str) -> str:
         ("roo", ("roo", "roo-code")),
         ("cursor", ("cursor",)),
         ("windsurf", ("windsurf", "codeium")),
+        ("opencode", ("opencode",)),
         ("cherry-studio", ("cherry-studio", "cherry studio")),
         ("openwebui", ("openwebui", "open-webui")),
     ):

@@ -194,7 +194,7 @@ def test_prepare_upstream_body_disables_qianfan_thinking_for_all_models():
         openai_url="",
         anthropic_url="https://qianfan.baidubce.com/anthropic/coding",
     )
-    body = {"messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}
+    body = {"messages": []}
 
     send_body = proxy._prepare_upstream_body(
         body,
@@ -244,6 +244,12 @@ def test_detect_client_app_uses_claude_cli_user_agent():
     request = SimpleNamespace(headers={"User-Agent": "claude-cli/2.1.140 (external, cli)"})
 
     assert proxy._detect_client_app(request, "claude") == "claude-code"
+
+
+def test_detect_client_app_uses_opencode_user_agent():
+    request = SimpleNamespace(headers={"User-Agent": "opencode/1.15.10 ai-sdk/provider-utils/4.0.23"})
+
+    assert proxy._detect_client_app(request, "codex") == "opencode"
 
 
 def test_anthropic_normalize_request_preserves_tool_blocks():

@@ -4,6 +4,61 @@ import json
 import pytest
 
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
+from gateway.adapters.openai_adapter import OpenAIAdapter
+
+
+class TestOpenAIToAnthropic:
+    def test_converts_tools_and_tool_choice(self):
+        body = {
+            "model": "kimi-k2.5",
+            "messages": [{"role": "user", "content": "run ls"}],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "exec_command",
+                        "description": "Run shell command",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"command": {"type": "string"}},
+                            "required": ["command"],
+                        },
+                    },
+                }
+            ],
+            "tool_choice": "required",
+        }
+
+        out = OpenAIAdapter.to_anthropic(body)
+
+        assert out["tools"][0]["name"] == "exec_command"
+        assert out["tools"][0]["input_schema"]["required"] == ["command"]
+        assert out["tool_choice"] == {"type": "any"}
+
+    def test_converts_tool_result_messages(self):
+        body = {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "Glob", "arguments": "{\"pattern\":\"*.py\"}"},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call_1", "content": "a.py"},
+            ],
+        }
+
+        out = OpenAIAdapter.to_anthropic(body)
+
+        assert out["messages"][0]["content"][0]["type"] == "tool_use"
+        assert out["messages"][0]["content"][0]["input"] == {"pattern": "*.py"}
+        assert out["messages"][1]["content"][0]["type"] == "tool_result"
+        assert out["messages"][1]["content"][0]["tool_use_id"] == "call_1"
 
 
 class TestNormalizeRequest:
@@ -179,3 +234,35 @@ class TestStreamFromOpenAI:
         # Should still produce valid events from the good lines
         assert "message_start" in joined
         assert "hi" in joined
+
+
+class TestOpenAIStreamFromAnthropic:
+    async def _collect(self, lines, model="test-model", completion_id="chatcmpl_test"):
+        async def gen():
+            for ln in lines:
+                yield ln
+
+        events = []
+        async for evt in OpenAIAdapter.stream_from_anthropic(gen(), model=model, completion_id=completion_id):
+            events.append(evt)
+        return events
+
+    @pytest.mark.asyncio
+    async def test_tool_use_streams_as_openai_tool_calls(self):
+        lines = [
+            'data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[]}}',
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"exec_command","input":{}}}',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\":"}}',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\"echo hello\\"}"}}',
+            'data: {"type":"content_block_stop","index":0}',
+            'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":10}}',
+            'data: {"type":"message_stop"}',
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+
+        assert '"tool_calls"' in joined
+        assert '"name": "exec_command"' in joined
+        assert '"arguments": "{\\"command\\":"' in joined
+        assert '"finish_reason": "tool_calls"' in joined
