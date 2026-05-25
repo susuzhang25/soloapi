@@ -82,17 +82,41 @@ jobs:
             cd "$DEPLOY_DIR/backend"
             uv run python manage.py collectstatic --noinput
 
-            echo "10. Restart backend service"
-            sudo systemctl stop soloapi-staging || true
+            echo "10. Install & enable worker service"
+            if [ ! -f /etc/systemd/system/soloapi-staging-worker.service ]; then
+              sudo tee /etc/systemd/system/soloapi-staging-worker.service > /dev/null <<'SVC'
+[Unit]
+Description=SoloAPI Staging Task Worker
+After=network.target
+
+[Service]
+User=jiugeagent
+Group=jiugeagent
+WorkingDirectory=DEPLOY_DIR/backend
+EnvironmentFile=DEPLOY_DIR/backend/.env
+ExecStart=/home/jiugeagent/.local/bin/uv run python manage.py run_redis_tasks --continuous
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+SVC
+              sudo sed -i "s|DEPLOY_DIR|$DEPLOY_DIR|g" /etc/systemd/system/soloapi-staging-worker.service
+              sudo systemctl daemon-reload
+              sudo systemctl enable soloapi-staging-worker
+            fi
+
+            echo "11. Restart backend & worker services"
+            sudo systemctl stop soloapi-staging soloapi-staging-worker || true
             sleep 5
             if systemctl is-active --quiet soloapi-staging 2>/dev/null; then
               echo "Force killing lingering soloapi-staging process"
               sudo systemctl kill soloapi-staging
               sleep 2
             fi
-            sudo systemctl start soloapi-staging
+            sudo systemctl start soloapi-staging soloapi-staging-worker
 
-            echo "11. Health check"
+            echo "12. Health check"
             MAX_RETRIES=30
             HEALTH_OK=false
             for i in $(seq 1 $MAX_RETRIES); do
@@ -111,11 +135,11 @@ jobs:
               git reset --hard "$PREV_COMMIT"
               cd "$DEPLOY_DIR/backend"
               uv run python manage.py migrate
-              sudo systemctl restart soloapi-staging
+              sudo systemctl restart soloapi-staging soloapi-staging-worker
               echo "Rollback completed"
               exit 1
             fi
 
-            echo "12. Show service status"
+            echo "13. Show service status"
             sleep 2
-            sudo systemctl status soloapi-staging --no-pager
+            sudo systemctl status soloapi-staging soloapi-staging-worker --no-pager
