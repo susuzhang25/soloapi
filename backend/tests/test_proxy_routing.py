@@ -16,6 +16,7 @@ import httpx
 from django.test import AsyncClient
 
 from tests.conftest import openai_chat_response, anthropic_response
+from gateway.services.gateway_config import GatewayConfigService
 
 
 class _DetailedResult:
@@ -333,9 +334,17 @@ async def test_5xx_failover_to_second_provider(transactional_db):
             return 500, {"error": "server error"}
         return 200, openai_chat_response()
 
+    from gateway.services.gateway_config import GatewayConfigService
+    orig_get = GatewayConfigService.get
+
+    def _mock_get(key, default=None):
+        if key == "provider_selection_mode":
+            return "performance_priority"
+        return orig_get(key, default)
+
     client = AsyncClient()
     with (
-        patch.dict(proxy.GATEWAY, {"provider_selection_mode": "performance_priority"}, clear=False),
+        patch.object(GatewayConfigService, "get", side_effect=_mock_get),
         _auth_ok(),
         patch("gateway.proxy._post_json", side_effect=_mixed),
         _no_billing(),
