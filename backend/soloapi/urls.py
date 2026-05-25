@@ -13,6 +13,25 @@ from gateway import proxy
 from gateway.api import api, auth_api
 
 
+def api_root(request):
+    return JsonResponse(
+        {
+            "object": "api",
+            "name": "SoloAPI",
+            "endpoints": [
+                "/v1/models",
+                "/v1/chat/completions",
+                "/v1/responses",
+                "/v1/messages",
+            ],
+        }
+    )
+
+
+def api_not_found(request, **kwargs):
+    return JsonResponse({"error": {"type": "not_found", "message": "API endpoint not found"}}, status=404)
+
+
 def serve_spa(request, **kwargs):
     response = FileResponse(
         open(settings.WHITENOISE_ROOT / "index.html", "rb"),
@@ -30,12 +49,23 @@ urlpatterns = [
     # Django Ninja API – all /api/admin/*, /api/user/* endpoints
     path("api/", api.urls),
     # Gateway proxy endpoints
+    path("v1", api_root, name="api_root"),
+    path("v1/", api_root, name="api_root_slash"),
     path("v1/models", proxy.openai_models, name="openai_models"),
+    path("v1/models/", proxy.openai_models, name="openai_models_slash"),
     path("v1/chat/completions", proxy.openai_chat_completions, name="openai_chat"),
+    path("v1/chat/completions/", proxy.openai_chat_completions, name="openai_chat_slash"),
     path("v1/responses", proxy.openai_responses, name="openai_responses"),
+    path("v1/responses/", proxy.openai_responses, name="openai_responses_slash"),
     path("v1/response", proxy.openai_responses, name="openai_response"),
+    path("v1/response/", proxy.openai_responses, name="openai_response_slash"),
     path("v1/messages", proxy.anthropic_messages, name="anthropic_messages"),
+    path("v1/messages/", proxy.anthropic_messages, name="anthropic_messages_slash"),
     path("v1beta/models", proxy.gemini_models, name="gemini_models"),
+    path("v1beta/models/", proxy.gemini_models, name="gemini_models_slash"),
     path("v1beta/models/<str:model>:generateContent", proxy.gemini_generate, name="gemini_generate"),
+    path("v1beta/models/<str:model>:generateContent/", proxy.gemini_generate, name="gemini_generate_slash"),
+    re_path(r"^v1/.*$", api_not_found, name="v1_api_not_found"),
+    re_path(r"^v1beta/.*$", api_not_found, name="v1beta_api_not_found"),
     re_path(r"^.*$", serve_spa, name="spa-fallback"),
 ]
