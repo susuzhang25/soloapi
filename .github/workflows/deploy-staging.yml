@@ -29,6 +29,7 @@ jobs:
             DEPLOY_DIR="/opt/soloapi-staging"
             BACKUP_DIR="$DEPLOY_DIR/backups"
             TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+            APP_PORT="20040"
 
             if [ ! -d "$DEPLOY_DIR/.git" ]; then
               echo "=== First run: init git repo ==="
@@ -85,9 +86,27 @@ jobs:
             cd "$DEPLOY_DIR/backend"
             uv run python manage.py collectstatic --noinput
 
-            echo "10. Install & enable worker service"
-            if [ ! -f /etc/systemd/system/soloapi-staging-worker.service ]; then
-              sudo tee /etc/systemd/system/soloapi-staging-worker.service > /dev/null <<'SVC'
+            echo "10. Install & enable backend and worker services"
+            sudo tee /etc/systemd/system/soloapi-staging.service > /dev/null <<'SVC'
+            [Unit]
+            Description=SoloAPI Staging Backend
+            After=network.target
+
+            [Service]
+            User=jiugeagent
+            Group=jiugeagent
+            WorkingDirectory=DEPLOY_DIR/backend
+            EnvironmentFile=DEPLOY_DIR/backend/.env
+            ExecStart=/bin/sh -lc 'exec /home/jiugeagent/.local/bin/uv run uvicorn soloapi.asgi:application --host 0.0.0.0 --port APP_PORT --workers $${WEB_CONCURRENCY:-2}'
+            Restart=always
+            RestartSec=3
+
+            [Install]
+            WantedBy=multi-user.target
+            SVC
+            sudo sed -i "s|DEPLOY_DIR|$DEPLOY_DIR|g; s|APP_PORT|$APP_PORT|g" /etc/systemd/system/soloapi-staging.service
+
+            sudo tee /etc/systemd/system/soloapi-staging-worker.service > /dev/null <<'SVC'
             [Unit]
             Description=SoloAPI Staging Task Worker
             After=network.target
@@ -104,10 +123,9 @@ jobs:
             [Install]
             WantedBy=multi-user.target
             SVC
-              sudo sed -i "s|DEPLOY_DIR|$DEPLOY_DIR|g" /etc/systemd/system/soloapi-staging-worker.service
-              sudo systemctl daemon-reload
-              sudo systemctl enable soloapi-staging-worker
-            fi
+            sudo sed -i "s|DEPLOY_DIR|$DEPLOY_DIR|g" /etc/systemd/system/soloapi-staging-worker.service
+            sudo systemctl daemon-reload
+            sudo systemctl enable soloapi-staging soloapi-staging-worker
 
             echo "11. Restart backend & worker services"
             sudo systemctl stop soloapi-staging soloapi-staging-worker || true
@@ -123,7 +141,7 @@ jobs:
             MAX_RETRIES=30
             HEALTH_OK=false
             for i in $(seq 1 $MAX_RETRIES); do
-              if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
+              if curl -sf "http://localhost:$APP_PORT/health" > /dev/null 2>&1; then
                 echo "Health check PASSED (attempt $i)"
                 HEALTH_OK=true
                 break
