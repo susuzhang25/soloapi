@@ -11,41 +11,51 @@ SoloAPI is an open-source AI gateway and product backend. It provides a unified 
 ```bash
 git clone https://github.com/JiugeLi/soloapi.git
 cd soloapi
-cp backend/.env.example backend/.env
-docker compose up -d
+cp .env.example .env
+```
+
+Edit `.env` — change all passwords before first launch:
+
+```
+DJANGO_SECRET_KEY=         # random string
+POSTGRES_PASSWORD=         # database password
+REDIS_PASSWORD=            # Redis password
+DJANGO_SUPERUSER_PASSWORD= # admin login password
+```
+
+```bash
+docker compose --env-file .env up -d
 ```
 
 The app will be available at:
 
-- Frontend + API: http://localhost:8000
-- Health check: http://localhost:8000/health
+| Service | Address |
+|---------|---------|
+| App | http://localhost:20040 |
+| PostgreSQL | localhost:25432 |
+| Redis | localhost:26379 |
+| Health check | http://localhost:20040/health |
 
-First launch auto-creates an admin account. Default credentials (change in `backend/.env`):
+First launch auto-creates an admin account. Credentials are set in `.env`:
 
 | Setting | Default |
 |---------|---------|
 | Username | `admin` |
-| Password | `changeme` |
-
-### Using Pre-built Image
-
-If you prefer pulling the image from GitHub Container Registry instead of building locally:
-
-```bash
-git clone https://github.com/JiugeLi/soloapi.git
-cd soloapi
-cp backend/.env.example backend/.env
-docker compose pull
-docker compose up -d
-```
+| Password | value of `DJANGO_SUPERUSER_PASSWORD` |
 
 ### Updating
 
 ```bash
-cd soloapi
-git pull
-docker compose pull
-docker compose up -d
+docker compose --env-file .env pull backend
+docker compose --env-file .env up -d
+```
+
+This only recreates the backend container. PostgreSQL and Redis data is stored in Docker named volumes and persists across upgrades.
+
+### Rollback
+
+```bash
+SOLOAPI_VERSION=20260525 docker compose --env-file .env up -d
 ```
 
 ### Source Development
@@ -53,8 +63,8 @@ docker compose up -d
 Requirements: Python 3.12+, PostgreSQL, Redis, Node.js 20+
 
 ```bash
-cd backend
 cp .env.example .env
+cd backend
 pip install -e ".[dev]"
 python manage.py migrate --run-syncdb
 ./dev.sh
@@ -62,7 +72,7 @@ python manage.py migrate --run-syncdb
 
 ## Configuration
 
-Edit `backend/.env` before deploying. Key settings:
+Edit `.env` before deploying. Key settings:
 
 | Setting | Description | Default |
 |---------|-------------|---------|
@@ -70,7 +80,6 @@ Edit `backend/.env` before deploying. Key settings:
 | `DJANGO_SUPERUSER_PASSWORD` | Admin password | `changeme` |
 | `POSTGRES_PASSWORD` | PostgreSQL password | `changeme` |
 | `REDIS_PASSWORD` | Redis password | `changeme` |
-| `PORT` | Backend port (local dev) | `2026` |
 | `WEB_CONCURRENCY` | Uvicorn worker count | `4` |
 | `REQUIRE_AUTH` | Require API key for proxy | `false` |
 | `PROVIDER_SELECTION_MODE` | Routing strategy | `load_balance` |
@@ -150,41 +159,67 @@ SoloAPI 是一个开源的 AI 网关和产品后端，提供 OpenAI、Anthropic�
 ```bash
 git clone https://github.com/JiugeLi/soloapi.git
 cd soloapi
-cp backend/.env.example backend/.env
-docker compose up -d
+cp .env.example .env
+```
+
+修改 `.env`，首次部署必须改掉所有密码：
+
+```
+DJANGO_SECRET_KEY=         # 改成随机字符串
+POSTGRES_PASSWORD=         # 数据库密码
+REDIS_PASSWORD=            # Redis 密码
+DJANGO_SUPERUSER_PASSWORD= # 管理员登录密码
+```
+
+```bash
+docker compose --env-file .env up -d
 ```
 
 启动后访问：
 
-- 前端 + API：http://localhost:8000
-- 健康检查：http://localhost:8000/health
+| 服务 | 地址 |
+|------|------|
+| 应用 | http://localhost:20040 |
+| PostgreSQL | localhost:25432 |
+| Redis | localhost:26379 |
+| 健康检查 | http://localhost:20040/health |
 
-首次启动会自动创建管理员账号，默认密码（请在 `backend/.env` 中修改）：
+首次启动自动创建管理员账号，账号密码在 `.env` 中配置：
 
 | 配置项 | 默认值 |
 |--------|--------|
 | 用户名 | `admin` |
-| 密码 | `changeme` |
+| 密码 | `DJANGO_SUPERUSER_PASSWORD` 的值 |
 
-### 使用预构建镜像
-
-从 GitHub Container Registry 拉取镜像，无需本地构建：
+### 升级
 
 ```bash
-git clone https://github.com/JiugeLi/soloapi.git
-cd soloapi
-cp backend/.env.example backend/.env
-docker compose pull
-docker compose up -d
+docker compose --env-file .env pull backend
+docker compose --env-file .env up -d
 ```
 
-### 更新版本
+只会重建 backend 容器。PostgreSQL 和 Redis 数据存储在 Docker named volumes 中，升级不会丢失。
+
+### 回滚
 
 ```bash
-cd soloapi
-git pull
-docker compose pull
-docker compose up -d
+SOLOAPI_VERSION=20260525 docker compose --env-file .env up -d
+```
+
+### 查看状态
+
+```bash
+# 服务状态
+docker compose ps
+
+# 应用日志
+docker compose logs -f backend
+
+# 数据库连接
+psql -h 127.0.0.1 -p 25432 -U soloapi -d soloapi
+
+# Redis 连接
+redis-cli -p 26379 -a <密码> ping
 ```
 
 ### 本地开发
@@ -192,8 +227,8 @@ docker compose up -d
 依赖：Python 3.12+、PostgreSQL、Redis、Node.js 20+
 
 ```bash
-cd backend
 cp .env.example .env
+cd backend
 pip install -e ".[dev]"
 python manage.py migrate --run-syncdb
 ./dev.sh
@@ -201,7 +236,7 @@ python manage.py migrate --run-syncdb
 
 ## 配置说明
 
-部署前请修改 `backend/.env`，重要配置项：
+部署前请修改 `.env`，重要配置项：
 
 | 配置项 | 说明 | 默认值 |
 |--------|------|--------|
@@ -209,7 +244,6 @@ python manage.py migrate --run-syncdb
 | `DJANGO_SUPERUSER_PASSWORD` | 管理员密码 | `changeme` |
 | `POSTGRES_PASSWORD` | 数据库密码 | `changeme` |
 | `REDIS_PASSWORD` | Redis 密码 | `changeme` |
-| `PORT` | 本地开发端口 | `2026` |
 | `WEB_CONCURRENCY` | 工作进程数 | `4` |
 | `REQUIRE_AUTH` | 代理是否需要认证 | `false` |
 | `PROVIDER_SELECTION_MODE` | 路由策略 | `load_balance` |

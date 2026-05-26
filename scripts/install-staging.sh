@@ -89,11 +89,16 @@ echo "5. Install backend dependencies"
 cd "$DEPLOY_DIR/backend"
 UV_INDEX_URL="$UV_INDEX" "$UV_BIN" sync --locked --all-extras
 
-echo "6. Prepare backend .env"
-if [ ! -f .env ]; then
-  cp .env.example .env
-  echo "Created $DEPLOY_DIR/backend/.env from .env.example"
-  echo "Edit it after this run if database/redis/secret settings are not ready yet."
+echo "6. Prepare root .env"
+if [ ! -f "$DEPLOY_DIR/.env" ]; then
+  if [ -f "$DEPLOY_DIR/backend/.env" ]; then
+    mv "$DEPLOY_DIR/backend/.env" "$DEPLOY_DIR/.env"
+    echo "Moved existing $DEPLOY_DIR/backend/.env to $DEPLOY_DIR/.env"
+  else
+    cp "$DEPLOY_DIR/.env.example" "$DEPLOY_DIR/.env"
+    echo "Created $DEPLOY_DIR/.env from .env.example"
+    echo "Edit it after this run if database/redis/secret settings are not ready yet."
+  fi
 fi
 
 echo "7. Run migrations"
@@ -122,7 +127,7 @@ After=network.target
 User=$APP_USER
 Group=$APP_GROUP
 WorkingDirectory=$DEPLOY_DIR/backend
-EnvironmentFile=$DEPLOY_DIR/backend/.env
+EnvironmentFile=$DEPLOY_DIR/.env
 ExecStart=$UV_BIN run uvicorn soloapi.asgi:application --host 0.0.0.0 --port $APP_PORT --workers 2
 KillMode=control-group
 TimeoutStopSec=10
@@ -142,7 +147,7 @@ After=network.target
 User=$APP_USER
 Group=$APP_GROUP
 WorkingDirectory=$DEPLOY_DIR/backend
-EnvironmentFile=$DEPLOY_DIR/backend/.env
+EnvironmentFile=$DEPLOY_DIR/.env
 ExecStart=$UV_BIN run python manage.py run_redis_tasks --continuous
 Restart=always
 RestartSec=3
@@ -160,7 +165,7 @@ After=network.target soloapi-staging.service
 User=$APP_USER
 Group=$APP_GROUP
 WorkingDirectory=$DEPLOY_DIR/backend
-EnvironmentFile=$DEPLOY_DIR/backend/.env
+EnvironmentFile=$DEPLOY_DIR/.env
 ExecStart=$UV_BIN run python manage.py probe_providers --interval 60
 Restart=always
 RestartSec=3

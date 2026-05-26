@@ -54,7 +54,7 @@ services:
     volumes:
       - soloapi-app-data:/app/data
     env_file:
-      - ./backend/.env
+      - ./.env
     environment:
       - DEBUG=false
       - DJANGO_SETTINGS_MODULE=soloapi.settings
@@ -109,6 +109,40 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+
+  worker:
+    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:-latest}
+    container_name: soloapi-worker
+    volumes:
+      - soloapi-app-data:/app/data
+    env_file:
+      - ./.env
+    environment:
+      - DEBUG=false
+      - DJANGO_SETTINGS_MODULE=soloapi.settings
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-soloapi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-soloapi}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - TASK_BACKEND=django_tasks_redis.RedisTaskBackend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        export PATH="/app/.venv/bin:$$PATH"
+        exec python manage.py run_redis_tasks --continuous
+    networks:
+      - soloapi
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   soloapi:
