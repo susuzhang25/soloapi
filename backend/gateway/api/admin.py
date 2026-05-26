@@ -429,11 +429,11 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field in ("model_mappings", "supported_models"):
             continue
-        if field == "cost_multiplier" and value is not None:
+        if value is None:
+            continue
+        if field in ("cost_multiplier",):
             value = Decimal(str(value))
-        if field == "limit_daily_usd" and value is not None:
-            value = Decimal(str(value))
-        if field == "limit_monthly_usd" and value is not None:
+        if field in ("limit_daily_usd", "limit_monthly_usd"):
             value = Decimal(str(value))
         setattr(provider, field, value)
     provider.save()
@@ -473,6 +473,7 @@ def delete_provider(request, provider_id: str):
 @api.post("/admin/providers/{provider_id}/test", response=TestResult, tags=["Admin"])
 async def test_provider(request, provider_id: str, model: str = ""):
     await sync_to_async(_require_admin_check)(request)
+    from gateway.proxy import _select_protocol_and_url
     from gateway.services.http_client import get_async_client
     from gateway.services.key_pool import KeyPool
 
@@ -486,10 +487,6 @@ async def test_provider(request, provider_id: str, model: str = ""):
     if not api_key_value:
         return TestResult(success=False, message="未配置 API Key")
 
-    base_url = (provider.base_url or "").rstrip("/")
-    ptype = (provider.provider_type or "").lower()
-    is_anthropic = ptype == "anthropic" or "anthropic" in base_url
-
     models_to_test = list(provider.supported_models or [])
     if not models_to_test and provider.default_model:
         models_to_test = [provider.default_model]
@@ -499,52 +496,79 @@ async def test_provider(request, provider_id: str, model: str = ""):
         return TestResult(success=False, message="未配置模型")
     test_model = models_to_test[0]
 
+    protocol, url = _select_protocol_and_url(provider, "openai")
+    if not url:
+        return TestResult(success=False, message="无法解析服务商 URL")
+
     start = time.time()
     try:
-        if is_anthropic:
-            url = f"{base_url}/v1/messages" if "/v1/messages" not in base_url else base_url
+        if protocol == "anthropic":
             headers = {
                 "x-api-key": api_key_value,
                 "anthropic-version": "2023-06-01",
                 "content-type": "application/json",
             }
             body = {"model": test_model, "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}
-            protocol = "anthropic"
         else:
-            url = f"{base_url}/v1/chat/completions" if "/v1/chat/completions" not in base_url else base_url
             key_header = provider.api_key_header or "Authorization"
             key_val = f"Bearer {api_key_value}" if key_header.lower() == "authorization" else api_key_value
             headers = {key_header: key_val, "content-type": "application/json"}
             body = {
                 "model": test_model,
                 "messages": [{"role": "user", "content": "Hi"}],
-                "max_tokens": 16,
+                "max_tokens": 32,
                 "stream": False,
             }
-            protocol = "openai"
 
         client = get_async_client(protocol=protocol, timeout=30)
         resp = await client.post(url, json=body, headers=headers)
         latency_ms = int((time.time() - start) * 1000)
         ok = resp.status_code < 400
-        try:
-            rbody = resp.json()
-        except Exception:
-            rbody = {}
-        if ok:
-            if is_anthropic:
-                blocks = rbody.get("content", [])
-                msg = blocks[0].get("text", "") if blocks else ""
-            else:
-                msg = rbody.get("choices", [{}])[0].get("message", {}).get("content", "")
-        else:
-            msg = rbody.get("error", {}).get("message") or resp.text[:200]
+        msg = _extract_test_response_message(resp, protocol, ok)
+
         return TestResult(
             success=ok, status_code=resp.status_code, latency_ms=latency_ms, model=test_model, message=msg
         )
     except Exception as exc:
         latency_ms = int((time.time() - start) * 1000)
         return TestResult(success=False, latency_ms=latency_ms, model=test_model, message=str(exc))
+
+
+def _extract_test_response_message(resp, protocol: str, ok: bool) -> str:
+    """Extract a human-readable message from a provider test response."""
+    try:
+        rbody = resp.json()
+    except Exception:
+        return resp.text[:200] or f"HTTP {resp.status_code}"
+
+    if not ok:
+        err = rbody.get("error") or rbody
+        if isinstance(err, dict):
+            return err.get("message") or str(err)[:200]
+        return str(err)[:200]
+
+    if protocol == "anthropic":
+        blocks = rbody.get("content", [])
+        if blocks and isinstance(blocks[0], dict):
+            return blocks[0].get("text", "")
+        return str(blocks[0])[:200] if blocks else ""
+
+    choices = rbody.get("choices", [])
+    if not choices or not isinstance(choices, list):
+        return str(rbody)[:200]
+    first = choices[0]
+    if isinstance(first, str):
+        return first[:200]
+    if isinstance(first, dict):
+        msg = first.get("message")
+        if isinstance(msg, dict):
+            return msg.get("content") or msg.get("reasoning_content") or ""
+        if isinstance(msg, str):
+            return msg
+        delta = first.get("delta") or {}
+        if isinstance(delta, dict):
+            return delta.get("content") or delta.get("reasoning_content") or ""
+    return str(first)[:200]
 
 
 # ── Provider Keys ────────────────────────────────────────────────────────────

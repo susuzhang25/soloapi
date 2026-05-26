@@ -204,6 +204,7 @@ export function buildUpdatePayload(values: ProviderFormValues) {
     anthropic_url: values.anthropic_url.trim() || null,
     default_model: values.default_model.trim() || null,
     supported_models: supportedModels,
+    category: (values.category && values.category !== '__none__') ? values.category : null,
     weight: Number(values.weight || 100),
     cost_multiplier: parseOptionalNumber(values.cost_multiplier),
     limit_daily_usd: parseOptionalNumber(values.limit_daily_usd),

@@ -62,7 +62,7 @@ def _normalize_client_model(model: str) -> str:
 
 def _stream_error_chunk(error_type: str, message: str) -> bytes:
     payload = json.dumps({"error": {"type": error_type, "message": message}}, ensure_ascii=False)
-    return f"data: {payload}\n\ndata: [DONE]\n\n".encode("utf-8")
+    return f"data: {payload}\n\ndata: [DONE]\n\n".encode()
 
 
 @dataclass(slots=True)
@@ -1115,14 +1115,18 @@ async def _stream_with_failover(
                             await sync_to_async(_key_error)(key, decision.key_error)
                         if decision.mark_provider_failed:
                             await sync_to_async(HealthService.record_failure)(
-                                str(provider.id), decision.provider_error or last_error
+                                str(provider.id),
+                                decision.provider_error or last_error,
+                                force_circuit_break=decision.force_circuit_break,
                             )
                             await sync_to_async(HealthService.record_model_failure)(
                                 str(provider.id), model, decision.provider_error or last_error
                             )
                         if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
                             await sync_to_async(HealthService.record_failure)(
-                                str(provider.id), decision.provider_error or last_error
+                                str(provider.id),
+                                decision.provider_error or last_error,
+                                force_circuit_break=decision.force_circuit_break,
                             )
                             await sync_to_async(HealthService.record_model_failure)(
                                 str(provider.id), model, decision.provider_error or last_error
@@ -1500,14 +1504,18 @@ async def _dispatch(
                         await sync_to_async(_key_error)(key, decision.key_error)
                     if decision.mark_provider_failed:
                         await sync_to_async(HealthService.record_failure)(
-                            str(provider.id), decision.provider_error or decision.last_error
+                            str(provider.id),
+                            decision.provider_error or decision.last_error,
+                            force_circuit_break=decision.force_circuit_break,
                         )
                         await sync_to_async(HealthService.record_model_failure)(
                             str(provider.id), model, decision.provider_error or decision.last_error
                         )
                     if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
                         await sync_to_async(HealthService.record_failure)(
-                            str(provider.id), decision.provider_error or decision.last_error
+                            str(provider.id),
+                            decision.provider_error or decision.last_error,
+                            force_circuit_break=decision.force_circuit_break,
                         )
                         await sync_to_async(HealthService.record_model_failure)(
                             str(provider.id), model, decision.provider_error or decision.last_error

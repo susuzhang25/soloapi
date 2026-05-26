@@ -128,6 +128,26 @@ def test_select_providers_allows_stale_model_failure_after_recovery_window():
     assert [provider.id for provider in providers] == [stale.id]
 
 
+@pytest.mark.django_db
+def test_forced_provider_failure_opens_circuit_immediately():
+    from gateway.models import Provider, ProviderHealth
+    from gateway.services.health import HealthService
+
+    provider = Provider.objects.create(
+        name="Rate Limited",
+        provider_type="openai_compatible",
+        base_url="https://rate-limit.example.invalid",
+        supported_models=["test-model"],
+    )
+
+    HealthService.record_failure(str(provider.id), "Rate limited (429)", force_circuit_break=True)
+
+    health = ProviderHealth.objects.get(provider=provider)
+    assert health.is_healthy is False
+    assert health.status == "unhealthy"
+    assert health.consecutive_failures == 5
+
+
 def test_protocol_url_uses_legacy_config_urls():
     provider = SimpleNamespace(
         openai_url="",

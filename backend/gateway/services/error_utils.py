@@ -24,6 +24,8 @@ class UpstreamErrorDecision:
     provider_error: str = ""
     mark_provider_failed: bool = False
     mark_provider_failed_on_exhausted: bool = False
+    force_circuit_break: bool = False
+    """Immediately open the circuit breaker regardless of failure count."""
 
 
 def safe_int(value) -> int:
@@ -119,6 +121,9 @@ def classify_upstream_error(
             last_error="Rate limited (429)",
             cooldown_seconds=retry_after or GatewayConfigService.get("cooldown_rate_limit", 30),
             key_error=detail or "Rate limited (429)",
+            provider_error=detail or "Rate limited (429)",
+            mark_provider_failed_on_exhausted=True,
+            force_circuit_break=True,
         )
 
     if status_code == 404:

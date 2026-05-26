@@ -85,15 +85,16 @@ class HealthService:
         ProviderStateManager.invalidate(provider_id)
 
     @classmethod
-    def record_failure(cls, provider_id: str, error: str = "") -> None:
+    def record_failure(cls, provider_id: str, error: str = "", *, force_circuit_break: bool = False) -> None:
         h, _ = ProviderHealth.objects.get_or_create(provider_id=provider_id)
         h.consecutive_failures += 1
         h.last_failure_at = timezone.now()
         h.last_check_at = timezone.now()
 
-        if h.consecutive_failures >= CIRCUIT_OPEN_THRESHOLD:
+        if force_circuit_break or h.consecutive_failures >= CIRCUIT_OPEN_THRESHOLD:
             h.is_healthy = False
             h.status = "unhealthy"
+            h.consecutive_failures = CIRCUIT_OPEN_THRESHOLD if force_circuit_break else h.consecutive_failures
         else:
             h.status = "degraded"
 

@@ -88,6 +88,7 @@ class ProviderUpdateIn(Schema):
     anthropic_url: str | None = None
     default_model: str | None = None
     supported_models: list[str] | None = None
+    category: str | None = None
     weight: int | None = None
     cost_multiplier: float | None = None
     limit_daily_usd: float | None = None

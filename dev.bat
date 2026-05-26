@@ -70,21 +70,24 @@ pushd "%BACKEND%"
 "%PYTHON%" manage.py migrate --run-syncdb 2>&1
 popd
 
-:: -- 5. Launch three terminal windows --
+:: -- 5. Launch four terminal windows --
 echo.
 echo  Launching...
 echo.
 
 start "SoloAPI Worker (tasks)" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Task Worker === && echo. && "%PYTHON%" manage.py run_redis_tasks --continuous"
 
+start "SoloAPI Probe (health)" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Health Probe === && echo. && "%PYTHON%" manage.py probe_providers --interval 60"
+
 start "SoloAPI Backend (8000)" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Backend === && echo  http://localhost:8000 && echo. && "%UVICORN%" soloapi.asgi:application --host 0.0.0.0 --port 8000 --reload --workers 1"
 
 start "SoloAPI Frontend (5173)" cmd /k "cd /d "%FRONTEND%" && echo  === SoloAPI Frontend === && echo  http://localhost:5173 && echo. && npx vite --host 0.0.0.0 --port 5173"
 
-echo  Worker    : task-worker (default, billing)
+echo  Worker   : task-worker
+echo  Probe    : health check every 60s
 echo  Backend  : http://localhost:8000
 echo  Frontend : http://localhost:5173
 echo.
-echo  Three terminal windows opened. Close them to stop.
+echo  Four terminal windows opened. Close them to stop.
 echo.
 pause
