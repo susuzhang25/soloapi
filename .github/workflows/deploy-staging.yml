@@ -77,8 +77,8 @@ jobs:
             export DEPLOY_DIR="/opt/soloapi-staging"
             export BRANCH="dev"
             export APP_PORT="20040"
-            export APP_USER="jiugeagent"
-            export APP_GROUP="jiugeagent"
+            export APP_USER="root"
+            export APP_GROUP="root"
 
             if [ -f "$DEPLOY_DIR/scripts/install-staging.sh" ]; then
               bash "$DEPLOY_DIR/scripts/install-staging.sh"
