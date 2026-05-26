@@ -77,6 +77,7 @@ Edit `backend/.env` before deploying. Key settings:
 | `FAILOVER_ENABLED` | Enable failover | `true` |
 | `REQUEST_TIMEOUT` | Upstream timeout (s) | `120` |
 | `STREAM_TIMEOUT` | Stream timeout (s) | `300` |
+| `DATA_UPLOAD_MAX_MEMORY_SIZE` | Max request body bytes for inline image uploads (`none` to disable) | `67108864` |
 
 ## Architecture
 

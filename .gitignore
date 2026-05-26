@@ -13,6 +13,7 @@
 .env.*
 !.env.example
 .encryption_key
+.workbuddy/
 
 # ── Python ────────────────────────────────────────────────────
 __pycache__/

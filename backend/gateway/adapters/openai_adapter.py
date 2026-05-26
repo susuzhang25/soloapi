@@ -39,7 +39,17 @@ class OpenAIAdapter:
 
     @staticmethod
     def _data_url_to_anthropic_image(url: str) -> dict | None:
-        if not isinstance(url, str) or not url.startswith("data:") or ";base64," not in url:
+        if not isinstance(url, str):
+            return None
+        if url.startswith(("http://", "https://")):
+            return {
+                "type": "image",
+                "source": {
+                    "type": "url",
+                    "url": url,
+                },
+            }
+        if not url.startswith("data:") or ";base64," not in url:
             return None
         header, data = url.split(",", 1)
         media_type = header[5:].split(";", 1)[0] or "image/png"
@@ -76,6 +86,51 @@ class OpenAIAdapter:
                 if source.get("type") == "base64":
                     blocks.append(part)
         return blocks or ""
+
+    @staticmethod
+    def _responses_content_to_chat_content(content: Any, *, text_only: bool = False) -> Any:
+        if isinstance(content, str):
+            return content
+        if not isinstance(content, list):
+            return str(content)
+        parts: list[dict] = []
+        text_parts: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                text = str(part)
+                text_parts.append(text)
+                parts.append({"type": "text", "text": text})
+                continue
+            part_type = part.get("type")
+            if part_type in {"text", "input_text", "output_text"}:
+                text = part.get("text", "")
+                text_parts.append(text)
+                parts.append({"type": "text", "text": text})
+            elif part_type in {"image_url", "input_image"}:
+                image_url = part.get("image_url") or part.get("url") or part.get("file_url")
+                image_detail = part.get("detail")
+                if isinstance(image_url, dict):
+                    image_detail = image_detail or image_url.get("detail")
+                    image_url = image_url.get("url")
+                if image_url:
+                    image_part: dict[str, Any] = {
+                        "type": "image_url",
+                        "image_url": {"url": image_url},
+                    }
+                    if image_detail:
+                        image_part["image_url"]["detail"] = image_detail
+                    parts.append(image_part)
+            else:
+                parts.append(part)
+        if text_only:
+            return "\n".join(text for text in text_parts if text)
+        if parts and all(part.get("type") == "text" for part in parts):
+            return "\n".join(part.get("text", "") for part in parts if part.get("text"))
+        return parts or ""
+
+    @staticmethod
+    def _responses_role_to_chat_role(role: str) -> str:
+        return "system" if role == "developer" else role
 
     @staticmethod
     def _tools_to_anthropic(tools: list[dict]) -> list[dict]:
@@ -414,59 +469,185 @@ class OpenAIAdapter:
                 yield "data: [DONE]\n\n"
 
     @staticmethod
-    def responses_to_chat(body: dict) -> dict:
-        from gateway.adapters.anthropic_adapter import AnthropicAdapter
+    async def stream_chat_to_response(
+        stream: AsyncGenerator[str, None],
+        model: str,
+        response_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """Convert OpenAI chat completion SSE events to Responses API SSE events.
 
+        Transparently forwards ``reasoning_content`` chunks (from reasoning models
+        like qwen3.6-plus) as ``response.reasoning.delta`` events so clients can
+        observe the thinking process in real time.
+        """
+        import time as _time
+
+        created = int(_time.time())
+        item_id = f"msg_{response_id}"
+        output_index = 0
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        usage: dict[str, int] = {}
+
+        response = {
+            "id": response_id,
+            "object": "response",
+            "created_at": created,
+            "status": "in_progress",
+            "model": model,
+            "output": [],
+        }
+        item = {
+            "id": item_id,
+            "type": "message",
+            "role": "assistant",
+            "content": [],
+        }
+
+        yield f"event: response.created\ndata: {json.dumps({'type': 'response.created', 'response': response}, ensure_ascii=False)}\n\n"
+        yield f"event: response.output_item.added\ndata: {json.dumps({'type': 'response.output_item.added', 'output_index': output_index, 'item': item}, ensure_ascii=False)}\n\n"
+
+        async for line in stream:
+            line = line.strip()
+            if not line or not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+
+            if "error" in data:
+                error = data["error"] if isinstance(data["error"], dict) else {"message": str(data["error"])}
+                yield f"event: error\ndata: {json.dumps({'type': 'error', 'sequence_number': 0, 'error': error}, ensure_ascii=False)}\n\n"
+                failed_response = {**response, "status": "failed", "output": []}
+                yield f"event: response.failed\ndata: {json.dumps({'type': 'response.failed', 'response': failed_response}, ensure_ascii=False)}\n\n"
+                return
+
+            if data.get("usage"):
+                chat_usage = data.get("usage") or {}
+                usage = {
+                    "input_tokens": chat_usage.get("prompt_tokens", 0),
+                    "output_tokens": chat_usage.get("completion_tokens", 0),
+                }
+
+            for choice in data.get("choices") or []:
+                delta = choice.get("delta") or {}
+
+                reasoning = delta.get("reasoning_content")
+                if reasoning:
+                    reasoning_parts.append(reasoning)
+                    yield f"event: response.reasoning.delta\ndata: {json.dumps({'type': 'response.reasoning.delta', 'item_id': item_id, 'output_index': output_index, 'delta': reasoning}, ensure_ascii=False)}\n\n"
+
+                content = delta.get("content")
+                if content:
+                    text_parts.append(content)
+                    payload_data = {
+                        "type": "response.output_text.delta",
+                        "item_id": item_id,
+                        "output_index": output_index,
+                        "content_index": 0,
+                        "delta": content,
+                    }
+                    yield f"event: response.output_text.delta\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n"
+
+        final_text = "".join(text_parts)
+        final_reasoning = "".join(reasoning_parts)
+        final_item = {
+            **item,
+            "content": [{"type": "output_text", "text": final_text}] if final_text else [],
+        }
+        if final_reasoning:
+            final_item["reasoning"] = final_reasoning
+        completed_response = {
+            **response,
+            "status": "completed",
+            "output": [final_item],
+        }
+        if usage:
+            completed_response["usage"] = usage
+
+        yield f"event: response.output_item.done\ndata: {json.dumps({'type': 'response.output_item.done', 'output_index': output_index, 'item': final_item}, ensure_ascii=False)}\n\n"
+        yield f"event: response.completed\ndata: {json.dumps({'type': 'response.completed', 'response': completed_response}, ensure_ascii=False)}\n\n"
+
+    @staticmethod
+    def responses_to_chat(body: dict) -> dict:
         messages = []
         if "instructions" in body:
             messages.append({"role": "system", "content": body["instructions"]})
-        for item in body.get("input", []):
-            if isinstance(item, dict):
-                if item.get("role"):
-                    content = item.get("content", "")
-                    if item.get("type") == "message":
+        raw_input = body.get("input")
+        if isinstance(raw_input, str):
+            messages.append({"role": "user", "content": raw_input})
+        elif isinstance(raw_input, list):
+            for item in raw_input:
+                if isinstance(item, dict):
+                    if item.get("role"):
                         content = item.get("content", "")
-                    messages.append(
-                        {"role": item.get("role", "user"), "content": AnthropicAdapter._normalize_content(content)}
-                    )
-                elif item.get("type") == "message":
-                    messages.append(
-                        {
-                            "role": item.get("role", "user"),
-                            "content": AnthropicAdapter._normalize_content(item.get("content", "")),
+                        if item.get("type") == "message":
+                            content = item.get("content", "")
+                        messages.append(
+                            {
+                                "role": OpenAIAdapter._responses_role_to_chat_role(item.get("role", "user")),
+                                "content": OpenAIAdapter._responses_content_to_chat_content(
+                                content,
+                                text_only=item.get("role") in {"assistant", "developer", "system"},
+                            ),
                         }
                     )
-                elif item.get("type") == "function_call_output":
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": item.get("call_id", ""),
-                            "content": item.get("output", ""),
-                        }
-                    )
-                elif item.get("type") == "function_call":
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": "",
-                            "tool_calls": [
-                                {
-                                    "id": item.get("call_id", ""),
-                                    "type": "function",
-                                    "function": {
-                                        "name": item.get("name", ""),
-                                        "arguments": OpenAIAdapter._json_arguments(item.get("arguments", {})),
-                                    },
-                                }
-                            ],
-                        }
-                    )
-            elif isinstance(item, str):
-                messages.append({"role": "user", "content": item})
+                    elif item.get("type") == "message":
+                        role = item.get("role", "user")
+                        messages.append(
+                            {
+                                "role": OpenAIAdapter._responses_role_to_chat_role(role),
+                                "content": OpenAIAdapter._responses_content_to_chat_content(
+                                    item.get("content", ""),
+                                    text_only=role in {"assistant", "developer", "system"},
+                                ),
+                            }
+                        )
+                    elif item.get("type") == "function_call_output":
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": item.get("call_id", ""),
+                                "content": item.get("output", ""),
+                            }
+                        )
+                    elif item.get("type") == "function_call":
+                        messages.append(
+                            {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": item.get("call_id", ""),
+                                        "type": "function",
+                                        "function": {
+                                            "name": item.get("name", ""),
+                                            "arguments": OpenAIAdapter._json_arguments(item.get("arguments", {})),
+                                        },
+                                    }
+                                ],
+                            }
+                        )
+                elif isinstance(item, str):
+                    messages.append({"role": "user", "content": item})
         if "messages" in body:
             for msg in body["messages"]:
-                msg["content"] = AnthropicAdapter._normalize_content(msg.get("content", ""))
-                messages.append(msg)
+                role = msg.get("role", "user")
+                messages.append(
+                    {
+                        **msg,
+                        "role": OpenAIAdapter._responses_role_to_chat_role(role),
+                        "content": OpenAIAdapter._responses_content_to_chat_content(
+                            msg.get("content", ""),
+                            text_only=role in {"assistant", "developer", "system"},
+                        ),
+                    }
+                )
         result = {"messages": messages, "model": body.get("model", "")}
         for key in ("temperature", "top_p", "stream", "max_output_tokens", "parallel_tool_calls"):
             if key in body:

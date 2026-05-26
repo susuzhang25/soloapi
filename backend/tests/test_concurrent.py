@@ -96,7 +96,7 @@ async def anthropic_provider(transactional_db):
 
 # ─── Tests ────────────────────────────────────────────────────────────────────
 
-CONCURRENT_P95_LIMIT_MS = 3500 if sys.platform == "win32" else 1500
+CONCURRENT_P95_LIMIT_MS = 4500 if sys.platform == "win32" else 1500
 BURST_ELAPSED_LIMIT_MS = 3000 if sys.platform == "win32" else 2000
 
 

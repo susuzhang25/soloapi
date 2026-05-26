@@ -101,6 +101,10 @@ class AnthropicAdapter:
                                 },
                             }
                         )
+                    elif c.get("type") == "image" and c.get("source", {}).get("type") == "url":
+                        url = c.get("source", {}).get("url")
+                        if url:
+                            content_parts.append({"type": "image_url", "image_url": {"url": url}})
                     elif c.get("type") == "tool_use" and role == "assistant":
                         tool_calls.append(
                             {

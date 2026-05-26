@@ -8,6 +8,49 @@ from gateway.adapters.openai_adapter import OpenAIAdapter
 
 
 class TestOpenAIToAnthropic:
+    def test_converts_image_url_blocks(self):
+        body = {
+            "model": "gpt-4o",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "describe"},
+                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc123"}},
+                    ],
+                }
+            ],
+        }
+
+        out = OpenAIAdapter.to_anthropic(body)
+
+        content = out["messages"][0]["content"]
+        assert content[0] == {"type": "text", "text": "describe"}
+        assert content[1]["type"] == "image"
+        assert content[1]["source"] == {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "abc123",
+        }
+
+    def test_converts_remote_image_url_blocks(self):
+        body = {
+            "model": "gpt-4o",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}}],
+                }
+            ],
+        }
+
+        out = OpenAIAdapter.to_anthropic(body)
+
+        assert out["messages"][0]["content"][0] == {
+            "type": "image",
+            "source": {"type": "url", "url": "https://example.com/cat.png"},
+        }
+
     def test_converts_tools_and_tool_choice(self):
         body = {
             "model": "kimi-k2.5",
@@ -105,6 +148,95 @@ class TestToOpenAI:
         out = AnthropicAdapter.to_openai(body)
         assert out["messages"][0]["role"] == "user"
         assert not any(m["role"] == "system" for m in out["messages"])
+
+    def test_converts_image_blocks(self):
+        body = {
+            "model": "claude-3-sonnet",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "describe"},
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        },
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": "image/jpeg", "data": "abc123"},
+                        },
+                    ],
+                }
+            ],
+        }
+
+        out = AnthropicAdapter.to_openai(body)
+
+        content = out["messages"][0]["content"]
+        assert content[0] == {"type": "text", "text": "describe"}
+        assert content[1] == {"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}}
+        assert content[2] == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc123"}}
+
+
+class TestResponsesToChat:
+    def test_converts_input_image_blocks(self):
+        body = {
+            "model": "gpt-4o",
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "describe"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,abc123", "detail": "high"},
+                    ],
+                }
+            ],
+        }
+
+        out = OpenAIAdapter.responses_to_chat(body)
+
+        assert out["messages"][0]["content"] == [
+            {"type": "text", "text": "describe"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc123", "detail": "high"}},
+        ]
+
+    def test_converts_cherry_studio_responses_history(self):
+        body = {
+            "model": "kimi-k2.5",
+            "input": [
+                {"role": "developer", "content": "你是一个专业助手"},
+                {
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "中国有哪些俗语"}],
+                },
+                {
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "远亲不如近邻"}],
+                    "id": "[undefined]",
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "这个图片讲了啥"},
+                        {
+                            "type": "input_image",
+                            "image_url": {"url": "data:image/jpeg;base64,abc123", "detail": "low"},
+                        },
+                    ],
+                },
+            ],
+        }
+
+        out = OpenAIAdapter.responses_to_chat(body)
+
+        assert out["messages"][0] == {"role": "system", "content": "你是一个专业助手"}
+        assert out["messages"][1] == {"role": "user", "content": "中国有哪些俗语"}
+        assert out["messages"][2] == {"role": "assistant", "content": "远亲不如近邻"}
+        assert out["messages"][3]["content"] == [
+            {"type": "text", "text": "这个图片讲了啥"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc123", "detail": "low"}},
+        ]
 
 
 class TestFromOpenAI:
@@ -290,3 +422,36 @@ class TestOpenAIStreamFromAnthropic:
                     argument_chunks.append(function["arguments"])
 
         assert argument_chunks == ["", "{}"]
+
+
+class TestOpenAIStreamChatToResponse:
+    async def _collect(self, lines, model="test-model", response_id="resp_test"):
+        async def gen():
+            for ln in lines:
+                yield ln
+
+        events = []
+        async for evt in OpenAIAdapter.stream_chat_to_response(gen(), model=model, response_id=response_id):
+            events.append(evt)
+        return events
+
+    @pytest.mark.asyncio
+    async def test_chat_completion_chunks_stream_as_response_events(self):
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}',
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}',
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+
+        assert "chat.completion.chunk" not in joined
+        assert "response.created" in joined
+        assert "response.output_item.added" in joined
+        assert "response.output_text.delta" in joined
+        assert "response.completed" in joined
+        assert '"delta": "hello"' in joined
+        assert '"input_tokens": 3' in joined
+        assert '"output_tokens": 1' in joined

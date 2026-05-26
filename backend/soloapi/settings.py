@@ -22,6 +22,18 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_optional_int(name: str, default: int | None) -> int | None:
+    value = os.getenv(name)
+    if value is None or value == "":
+        return default
+    if value.lower() in {"none", "null", "unlimited"}:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
 def _build_postgres_config(parsed_url=None) -> dict:
     conn_max_age_default = 0 if IS_TESTING else 60
     if parsed_url is not None:
@@ -86,6 +98,10 @@ ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "*").split(",")
 HTTPX_MAX_CONNECTIONS = _env_int("HTTPX_MAX_CONNECTIONS", 200)
 HTTPX_MAX_KEEPALIVE_CONNECTIONS = _env_int("HTTPX_MAX_KEEPALIVE_CONNECTIONS", 100)
 HTTPX_KEEPALIVE_EXPIRY = _env_int("HTTPX_KEEPALIVE_EXPIRY", 30)
+
+# Responses API clients commonly inline uploaded images as base64 JSON. Django's
+# default 2.5 MiB request-body cap rejects those before the gateway can proxy them.
+DATA_UPLOAD_MAX_MEMORY_SIZE = _env_optional_int("DATA_UPLOAD_MAX_MEMORY_SIZE", 64 * 1024 * 1024)
 
 TASK_BACKEND = os.getenv(
     "TASK_BACKEND",

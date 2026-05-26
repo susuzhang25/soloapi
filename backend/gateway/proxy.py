@@ -62,7 +62,7 @@ def _normalize_client_model(model: str) -> str:
 
 def _stream_error_chunk(error_type: str, message: str) -> bytes:
     payload = json.dumps({"error": {"type": error_type, "message": message}}, ensure_ascii=False)
-    return f"data: {payload}\n\ndata: [DONE]\n\n".encode()
+    return f"data: {payload}\n\ndata: [DONE]\n\n".encode("utf-8")
 
 
 @dataclass(slots=True)
@@ -447,20 +447,41 @@ def _select_protocol_and_url(provider: Provider, client_protocol: str) -> tuple[
     oai = (provider.openai_url or config.get("openai_url") or "").rstrip("/")
     ant = (provider.anthropic_url or config.get("anthropic_url") or "").rstrip("/")
 
+    def _ensure_suffix(url: str, suffix: str) -> str:
+        """Append *suffix* unless the URL already ends with a matching path segment.
+
+        Handles cases where users include /v1 or /v4 in base_url by detecting
+        the version prefix and only appending the remaining path.
+        """
+        import re as _re
+
+        stripped = url.rstrip("/")
+        # Already contains the full suffix (e.g. /v1/chat/completions)
+        if suffix in stripped:
+            return stripped
+        # Split suffix into version + path, e.g. "/v1/chat/completions" → ("/v1", "/chat/completions")
+        m = _re.match(r"(/v\d+)(/.+)", suffix)
+        if m:
+            _, path = m.group(1), m.group(2)
+            # URL already ends with any version prefix (/v1, /v4, etc.) – append just the path
+            if _re.search(r"/v\d+$", stripped.split("://", 1)[-1]):
+                return stripped + path
+        return f"{stripped}{suffix}"
+
     if client_protocol == "openai":
         if oai:
-            u = oai if "/v1/chat/completions" in oai else f"{oai}/v1/chat/completions"
+            u = _ensure_suffix(oai, "/v1/chat/completions")
             return "openai", u
         if ant:
-            u = ant if "/v1/messages" in ant else f"{ant}/v1/messages"
+            u = _ensure_suffix(ant, "/v1/messages")
             return "anthropic", u
 
     elif client_protocol == "anthropic":
         if ant:
-            u = ant if "/v1/messages" in ant else f"{ant}/v1/messages"
+            u = _ensure_suffix(ant, "/v1/messages")
             return "anthropic", u
         if oai:
-            u = oai if "/v1/chat/completions" in oai else f"{oai}/v1/chat/completions"
+            u = _ensure_suffix(oai, "/v1/chat/completions")
             return "openai", u
 
     # Gemini + base_url fallback (covers gemini client and legacy providers with only base_url)
@@ -470,12 +491,12 @@ def _select_protocol_and_url(provider: Provider, client_protocol: str) -> tuple[
     base_lower = base.lower()
     provider_type = (getattr(provider, "provider_type", "") or "").lower()
     if client_protocol == "gemini" or "gemini" in base_lower or "/v1beta" in base_lower:
-        u = base if "/v1beta" in base else f"{base}/v1beta/models"
+        u = _ensure_suffix(base, "/v1beta/models") if "gemini" in base_lower or client_protocol == "gemini" else base
         return "gemini", u
     if provider_type == "anthropic" or "anthropic" in base_lower or "/v1/messages" in base_lower:
-        u = base if "/v1/messages" in base else f"{base}/v1/messages"
+        u = _ensure_suffix(base, "/v1/messages")
         return "anthropic", u
-    u = base if "/v1/chat/completions" in base else f"{base}/v1/chat/completions"
+    u = _ensure_suffix(base, "/v1/chat/completions")
     return "openai", u
 
 
@@ -707,7 +728,7 @@ def _normalize_sse_line(line: str) -> str:
 
 def _encode_sse_event(lines: list[str]) -> bytes:
     """Encode one SSE event block without splitting event/data fields."""
-    return ("\n".join(lines) + "\n\n").encode()
+    return ("\n".join(lines) + "\n\n").encode("utf-8")
 
 
 def _sse_event_has_data(lines: list[str]) -> bool:
@@ -1133,7 +1154,7 @@ async def _stream_with_failover(
                             ):
                                 if first_token_ms is None:
                                     first_token_ms = int((time.monotonic() - start) * 1000)
-                                yield evt.encode()
+                                yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_key_success)(key)
                                     await sync_to_async(HealthService.record_success)(str(provider.id), first_token_ms)
@@ -1156,7 +1177,7 @@ async def _stream_with_failover(
                             ):
                                 if first_token_ms is None:
                                     first_token_ms = int((time.monotonic() - start) * 1000)
-                                yield evt.encode()
+                                yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_key_success)(key)
                                     await sync_to_async(HealthService.record_success)(str(provider.id), first_token_ms)
@@ -1193,7 +1214,8 @@ async def _stream_with_failover(
                                     if not event_lines:
                                         continue
 
-                                yield _encode_sse_event(event_lines)
+                                encoded = _encode_sse_event(event_lines)
+                                yield encoded
                                 event_lines = []
                                 if not success_recorded:
                                     await sync_to_async(_key_success)(key)
@@ -1657,6 +1679,7 @@ async def openai_responses(request):
     model = _normalize_client_model(model)
     chat_body["model"] = model
 
+    request_id = f"resp-{uuid.uuid4().hex[:24]}"
     result = await _dispatch(
         request=request,
         body=chat_body,
@@ -1664,7 +1687,7 @@ async def openai_responses(request):
         protocol="openai",
         app_type="codex",
         is_stream=bool(chat_body.get("stream", False)),
-        request_id=f"resp-{uuid.uuid4().hex[:24]}",
+        request_id=request_id,
     )
 
     # Convert chat response back to Responses API format for non-streaming
@@ -1672,6 +1695,20 @@ async def openai_responses(request):
         chat_resp = json.loads(result.content)
         resp_data = OpenAIAdapter.chat_to_response(chat_resp, body)
         return JsonResponse(resp_data, safe=False)
+
+    if isinstance(result, StreamingHttpResponse) and bool(chat_body.get("stream", False)):
+        async def _chat_lines():
+            async for chunk in result.streaming_content:
+                text = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+                for line in text.splitlines():
+                    yield line
+
+        response = StreamingHttpResponse(
+            OpenAIAdapter.stream_chat_to_response(_chat_lines(), model=model, response_id=request_id),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        return _attach_request_id(response, request_id)
 
     return result
 

@@ -427,6 +427,8 @@ def update_provider(request, provider_id: str, payload: ProviderUpdateIn):
         raise HttpError(404, "提供商不存在")
 
     for field, value in payload.model_dump(exclude_unset=True).items():
+        if field in ("model_mappings", "supported_models"):
+            continue
         if field == "cost_multiplier" and value is not None:
             value = Decimal(str(value))
         if field == "limit_daily_usd" and value is not None:
