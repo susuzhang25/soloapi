@@ -30,8 +30,8 @@ COPY backend/soloapi/ soloapi/
 COPY frontend/dist/ ./frontend_dist/
 
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
-RUN python manage.py collectstatic --noinput \
-    && find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+RUN DJANGO_SECRET_KEY=django-insecure-build-only-not-for-runtime python manage.py collectstatic --noinput \
+    && (find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true)
 
 RUN mkdir -p data/backups \
     && chown -R soloapi:soloapi /app
