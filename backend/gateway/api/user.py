@@ -12,11 +12,15 @@ from gateway.api import api
 from gateway.api.deps import _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
 from gateway.api.schemas import (
     ChangePasswordIn,
+    CreditPackageOut,
     RequestQuotaOut,
+    RechargeOrderCreateIn,
+    RechargeOrderOut,
     UserApiKeyOut,
     UserModelOut,
 )
-from gateway.models import ApiKey, ModelMapping, ModelPricing, RequestLog, UserRequestQuota
+from gateway.models import ApiKey, CreditPackage, CreditRechargeOrder, ModelMapping, ModelPricing, RequestLog, UserRequestQuota
+from gateway.services.credit import PackageGrantService
 from gateway.services.quota import expire_stale_quotas
 
 
@@ -179,6 +183,82 @@ def list_my_request_quotas(request):
 
 
 # ── User Dashboard ──────────────────────────────────────────────────────────
+
+
+def _credit_package_to_dict(package: CreditPackage) -> dict:
+    return {
+        "id": str(package.id),
+        "name": package.name,
+        "description": package.description,
+        "package_type": package.package_type,
+        "price_amount": str(package.price_amount),
+        "price_currency": package.price_currency,
+        "credit_amount": str(package.credit_amount),
+        "request_count": package.request_count,
+        "model_scope": package.model_scope,
+        "valid_days": package.valid_days,
+        "is_active": package.is_active,
+        "sort_order": package.sort_order,
+        "created_at": _ts(package.created_at),
+        "updated_at": _ts(package.updated_at),
+    }
+
+
+def _recharge_order_to_dict(order: CreditRechargeOrder) -> dict:
+    return {
+        "id": str(order.id),
+        "order_no": order.order_no,
+        "user_id": str(order.user_id),
+        "username": getattr(order.user, "username", None),
+        "package_id": str(order.package_id) if order.package_id else None,
+        "package_name": order.package_name,
+        "package_type": order.package_type,
+        "status": order.status,
+        "price_amount": str(order.price_amount),
+        "price_currency": order.price_currency,
+        "credit_amount": str(order.credit_amount),
+        "request_count": order.request_count,
+        "model_scope": order.model_scope or None,
+        "valid_days": order.valid_days,
+        "payment_provider": order.payment_provider or None,
+        "payment_trade_no": order.payment_trade_no or None,
+        "paid_at": _ts(order.paid_at),
+        "granted_at": _ts(order.granted_at),
+        "expires_at": _ts(order.expires_at),
+        "created_at": _ts(order.created_at),
+        "updated_at": _ts(order.updated_at),
+    }
+
+
+@api.get("/user/credit-packages", response=list[CreditPackageOut], tags=["User"])
+@_require_auth
+def list_user_credit_packages(request):
+    packages = CreditPackage.objects.filter(is_active=True).order_by("sort_order", "price_amount", "created_at")
+    return [_credit_package_to_dict(package) for package in packages]
+
+
+@api.get("/user/recharge-orders", response=list[RechargeOrderOut], tags=["User"])
+@_require_auth
+def list_my_recharge_orders(request, limit: int = 50):
+    orders = (
+        CreditRechargeOrder.objects.select_related("package", "user")
+        .filter(user=request.api_user)
+        .order_by("-created_at")[:limit]
+    )
+    return [_recharge_order_to_dict(order) for order in orders]
+
+
+@api.post("/user/recharge-orders", response=RechargeOrderOut, tags=["User"])
+@_require_auth
+def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
+    package = CreditPackage.objects.filter(pk=payload.package_id, is_active=True).first()
+    if not package:
+        raise HttpError(404, "Package not found")
+    try:
+        order = PackageGrantService.create_order(user=request.api_user, package=package)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _recharge_order_to_dict(order)
 
 
 @api.get("/user/dashboard", tags=["User"])

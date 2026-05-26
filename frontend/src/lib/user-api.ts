@@ -111,9 +111,74 @@ export interface UserRequestQuota {
   updated_at: number | null
 }
 
+export interface CreditPackage {
+  id: string
+  name: string
+  description: string
+  package_type: 'credit' | 'request_quota' | 'mixed'
+  price_amount: string
+  price_currency: string
+  credit_amount: string
+  request_count: number
+  model_scope: string
+  valid_days: number | null
+  is_active: boolean
+  sort_order: number
+  created_at: number | null
+  updated_at: number | null
+}
+
+export interface RechargeOrder {
+  id: string
+  order_no: string
+  user_id: string
+  username: string | null
+  package_id: string | null
+  package_name: string
+  package_type: string
+  status: string
+  price_amount: string
+  price_currency: string
+  credit_amount: string
+  request_count: number
+  model_scope: string | null
+  valid_days: number | null
+  payment_provider: string | null
+  payment_trade_no: string | null
+  paid_at: number | null
+  granted_at: number | null
+  expires_at: number | null
+  created_at: number | null
+  updated_at: number | null
+}
+
 export async function listMyRequestQuotas(config: AdminConnectionConfig): Promise<UserRequestQuota[]> {
   try {
     const r = await rootClient(config).get<UserRequestQuota[]>('/api/user/request-quotas')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listUserCreditPackages(config: AdminConnectionConfig): Promise<CreditPackage[]> {
+  try {
+    const r = await rootClient(config).get<CreditPackage[]>('/api/user/credit-packages')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listMyRechargeOrders(config: AdminConnectionConfig, limit = 50): Promise<RechargeOrder[]> {
+  try {
+    const r = await rootClient(config).get<RechargeOrder[]>('/api/user/recharge-orders', { params: { limit } })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createMyRechargeOrder(
+  config: AdminConnectionConfig,
+  packageId: string,
+): Promise<RechargeOrder> {
+  try {
+    const r = await rootClient(config).post<RechargeOrder>('/api/user/recharge-orders', { package_id: packageId })
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
@@ -291,6 +356,68 @@ export interface UserDashboardStats {
     cost_usd: number
     charged_credits: number
   }
+}
+
+export async function listAdminCreditPackages(config: AdminConnectionConfig): Promise<CreditPackage[]> {
+  try {
+    const r = await apiClient(config).get<CreditPackage[]>('/admin/credit-packages')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export type CreditPackagePayload = Omit<CreditPackage, 'id' | 'created_at' | 'updated_at'>
+
+export async function createAdminCreditPackage(
+  config: AdminConnectionConfig,
+  payload: CreditPackagePayload,
+): Promise<CreditPackage> {
+  try {
+    const r = await apiClient(config).post<CreditPackage>('/admin/credit-packages', payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateAdminCreditPackage(
+  config: AdminConnectionConfig,
+  packageId: string,
+  payload: CreditPackagePayload,
+): Promise<CreditPackage> {
+  try {
+    const r = await apiClient(config).put<CreditPackage>(`/admin/credit-packages/${packageId}`, payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listAdminRechargeOrders(
+  config: AdminConnectionConfig,
+  params: { status?: string; user_id?: string; limit?: number } = {},
+): Promise<RechargeOrder[]> {
+  try {
+    const r = await apiClient(config).get<RechargeOrder[]>('/admin/recharge-orders', { params })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function markRechargeOrderPaid(
+  config: AdminConnectionConfig,
+  orderId: string,
+  paymentProvider = 'manual',
+  paymentTradeNo = '',
+): Promise<RechargeOrder> {
+  try {
+    const r = await apiClient(config).post<RechargeOrder>(`/admin/recharge-orders/${orderId}/mark-paid`, {
+      payment_provider: paymentProvider,
+      payment_trade_no: paymentTradeNo,
+    })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function grantRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
+  try {
+    const r = await apiClient(config).post<RechargeOrder>(`/admin/recharge-orders/${orderId}/grant`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function getUserDashboard(config: AdminConnectionConfig): Promise<UserDashboardStats> {

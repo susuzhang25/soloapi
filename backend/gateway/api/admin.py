@@ -35,6 +35,8 @@ from gateway.api.schemas import (
     BackupRecordOut,
     BackupStatusOut,
     BalanceIn,
+    CreditPackageIn,
+    CreditPackageOut,
     GatewaySettingsIn,
     GatewaySettingsOut,
     HealthResponse,
@@ -46,6 +48,8 @@ from gateway.api.schemas import (
     ProviderUpdateIn,
     RequestQuotaIn,
     RequestQuotaOut,
+    RechargeOrderMarkPaidIn,
+    RechargeOrderOut,
     ResetPasswordIn,
     SyncResult,
     TestResult,
@@ -55,6 +59,8 @@ from gateway.api.schemas import (
 )
 from gateway.models import (
     ApiKey,
+    CreditPackage,
+    CreditRechargeOrder,
     GatewaySettings,
     ModelMapping,
     ModelPricing,
@@ -68,6 +74,7 @@ from gateway.models import (
 )
 from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
+from gateway.services.credit import CreditLedgerService, PackageGrantService
 from gateway.services.gateway_config import GatewayConfigService
 from gateway.services.quota import expire_stale_quotas, normalize_model_scope
 
@@ -117,6 +124,149 @@ def _gross_margin(revenue: Decimal, profit: Decimal) -> float:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+def _credit_package_to_dict(package: CreditPackage) -> dict:
+    return {
+        "id": str(package.id),
+        "name": package.name,
+        "description": package.description,
+        "package_type": package.package_type,
+        "price_amount": str(package.price_amount),
+        "price_currency": package.price_currency,
+        "credit_amount": str(package.credit_amount),
+        "request_count": package.request_count,
+        "model_scope": package.model_scope,
+        "valid_days": package.valid_days,
+        "is_active": package.is_active,
+        "sort_order": package.sort_order,
+        "created_at": _ts(package.created_at),
+        "updated_at": _ts(package.updated_at),
+    }
+
+
+def _recharge_order_to_dict(order: CreditRechargeOrder) -> dict:
+    return {
+        "id": str(order.id),
+        "order_no": order.order_no,
+        "user_id": str(order.user_id),
+        "username": getattr(order.user, "username", None),
+        "package_id": str(order.package_id) if order.package_id else None,
+        "package_name": order.package_name,
+        "package_type": order.package_type,
+        "status": order.status,
+        "price_amount": str(order.price_amount),
+        "price_currency": order.price_currency,
+        "credit_amount": str(order.credit_amount),
+        "request_count": order.request_count,
+        "model_scope": order.model_scope or None,
+        "valid_days": order.valid_days,
+        "payment_provider": order.payment_provider or None,
+        "payment_trade_no": order.payment_trade_no or None,
+        "paid_at": _ts(order.paid_at),
+        "granted_at": _ts(order.granted_at),
+        "expires_at": _ts(order.expires_at),
+        "created_at": _ts(order.created_at),
+        "updated_at": _ts(order.updated_at),
+    }
+
+
+@api.get("/admin/credit-packages", response=list[CreditPackageOut], tags=["Admin"])
+@_require_admin
+def list_credit_packages(request):
+    packages = CreditPackage.objects.all().order_by("sort_order", "price_amount", "created_at")
+    return [_credit_package_to_dict(package) for package in packages]
+
+
+@api.post("/admin/credit-packages", response=CreditPackageOut, tags=["Admin"])
+@_require_admin
+def create_credit_package(request, payload: CreditPackageIn):
+    try:
+        package_type = payload.package_type
+        if package_type not in {"credit", "request_quota", "mixed"}:
+            raise ValueError("Invalid package_type")
+        model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else ""
+        package = CreditPackage.objects.create(
+            name=payload.name,
+            description=payload.description,
+            package_type=package_type,
+            price_amount=Decimal(payload.price_amount),
+            price_currency=payload.price_currency,
+            credit_amount=Decimal(payload.credit_amount),
+            request_count=payload.request_count,
+            model_scope=model_scope or "*",
+            valid_days=payload.valid_days,
+            is_active=payload.is_active,
+            sort_order=payload.sort_order,
+        )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _credit_package_to_dict(package)
+
+
+@api.put("/admin/credit-packages/{package_id}", response=CreditPackageOut, tags=["Admin"])
+@_require_admin
+def update_credit_package(request, package_id: str, payload: CreditPackageIn):
+    package = CreditPackage.objects.filter(pk=package_id).first()
+    if not package:
+        raise HttpError(404, "Package not found")
+    try:
+        if payload.package_type not in {"credit", "request_quota", "mixed"}:
+            raise ValueError("Invalid package_type")
+        package.name = payload.name
+        package.description = payload.description
+        package.package_type = payload.package_type
+        package.price_amount = Decimal(payload.price_amount)
+        package.price_currency = payload.price_currency
+        package.credit_amount = Decimal(payload.credit_amount)
+        package.request_count = payload.request_count
+        package.model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else "*"
+        package.valid_days = payload.valid_days
+        package.is_active = payload.is_active
+        package.sort_order = payload.sort_order
+        package.save()
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _credit_package_to_dict(package)
+
+
+@api.get("/admin/recharge-orders", response=list[RechargeOrderOut], tags=["Admin"])
+@_require_admin
+def list_recharge_orders(request, status: str = "", user_id: str = "", limit: int = 100):
+    orders = CreditRechargeOrder.objects.select_related("user", "package").order_by("-created_at")
+    if status:
+        orders = orders.filter(status=status)
+    if user_id:
+        orders = orders.filter(user_id=user_id)
+    return [_recharge_order_to_dict(order) for order in orders[:limit]]
+
+
+@api.post("/admin/recharge-orders/{order_id}/mark-paid", response=RechargeOrderOut, tags=["Admin"])
+@_require_admin
+def mark_recharge_order_paid(request, order_id: str, payload: RechargeOrderMarkPaidIn):
+    try:
+        order = PackageGrantService.mark_paid(
+            order_id=order_id,
+            payment_provider=payload.payment_provider,
+            payment_trade_no=payload.payment_trade_no,
+        )
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _recharge_order_to_dict(CreditRechargeOrder.objects.select_related("user", "package").get(pk=order.pk))
+
+
+@api.post("/admin/recharge-orders/{order_id}/grant", response=RechargeOrderOut, tags=["Admin"])
+@_require_admin
+def grant_recharge_order(request, order_id: str):
+    try:
+        order = PackageGrantService.grant_order(order_id=order_id, operator=request.api_user)
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _recharge_order_to_dict(CreditRechargeOrder.objects.select_related("user", "package").get(pk=order.pk))
+
+
 # ADMIN DASHBOARD
 # ═══════════════════════════════════════════════════════════════════════════════
 

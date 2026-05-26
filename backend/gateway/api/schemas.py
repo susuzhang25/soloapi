@@ -205,6 +205,70 @@ class RequestQuotaOut(Schema):
     updated_at: int | None = None
 
 
+class CreditPackageIn(Schema):
+    name: str
+    description: str = ""
+    package_type: str = "credit"
+    price_amount: str = "0"
+    price_currency: str = "CNY"
+    credit_amount: str = "0"
+    request_count: int = 0
+    model_scope: str = "*"
+    valid_days: int | None = None
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class CreditPackageOut(Schema):
+    id: str
+    name: str
+    description: str = ""
+    package_type: str
+    price_amount: str
+    price_currency: str
+    credit_amount: str
+    request_count: int
+    model_scope: str
+    valid_days: int | None = None
+    is_active: bool
+    sort_order: int
+    created_at: int | None = None
+    updated_at: int | None = None
+
+
+class RechargeOrderCreateIn(Schema):
+    package_id: str
+
+
+class RechargeOrderMarkPaidIn(Schema):
+    payment_provider: str = "manual"
+    payment_trade_no: str = ""
+
+
+class RechargeOrderOut(Schema):
+    id: str
+    order_no: str
+    user_id: str
+    username: str | None = None
+    package_id: str | None = None
+    package_name: str
+    package_type: str
+    status: str
+    price_amount: str
+    price_currency: str
+    credit_amount: str
+    request_count: int
+    model_scope: str | None = None
+    valid_days: int | None = None
+    payment_provider: str | None = None
+    payment_trade_no: str | None = None
+    paid_at: int | None = None
+    granted_at: int | None = None
+    expires_at: int | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
+
+
 class TransactionOut(Schema):
     id: str
     type: str

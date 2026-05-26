@@ -95,6 +95,13 @@ class Transaction(models.Model):
     class Meta:
         db_table = "transactions"
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["type", "reference_type", "reference_id"],
+                condition=~models.Q(reference_type="") & ~models.Q(reference_id=""),
+                name="uniq_tx_type_reference",
+            ),
+        ]
         verbose_name = "交易记录"
         verbose_name_plural = verbose_name
 
@@ -378,6 +385,85 @@ class UserRequestQuota(models.Model):
 
     def __str__(self):
         return f"{self.user.username} {self.model_scope} {self.remaining_count}/{self.total_count}"
+
+
+class CreditPackage(models.Model):
+    PACKAGE_TYPE_CHOICES = [
+        ("credit", "Credit"),
+        ("request_quota", "Request quota"),
+        ("mixed", "Mixed"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    name = models.CharField(max_length=120, verbose_name="Name")
+    description = models.TextField(blank=True, default="", verbose_name="Description")
+    package_type = models.CharField(max_length=30, choices=PACKAGE_TYPE_CHOICES, default="credit")
+    price_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0"))
+    price_currency = models.CharField(max_length=10, default="CNY")
+    credit_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    request_count = models.IntegerField(default=0)
+    model_scope = models.CharField(max_length=200, blank=True, default="*")
+    valid_days = models.IntegerField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    sort_order = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "credit_packages"
+        ordering = ["sort_order", "price_amount", "created_at"]
+        indexes = [
+            models.Index(fields=["is_active", "sort_order"], name="pkg_active_sort_idx"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class CreditRechargeOrder(models.Model):
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("paid", "Paid"),
+        ("granted", "Granted"),
+        ("cancelled", "Cancelled"),
+        ("expired", "Expired"),
+        ("refunded", "Refunded"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    order_no = models.CharField(max_length=40, unique=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="recharge_orders")
+    package = models.ForeignKey(
+        CreditPackage, on_delete=models.SET_NULL, null=True, blank=True, related_name="recharge_orders"
+    )
+    package_name = models.CharField(max_length=120, blank=True, default="")
+    package_type = models.CharField(max_length=30, blank=True, default="")
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default="pending")
+    price_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0"))
+    price_currency = models.CharField(max_length=10, default="CNY")
+    credit_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
+    request_count = models.IntegerField(default=0)
+    model_scope = models.CharField(max_length=200, blank=True, default="")
+    valid_days = models.IntegerField(null=True, blank=True)
+    payment_provider = models.CharField(max_length=50, blank=True, default="")
+    payment_trade_no = models.CharField(max_length=100, blank=True, default="")
+    paid_at = models.DateTimeField(null=True, blank=True)
+    granted_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "credit_recharge_orders"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "created_at"], name="order_user_status_idx"),
+            models.Index(fields=["status", "created_at"], name="order_status_created_idx"),
+        ]
+
+    def __str__(self):
+        return self.order_no
 
 
 class ApiKey(models.Model):

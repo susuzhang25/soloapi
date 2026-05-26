@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { CircleDollarSign, LoaderCircle, RefreshCw, TicketCheck, TrendingDown } from 'lucide-vue-next'
+import { CircleDollarSign, LoaderCircle, PackageCheck, RefreshCw, ShoppingCart, TicketCheck, TrendingDown } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { getUserDashboard, listMyRequestQuotas, type UserDashboardStats, type UserRequestQuota } from '@/lib/user-api'
+import {
+  createMyRechargeOrder,
+  getUserDashboard,
+  listMyRechargeOrders,
+  listMyRequestQuotas,
+  listUserCreditPackages,
+  type CreditPackage,
+  type RechargeOrder,
+  type UserDashboardStats,
+  type UserRequestQuota,
+} from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -15,7 +25,10 @@ const { t, locale } = useI18n()
 
 const dashStats = ref<UserDashboardStats | null>(null)
 const quotas = ref<UserRequestQuota[]>([])
+const packages = ref<CreditPackage[]>([])
+const orders = ref<RechargeOrder[]>([])
 const isLoading = ref(false)
+const isOrdering = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const connection = computed(() => ({
@@ -54,6 +67,21 @@ function quotaStatusLabel(status: string): string {
   return t('user.credits.upcoming')
 }
 
+function packageBenefits(pkg: CreditPackage): string {
+  const parts: string[] = []
+  const credits = Number(pkg.credit_amount || 0)
+  if (credits > 0) parts.push(`${formatCredits(credits)} ${t('common.credits')}`)
+  if (pkg.request_count > 0) parts.push(`${pkg.request_count} requests`)
+  return parts.join(' + ') || '-'
+}
+
+function orderStatusStyle(status: string): string {
+  if (status === 'granted') return 'bg-emerald-100 text-emerald-700'
+  if (status === 'paid') return 'bg-blue-100 text-blue-700'
+  if (status === 'cancelled' || status === 'expired' || status === 'refunded') return 'bg-rose-100 text-rose-700'
+  return 'bg-amber-100 text-amber-700'
+}
+
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
 }
@@ -75,10 +103,38 @@ async function fetchQuotas() {
   }
 }
 
+async function fetchRechargeData() {
+  try {
+    const [packageRows, orderRows] = await Promise.all([
+      listUserCreditPackages(connection.value),
+      listMyRechargeOrders(connection.value),
+    ])
+    packages.value = packageRows
+    orders.value = orderRows
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function createOrder(pkg: CreditPackage) {
+  isOrdering.value = true
+  feedback.value = null
+  try {
+    const order = await createMyRechargeOrder(connection.value, pkg.id)
+    orders.value = [order, ...orders.value]
+    setFeedback('success', `Order ${order.order_no} created`)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isOrdering.value = false
+  }
+}
+
 function refresh() {
   feedback.value = null
   fetchDashboard()
   fetchQuotas()
+  fetchRechargeData()
 }
 
 onMounted(refresh)
@@ -160,6 +216,88 @@ onMounted(refresh)
         </Card>
       </div>
     </template>
+
+    <div class="grid gap-4 xl:grid-cols-[1fr_1.2fr]">
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base font-medium">
+            <PackageCheck class="size-4" />
+            Recharge packages
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div
+              v-for="pkg in packages"
+              :key="pkg.id"
+              class="rounded-lg border border-border/70 p-4"
+            >
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <div class="font-medium">{{ pkg.name }}</div>
+                  <div class="mt-1 text-xs text-muted-foreground">{{ packageBenefits(pkg) }}</div>
+                </div>
+                <div class="whitespace-nowrap text-right font-mono text-sm font-semibold">
+                  {{ pkg.price_amount }} {{ pkg.price_currency }}
+                </div>
+              </div>
+              <div v-if="pkg.request_count > 0" class="mt-3 text-xs text-muted-foreground">
+                {{ pkg.model_scope }} · {{ pkg.valid_days ? `${pkg.valid_days} days` : 'No expiry' }}
+              </div>
+              <Button class="mt-4 w-full" size="sm" :disabled="isOrdering" @click="createOrder(pkg)">
+                <ShoppingCart class="mr-2 size-4" />
+                Create order
+              </Button>
+            </div>
+            <div v-if="!packages.length" class="col-span-full py-10 text-center text-sm text-muted-foreground">
+              No active packages
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader>
+          <CardTitle class="text-base font-medium">Recharge orders</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div class="w-full overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Order</TableHead>
+                  <TableHead>Package</TableHead>
+                  <TableHead>Amount</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Created</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="order in orders" :key="order.id">
+                  <TableCell class="font-mono text-xs">{{ order.order_no }}</TableCell>
+                  <TableCell>
+                    <div class="text-sm font-medium">{{ order.package_name }}</div>
+                    <div class="text-xs text-muted-foreground">{{ packageBenefits(order as unknown as CreditPackage) }}</div>
+                  </TableCell>
+                  <TableCell class="font-mono text-sm">{{ order.price_amount }} {{ order.price_currency }}</TableCell>
+                  <TableCell>
+                    <span :class="['inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', orderStatusStyle(order.status)]">
+                      {{ order.status }}
+                    </span>
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.created_at) }}</TableCell>
+                </TableRow>
+                <TableRow v-if="!orders.length">
+                  <TableCell colspan="5" class="py-10 text-center text-sm text-muted-foreground">
+                    No recharge orders
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
 
     <!-- Quotas Table -->
     <Card class="border-border/60 shadow-sm">

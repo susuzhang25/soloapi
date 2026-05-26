@@ -19,6 +19,7 @@ from django.utils import timezone
 from gateway.models import ApiKey, Provider, RequestLog, UserRequestQuota
 from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
+from gateway.services.credit import CreditLedgerService
 from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
 
 
@@ -45,6 +46,9 @@ def process_record_and_bill(
     precomputed_costs: dict | None = None,
 ) -> None:
     """Persist a RequestLog row and update billing state."""
+    if RequestLog.objects.filter(request_id=request_id).exists():
+        return
+
     provider: Provider | None = None
     if provider_id:
         try:
@@ -299,10 +303,6 @@ def _deduct_credits(
     """Deduct credits from the owner's balance inside an atomic transaction."""
     import logging
 
-    from django.db import transaction as db_transaction
-
-    from gateway.models import Transaction as TxModel
-
     _logger = logging.getLogger(__name__)
 
     user = api_key.user
@@ -310,30 +310,18 @@ def _deduct_credits(
         return None, None, False
 
     try:
-        with db_transaction.atomic():
-            from gateway.models import User
-
-            locked_user = User.objects.select_for_update().get(pk=user.pk)
-            balance_before = locked_user.balance
-            if balance_before < credits:
-                AccountStateService.set_balance(str(locked_user.pk), balance_before)
-                return balance_before, balance_before, False
-            balance_after = balance_before - credits
-            locked_user.balance = balance_after
-            locked_user.save(update_fields=["balance", "updated_at"])
-            AccountStateService.set_balance(str(locked_user.pk), balance_after)
-
-            TxModel.objects.create(
-                user=locked_user,
-                type="credit_consume",
-                amount=-credits,
-                balance_before=balance_before,
-                balance_after=balance_after,
-                description=f"API usage credits: {model}",
-                reference_type="request_log",
-                reference_id=request_id,
-            )
-            return balance_before, balance_after, True
+        change = CreditLedgerService.apply_balance_change(
+            user_id=str(user.pk),
+            amount=-credits,
+            tx_type="credit_consume",
+            description=f"API usage credits: {model}",
+            reference_type="request_log",
+            reference_id=request_id,
+        )
+        return change.before, change.after, change.changed
+    except ValueError:
+        balance = AccountStateService.get_balance(str(user.pk), user.balance)
+        return balance, balance, False
     except Exception as exc:
         _logger.error(
             "billing deduct_credits failed: user_id=%s request_id=%s model=%s credits=%s error=%s",
