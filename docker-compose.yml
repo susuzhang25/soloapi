@@ -2,6 +2,8 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: soloapi-postgres
+    ports:
+      - "${PG_PORT:-25432}:5432"
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-soloapi}
       - POSTGRES_USER=${POSTGRES_USER:-soloapi}
@@ -25,6 +27,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: soloapi-redis
+    ports:
+      - "${REDIS_PORT:-26379}:6379"
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
     volumes:
       - soloapi-redis-data:/data
@@ -43,11 +47,10 @@ services:
         max-file: "3"
 
   backend:
-    build: .
-    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:-latest}
+    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:-latest}
     container_name: soloapi-web
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${APP_PORT:-20040}:8000"
     volumes:
       - soloapi-app-data:/app/data
     env_file:
