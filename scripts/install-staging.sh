@@ -36,12 +36,18 @@ need_cmd npm
 need_cmd curl
 need_cmd sudo
 
+# --- China-friendly mirrors ---
+NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
+UV_INDEX="${UV_INDEX:-https://mirrors.aliyun.com/pypi/simple/}"
+
 echo "=== SoloAPI staging deploy ==="
 echo "Deploy dir : $DEPLOY_DIR"
 echo "Repo       : $REPO_URL"
 echo "Branch     : $BRANCH"
 echo "Port       : $APP_PORT"
 echo "User/Group : $APP_USER:$APP_GROUP"
+echo "npm mirror : $NPM_REGISTRY"
+echo "PyPI mirror: $UV_INDEX"
 echo
 
 if [ ! -d "$DEPLOY_DIR/.git" ]; then
@@ -81,7 +87,7 @@ git reset --hard "origin/$BRANCH"
 
 echo "5. Install backend dependencies"
 cd "$DEPLOY_DIR/backend"
-"$UV_BIN" sync --locked --all-extras
+UV_INDEX_URL="$UV_INDEX" "$UV_BIN" sync --locked --all-extras
 
 echo "6. Prepare backend .env"
 if [ ! -f .env ]; then
@@ -95,7 +101,7 @@ echo "7. Run migrations"
 
 echo "8. Build frontend"
 cd "$DEPLOY_DIR/frontend"
-npm ci
+npm ci --registry="$NPM_REGISTRY"
 npm run build
 
 echo "9. Copy frontend dist into Django"
