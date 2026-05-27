@@ -64,6 +64,7 @@ import {
   type UserRole,
   type UserTransaction,
   type UserRequestQuota,
+  type GrantQuotaPayload,
 } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -250,16 +251,26 @@ async function openQuotasDialog(user: UserRecord) {
 
 async function handleGrantQuota() {
   if (!balanceUser.value || !grantForm.model_scope || !grantForm.total_count) return
+  const startsAt = grantForm.starts_at ? Date.parse(grantForm.starts_at) : null
+  const expiresAt = grantForm.expires_at ? Date.parse(grantForm.expires_at) : null
+  if ((grantForm.starts_at && Number.isNaN(startsAt)) || (grantForm.expires_at && Number.isNaN(expiresAt))) {
+    setFeedback('error', t('users.invalidQuotaDate'))
+    return
+  }
+  if (startsAt !== null && expiresAt !== null && expiresAt <= startsAt) {
+    setFeedback('error', t('users.invalidQuotaDateRange'))
+    return
+  }
   isGranting.value = true
   try {
-    const payload: Record<string, unknown> = {
+    const payload: GrantQuotaPayload = {
       model_scope: grantForm.model_scope,
       total_count: Number(grantForm.total_count),
     }
-    if (grantForm.starts_at) payload.starts_at = Math.floor(new Date(grantForm.starts_at).getTime() / 1000)
-    if (grantForm.expires_at) payload.expires_at = Math.floor(new Date(grantForm.expires_at).getTime() / 1000)
+    if (startsAt !== null) payload.starts_at = Math.floor(startsAt / 1000)
+    if (expiresAt !== null) payload.expires_at = Math.floor(expiresAt / 1000)
     if (grantForm.notes) payload.notes = grantForm.notes
-    await grantAdminUserQuota(connection.value, balanceUser.value.id, payload as any)
+    await grantAdminUserQuota(connection.value, balanceUser.value.id, payload)
     setFeedback('success', t('users.grantSuccess'))
     quotas.value = await listAdminUserQuotas(connection.value, balanceUser.value.id)
     grantForm.model_scope = ''

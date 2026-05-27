@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models import Q
 
 
 class User(AbstractUser):
@@ -95,6 +96,10 @@ class Transaction(models.Model):
     class Meta:
         db_table = "transactions"
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="tx_user_created_idx"),
+            models.Index(fields=["reference_type", "reference_id"], name="tx_reference_idx"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["type", "reference_type", "reference_id"],
@@ -370,6 +375,8 @@ class UserRequestQuota(models.Model):
     expires_at = models.DateTimeField(null=True, blank=True, verbose_name="过期时间")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active", verbose_name="状态")
     notes = models.TextField(blank=True, default="", verbose_name="备注")
+    reference_type = models.CharField(max_length=50, blank=True, default="", verbose_name="关联类型")
+    reference_id = models.CharField(max_length=100, blank=True, default="", verbose_name="关联ID")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
@@ -381,6 +388,16 @@ class UserRequestQuota(models.Model):
         indexes = [
             models.Index(fields=["user", "status", "remaining_count"], name="quota_user_status_rem_idx"),
             models.Index(fields=["user", "expires_at"], name="quota_user_expires_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["reference_type", "reference_id"],
+                condition=~Q(reference_type="") & ~Q(reference_id=""),
+                name="uniq_quota_reference",
+            ),
+            models.CheckConstraint(condition=Q(total_count__gte=0), name="quota_total_count_nonneg"),
+            models.CheckConstraint(condition=Q(used_count__gte=0), name="quota_used_count_nonneg"),
+            models.CheckConstraint(condition=Q(remaining_count__gte=0), name="quota_remaining_count_nonneg"),
         ]
 
     def __str__(self):
@@ -415,6 +432,15 @@ class CreditPackage(models.Model):
         indexes = [
             models.Index(fields=["is_active", "sort_order"], name="pkg_active_sort_idx"),
         ]
+        constraints = [
+            models.CheckConstraint(condition=Q(price_amount__gte=0), name="credit_pkg_price_nonneg"),
+            models.CheckConstraint(condition=Q(credit_amount__gte=0), name="credit_pkg_credit_nonneg"),
+            models.CheckConstraint(condition=Q(request_count__gte=0), name="credit_pkg_request_nonneg"),
+            models.CheckConstraint(
+                condition=Q(valid_days__isnull=True) | Q(valid_days__gt=0),
+                name="credit_pkg_valid_days_positive",
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -427,7 +453,6 @@ class CreditRechargeOrder(models.Model):
         ("granted", "Granted"),
         ("cancelled", "Cancelled"),
         ("expired", "Expired"),
-        ("refunded", "Refunded"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
@@ -460,6 +485,15 @@ class CreditRechargeOrder(models.Model):
         indexes = [
             models.Index(fields=["user", "status", "created_at"], name="order_user_status_idx"),
             models.Index(fields=["status", "created_at"], name="order_status_created_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(price_amount__gte=0), name="recharge_order_price_nonneg"),
+            models.CheckConstraint(condition=Q(credit_amount__gte=0), name="recharge_order_credit_nonneg"),
+            models.CheckConstraint(condition=Q(request_count__gte=0), name="recharge_order_request_nonneg"),
+            models.CheckConstraint(
+                condition=Q(valid_days__isnull=True) | Q(valid_days__gt=0),
+                name="recharge_order_valid_days_positive",
+            ),
         ]
 
     def __str__(self):
@@ -573,6 +607,7 @@ class RequestLog(models.Model):
         verbose_name_plural = verbose_name
         indexes = [
             models.Index(fields=["api_key_id", "created_at"], name="rl_api_key_created_idx"),
+            models.Index(fields=["user", "created_at"], name="rl_user_created_idx"),
             models.Index(fields=["created_at"], name="rl_created_at_idx"),
         ]
 

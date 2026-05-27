@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { CircleDollarSign, LoaderCircle, PackageCheck, RefreshCw, ShoppingCart, TicketCheck, TrendingDown } from 'lucide-vue-next'
+import { CircleDollarSign, CircleX, LoaderCircle, PackageCheck, RefreshCw, ShoppingCart, TicketCheck, TrendingDown } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
+  cancelMyRechargeOrder,
   createMyRechargeOrder,
   getUserDashboard,
   listMyRechargeOrders,
@@ -29,6 +31,8 @@ const packages = ref<CreditPackage[]>([])
 const orders = ref<RechargeOrder[]>([])
 const isLoading = ref(false)
 const isOrdering = ref(false)
+const orderActionId = ref<string | null>(null)
+const orderPackageTarget = ref<CreditPackage | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const connection = computed(() => ({
@@ -57,39 +61,67 @@ function usagePercent(q: UserRequestQuota): number {
 
 function quotaStatusStyle(status: string): string {
   if (status === 'active') return 'bg-emerald-100 text-emerald-700'
+  if (status === 'depleted' || status === 'disabled') return 'bg-slate-100 text-slate-600'
   if (status === 'expired') return 'bg-rose-100 text-rose-700'
   return 'bg-amber-100 text-amber-700'
 }
 
 function quotaStatusLabel(status: string): string {
   if (status === 'active') return t('user.credits.active')
+  if (status === 'depleted') return t('user.credits.depleted')
+  if (status === 'disabled') return t('user.credits.disabled')
   if (status === 'expired') return t('user.credits.expired')
   return t('user.credits.upcoming')
 }
 
-function packageBenefits(pkg: CreditPackage): string {
+function packageBenefits(pkg: {
+  credit_amount: string | number | null | undefined
+  request_count: number
+  model_scope?: string | null
+  valid_days?: number | null
+}): string {
   const parts: string[] = []
   const credits = Number(pkg.credit_amount || 0)
   if (credits > 0) parts.push(`${formatCredits(credits)} ${t('common.credits')}`)
-  if (pkg.request_count > 0) parts.push(`${pkg.request_count} requests`)
+  if (pkg.request_count > 0) parts.push(t('user.credits.requestsUnit', { count: pkg.request_count.toLocaleString() }))
   return parts.join(' + ') || '-'
 }
 
 function orderStatusStyle(status: string): string {
   if (status === 'granted') return 'bg-emerald-100 text-emerald-700'
   if (status === 'paid') return 'bg-blue-100 text-blue-700'
-  if (status === 'cancelled' || status === 'expired' || status === 'refunded') return 'bg-rose-100 text-rose-700'
+  if (status === 'cancelled' || status === 'expired') return 'bg-rose-100 text-rose-700'
   return 'bg-amber-100 text-amber-700'
+}
+
+function orderStatusLabel(status: string): string {
+  const key = `user.credits.orderStatus.${status}`
+  const label = t(key)
+  return label === key ? status : label
 }
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
 }
 
+function quotaPackageName(q: { notes: string | null }): string {
+  if (!q.notes) return ''
+  const colonIdx = q.notes.indexOf(': ')
+  if (colonIdx === -1) return ''
+  return q.notes.slice(colonIdx + 2).trim()
+}
+
+function scopeDisplayName(scope: string): string {
+  if (scope === '*' || scope === '') return t('user.dashboard.allModels')
+  return scope
+}
+
 async function fetchDashboard() {
   try {
     dashStats.value = await getUserDashboard(connection.value)
-  } catch { /* silent */ }
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  }
 }
 
 async function fetchQuotas() {
@@ -116,17 +148,37 @@ async function fetchRechargeData() {
   }
 }
 
-async function createOrder(pkg: CreditPackage) {
+function openCreateOrderConfirm(pkg: CreditPackage) {
+  orderPackageTarget.value = pkg
+}
+
+async function confirmCreateOrder() {
+  if (!orderPackageTarget.value) return
   isOrdering.value = true
   feedback.value = null
   try {
-    const order = await createMyRechargeOrder(connection.value, pkg.id)
+    const order = await createMyRechargeOrder(connection.value, orderPackageTarget.value.id)
     orders.value = [order, ...orders.value]
-    setFeedback('success', `Order ${order.order_no} created`)
+    setFeedback('success', t('user.credits.orderCreated', { order: order.order_no }))
+    orderPackageTarget.value = null
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isOrdering.value = false
+  }
+}
+
+async function cancelOrder(order: RechargeOrder) {
+  orderActionId.value = order.id
+  feedback.value = null
+  try {
+    const updated = await cancelMyRechargeOrder(connection.value, order.id)
+    orders.value = orders.value.map(item => (item.id === updated.id ? updated : item))
+    setFeedback('success', t('user.credits.orderCancelled', { order: updated.order_no }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
   }
 }
 
@@ -174,7 +226,7 @@ onMounted(refresh)
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.credits.balance') }}</p>
-              <p class="text-xl font-bold text-emerald-600">{{ dashStats.balance.toFixed(4) }}</p>
+              <p class="text-xl font-bold text-emerald-600">{{ Number(dashStats.balance || 0).toFixed(4) }}</p>
             </div>
           </CardContent>
         </Card>
@@ -222,7 +274,7 @@ onMounted(refresh)
         <CardHeader>
           <CardTitle class="flex items-center gap-2 text-base font-medium">
             <PackageCheck class="size-4" />
-            Recharge packages
+            {{ t('user.credits.rechargePackages') }}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -242,15 +294,15 @@ onMounted(refresh)
                 </div>
               </div>
               <div v-if="pkg.request_count > 0" class="mt-3 text-xs text-muted-foreground">
-                {{ pkg.model_scope }} · {{ pkg.valid_days ? `${pkg.valid_days} days` : 'No expiry' }}
+                {{ scopeDisplayName(pkg.model_scope || '*') }} · {{ pkg.valid_days ? t('user.credits.daysUnit', { count: pkg.valid_days }) : t('user.credits.noExpiry') }}
               </div>
-              <Button class="mt-4 w-full" size="sm" :disabled="isOrdering" @click="createOrder(pkg)">
+              <Button class="mt-4 w-full" size="sm" :disabled="isOrdering" @click="openCreateOrderConfirm(pkg)">
                 <ShoppingCart class="mr-2 size-4" />
-                Create order
+                {{ t('user.credits.createOrder') }}
               </Button>
             </div>
             <div v-if="!packages.length" class="col-span-full py-10 text-center text-sm text-muted-foreground">
-              No active packages
+              {{ t('user.credits.noActivePackages') }}
             </div>
           </div>
         </CardContent>
@@ -258,18 +310,20 @@ onMounted(refresh)
 
       <Card class="border-border/60 shadow-sm">
         <CardHeader>
-          <CardTitle class="text-base font-medium">Recharge orders</CardTitle>
+          <CardTitle class="text-base font-medium">{{ t('user.credits.rechargeOrders') }}</CardTitle>
         </CardHeader>
         <CardContent>
           <div class="w-full overflow-auto">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Order</TableHead>
-                  <TableHead>Package</TableHead>
-                  <TableHead>Amount</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead>{{ t('user.credits.order') }}</TableHead>
+                  <TableHead>{{ t('user.credits.package') }}</TableHead>
+                  <TableHead>{{ t('user.credits.amount') }}</TableHead>
+                  <TableHead>{{ t('user.credits.status') }}</TableHead>
+                  <TableHead>{{ t('common.createdAt') }}</TableHead>
+                  <TableHead>{{ t('user.credits.expiresAt') }}</TableHead>
+                  <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -277,19 +331,32 @@ onMounted(refresh)
                   <TableCell class="font-mono text-xs">{{ order.order_no }}</TableCell>
                   <TableCell>
                     <div class="text-sm font-medium">{{ order.package_name }}</div>
-                    <div class="text-xs text-muted-foreground">{{ packageBenefits(order as unknown as CreditPackage) }}</div>
+                    <div class="text-xs text-muted-foreground">{{ packageBenefits(order) }}</div>
                   </TableCell>
                   <TableCell class="font-mono text-sm">{{ order.price_amount }} {{ order.price_currency }}</TableCell>
                   <TableCell>
                     <span :class="['inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', orderStatusStyle(order.status)]">
-                      {{ order.status }}
+                      {{ orderStatusLabel(order.status) }}
                     </span>
                   </TableCell>
                   <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.created_at) }}</TableCell>
+                  <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.expires_at) }}</TableCell>
+                  <TableCell class="text-right">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="text-destructive hover:text-destructive"
+                      :disabled="order.status !== 'pending' || orderActionId === order.id"
+                      @click="cancelOrder(order)"
+                    >
+                      <CircleX class="mr-2 size-4" />
+                      {{ t('user.credits.cancelOrder') }}
+                    </Button>
+                  </TableCell>
                 </TableRow>
                 <TableRow v-if="!orders.length">
-                  <TableCell colspan="5" class="py-10 text-center text-sm text-muted-foreground">
-                    No recharge orders
+                  <TableCell colspan="7" class="py-10 text-center text-sm text-muted-foreground">
+                    {{ t('user.credits.noRechargeOrders') }}
                   </TableCell>
                 </TableRow>
               </TableBody>
@@ -309,7 +376,7 @@ onMounted(refresh)
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{{ t('user.credits.modelScope') }}</TableHead>
+                <TableHead>{{ t('user.credits.packageAndScope') }}</TableHead>
                 <TableHead>{{ t('user.credits.totalCount') }}</TableHead>
                 <TableHead>{{ t('user.credits.usedCount') }}</TableHead>
                 <TableHead>{{ t('user.credits.remainingCount') }}</TableHead>
@@ -317,12 +384,14 @@ onMounted(refresh)
                 <TableHead>{{ t('user.credits.status') }}</TableHead>
                 <TableHead>{{ t('user.credits.startsAt') }}</TableHead>
                 <TableHead>{{ t('user.credits.expiresAt') }}</TableHead>
-                <TableHead>{{ t('user.credits.notes') }}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               <TableRow v-for="q in quotas" :key="q.id">
-                <TableCell class="font-mono text-sm">{{ q.model_scope }}</TableCell>
+                <TableCell>
+                  <div v-if="quotaPackageName(q)" class="font-medium text-slate-900">{{ quotaPackageName(q) }}</div>
+                  <div :class="['text-sm', q.model_scope === '*' ? 'text-slate-400' : 'font-mono']">{{ scopeDisplayName(q.model_scope) }}</div>
+                </TableCell>
                 <TableCell class="font-mono text-sm">{{ q.total_count }}</TableCell>
                 <TableCell class="font-mono text-sm">{{ q.used_count }}</TableCell>
                 <TableCell class="font-mono text-sm">{{ q.remaining_count }}</TableCell>
@@ -349,19 +418,16 @@ onMounted(refresh)
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
                   {{ formatTime(q.expires_at) }}
                 </TableCell>
-                <TableCell class="max-w-[150px] truncate text-xs text-muted-foreground">
-                  {{ q.notes || '—' }}
-                </TableCell>
               </TableRow>
 
               <TableRow v-if="!isLoading && !quotas.length">
-                <TableCell colspan="9" class="py-14 text-center text-sm text-muted-foreground">
+                <TableCell colspan="8" class="py-14 text-center text-sm text-muted-foreground">
                   {{ t('user.credits.noQuotas') }}
                 </TableCell>
               </TableRow>
 
               <TableRow v-if="isLoading">
-                <TableCell colspan="9" class="py-14 text-center text-sm text-muted-foreground">
+                <TableCell colspan="8" class="py-14 text-center text-sm text-muted-foreground">
                   <LoaderCircle class="mr-2 inline size-4 animate-spin" />
                   {{ t('common.loading') }}
                 </TableCell>
@@ -371,5 +437,16 @@ onMounted(refresh)
         </div>
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      :open="!!orderPackageTarget"
+      :title="t('user.credits.createOrderConfirmTitle')"
+      :description="t('user.credits.createOrderConfirmDescription', { name: orderPackageTarget?.name, amount: orderPackageTarget ? `${orderPackageTarget.price_amount} ${orderPackageTarget.price_currency}` : '' })"
+      :confirm-label="t('user.credits.createOrder')"
+      :cancel-label="t('common.cancel')"
+      :loading="isOrdering"
+      @confirm="confirmCreateOrder"
+      @cancel="orderPackageTarget = null"
+    />
   </div>
 </template>

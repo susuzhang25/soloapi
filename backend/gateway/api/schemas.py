@@ -1,5 +1,7 @@
 """Pydantic schemas shared across API sub-modules."""
 
+import uuid
+
 from ninja import Field, Schema
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
@@ -180,6 +182,7 @@ class UserUpdateIn(Schema):
 class BalanceIn(Schema):
     amount: str
     description: str = ""
+    reference_id: str = ""
 
 
 class RequestQuotaIn(Schema):
@@ -237,7 +240,7 @@ class CreditPackageOut(Schema):
 
 
 class RechargeOrderCreateIn(Schema):
-    package_id: str
+    package_id: uuid.UUID
 
 
 class RechargeOrderMarkPaidIn(Schema):
@@ -500,7 +503,7 @@ class UserModelOut(Schema):
 
 
 class UserDashboardOut(Schema):
-    balance: float = 0
+    balance: str = "0"
     active_api_keys: int = 0
     today: PeriodStats = Field(default_factory=PeriodStats)
     total: PeriodStats = Field(default_factory=PeriodStats)

@@ -128,7 +128,7 @@ onMounted(() => {
             </div>
             <div>
               <p class="text-xs font-medium text-muted-foreground">{{ t('user.consumption.balance') }}</p>
-              <p class="text-xl font-bold text-emerald-600">{{ dashStats.balance.toFixed(4) }}</p>
+              <p class="text-xl font-bold text-emerald-600">{{ Number(dashStats.balance || 0).toFixed(4) }}</p>
             </div>
           </CardContent>
         </Card>

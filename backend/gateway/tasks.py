@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.db import transaction as db_transaction
 from django.db.models import F
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
@@ -21,6 +22,13 @@ from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
 from gateway.services.credit import CreditLedgerService
 from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
+
+
+@task()
+def expire_pending_recharge_orders(user_id: str | None = None) -> int:
+    from gateway.services.credit import PackageGrantService
+
+    return PackageGrantService.expire_pending_orders(user_id=user_id)
 
 
 def process_record_and_bill(
@@ -83,64 +91,74 @@ def process_record_and_bill(
     total_cost = costs["total_cost_usd"]
     charged_credits = costs["charged_credits"]
     request_quota_supported = costs.get("request_quota_supported", True)
+    has_measured_usage = (
+        input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens
+    ) > 0
 
-    charge = _settle_usage_charge(
-        api_key=api_key,
-        model=model,
-        request_id=request_id,
-        charged_credits=charged_credits,
-        request_quota_supported=request_quota_supported,
-        status_code=status_code,
-    )
-    revenue_amount_usd = CostService.calculate_revenue_usd_from_credits(
-        model,
-        charge["charged_credits"],
-    )
-    gross_profit_usd = revenue_amount_usd - total_cost
+    with db_transaction.atomic():
+        if api_key and api_key.user_id:
+            type(api_key.user).objects.select_for_update().only("id").get(pk=api_key.user_id)
+        if RequestLog.objects.filter(request_id=request_id).exists():
+            return
 
-    RequestLog.objects.create(
-        request_id=request_id,
-        provider=provider,
-        api_key=api_key,
-        user=api_key.user if api_key else None,
-        app_type=app_type,
-        user_agent=user_agent,
-        model=model,
-        request_model=provider_model,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cache_read_tokens=cache_read_tokens,
-        cache_creation_tokens=cache_creation_tokens,
-        input_cost_usd=costs["input_cost_usd"],
-        output_cost_usd=costs["output_cost_usd"],
-        cache_read_cost_usd=costs["cache_read_cost_usd"],
-        cache_creation_cost_usd=costs["cache_creation_cost_usd"],
-        total_cost_usd=total_cost,
-        revenue_amount_usd=revenue_amount_usd,
-        gross_profit_usd=gross_profit_usd,
-        cost_multiplier=multiplier,
-        charge_mode=charge["charge_mode"],
-        charged_credits=charge["charged_credits"],
-        charged_quota=charge["charged_quota"],
-        quota_count_before=charge["quota_count_before"],
-        quota_count_after=charge["quota_count_after"],
-        credit_balance_before=charge["credit_balance_before"],
-        credit_balance_after=charge["credit_balance_after"],
-        latency_ms=latency_ms,
-        first_token_ms=first_token_ms,
-        status_code=status_code,
-        is_streaming=is_streaming,
-        client_ip=client_ip,
-        session_id=(trace_id or "")[:100],
-        error_message=error_message[:500] if error_message else "",
-    )
-
-    if api_key:
-        ApiKey.objects.filter(pk=api_key.pk).update(
-            total_requests=F("total_requests") + 1,
-            total_cost_usd=F("total_cost_usd") + total_cost,
-            last_used_at=timezone.now(),
+        charge = _settle_usage_charge(
+            api_key=api_key,
+            model=model,
+            request_id=request_id,
+            charged_credits=charged_credits,
+            request_quota_supported=request_quota_supported,
+            status_code=status_code,
+            has_measured_usage=has_measured_usage,
         )
+        revenue_amount_usd = CostService.calculate_revenue_usd_from_credits(
+            model,
+            charge["charged_credits"],
+        )
+        gross_profit_usd = revenue_amount_usd - total_cost
+
+        RequestLog.objects.create(
+            request_id=request_id,
+            provider=provider,
+            api_key=api_key,
+            user=api_key.user if api_key else None,
+            app_type=app_type,
+            user_agent=user_agent,
+            model=model,
+            request_model=provider_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            input_cost_usd=costs["input_cost_usd"],
+            output_cost_usd=costs["output_cost_usd"],
+            cache_read_cost_usd=costs["cache_read_cost_usd"],
+            cache_creation_cost_usd=costs["cache_creation_cost_usd"],
+            total_cost_usd=total_cost,
+            revenue_amount_usd=revenue_amount_usd,
+            gross_profit_usd=gross_profit_usd,
+            cost_multiplier=multiplier,
+            charge_mode=charge["charge_mode"],
+            charged_credits=charge["charged_credits"],
+            charged_quota=charge["charged_quota"],
+            quota_count_before=charge["quota_count_before"],
+            quota_count_after=charge["quota_count_after"],
+            credit_balance_before=charge["credit_balance_before"],
+            credit_balance_after=charge["credit_balance_after"],
+            latency_ms=latency_ms,
+            first_token_ms=first_token_ms,
+            status_code=status_code,
+            is_streaming=is_streaming,
+            client_ip=client_ip,
+            session_id=(trace_id or "")[:100],
+            error_message=error_message[:500] if error_message else "",
+        )
+
+        if api_key:
+            ApiKey.objects.filter(pk=api_key.pk).update(
+                total_requests=F("total_requests") + 1,
+                total_cost_usd=F("total_cost_usd") + total_cost,
+                last_used_at=timezone.now(),
+            )
 
 
 @task(queue_name="billing")
@@ -203,18 +221,15 @@ def _consume_request_quota(api_key: ApiKey, model: str) -> tuple[UserRequestQuot
     from django.db import transaction as db_transaction
 
     user_id = str(user.pk)
-    expire_stale_quotas(user_id=user_id)
-    candidates = list(active_quota_queryset(user_id).only("id", "model_scope").order_by("expires_at", "created_at"))
-    for candidate in candidates:
-        if not model_scope_matches(candidate.model_scope, model):
-            continue
-        with db_transaction.atomic():
-            quota = active_quota_queryset(user_id, lock=True).filter(pk=candidate.pk).first()
-            if not quota or not model_scope_matches(quota.model_scope, model):
+    with db_transaction.atomic():
+        expire_stale_quotas(user_id=user_id)
+        quotas = active_quota_queryset(user_id, lock=True).order_by("expires_at", "created_at")
+        for quota in quotas:
+            if not model_scope_matches(quota.model_scope, model):
                 continue
             before = quota.remaining_count
             quota.used_count += 1
-            quota.remaining_count = max(quota.remaining_count - 1, 0)
+            quota.remaining_count -= 1
             after = quota.remaining_count
             if quota.remaining_count <= 0:
                 quota.status = "depleted"
@@ -231,6 +246,7 @@ def _settle_usage_charge(
     charged_credits: Decimal,
     request_quota_supported: bool,
     status_code: int,
+    has_measured_usage: bool,
 ) -> dict:
     empty = {
         "charge_mode": "free",
@@ -257,7 +273,7 @@ def _settle_usage_charge(
             "credit_balance_after": balance,
         }
 
-    if 200 <= status_code < 400 and request_quota_supported:
+    if 200 <= status_code < 400 and request_quota_supported and has_measured_usage:
         quota_result = _consume_request_quota(api_key, model)
         if quota_result:
             quota, quota_before, quota_after = quota_result

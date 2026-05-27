@@ -240,6 +240,8 @@ def list_user_credit_packages(request):
 @api.get("/user/recharge-orders", response=list[RechargeOrderOut], tags=["User"])
 @_require_auth
 def list_my_recharge_orders(request, limit: int = 50):
+    limit = min(limit, 200)
+    PackageGrantService.expire_pending_orders(user_id=str(request.api_user.pk))
     orders = (
         CreditRechargeOrder.objects.select_related("package", "user")
         .filter(user=request.api_user)
@@ -261,6 +263,18 @@ def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
     return _recharge_order_to_dict(order)
 
 
+@api.post("/user/recharge-orders/{order_id}/cancel", response=RechargeOrderOut, tags=["User"])
+@_require_auth
+def cancel_my_recharge_order(request, order_id: str):
+    try:
+        order = PackageGrantService.cancel_order(order_id=order_id, user=request.api_user)
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _recharge_order_to_dict(order)
+
+
 @api.get("/user/dashboard", tags=["User"])
 @_require_auth
 def user_dashboard(request):
@@ -273,7 +287,7 @@ def user_dashboard(request):
     active_keys = ApiKey.objects.filter(user=user, is_active=True).count()
 
     return {
-        "balance": float(user.balance),
+        "balance": str(user.balance),
         "active_api_keys": active_keys,
         "today": _usage_period_stats(today_logs),
         "total": _usage_period_stats(all_logs),

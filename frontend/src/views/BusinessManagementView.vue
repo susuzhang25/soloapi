@@ -14,16 +14,48 @@ import {
   type ChartEvent,
   type ChartOptions,
 } from 'chart.js'
-import { BarChart3, CircleDollarSign, LoaderCircle, RefreshCw, TrendingDown, WalletCards } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  CircleX,
+  CircleDollarSign,
+  LoaderCircle,
+  PencilLine,
+  Plus,
+  ReceiptText,
+  RefreshCw,
+  Send,
+  TrendingDown,
+  WalletCards,
+} from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Line } from 'vue-chartjs'
 import { useI18n } from 'vue-i18n'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
 import {
   getBusinessSummary,
   getBusinessTimeseries,
@@ -34,7 +66,20 @@ import {
   type BusinessTimeseriesPoint,
   type RevenueRecord,
 } from '@/lib/business-api'
+import { listModelPricing, type ModelPricingRecord } from '@/lib/model-pricing-api'
 import type { RequestLogRecord } from '@/lib/request-log-api'
+import {
+  createAdminCreditPackage,
+  cancelRechargeOrder,
+  grantRechargeOrder,
+  listAdminCreditPackages,
+  listAdminRechargeOrders,
+  markRechargeOrderPaid,
+  updateAdminCreditPackage,
+  type CreditPackage,
+  type CreditPackagePayload,
+  type RechargeOrder,
+} from '@/lib/user-api'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend)
 
@@ -46,14 +91,102 @@ const summary = ref<BusinessSummary | null>(null)
 const series = ref<BusinessTimeseriesPoint[]>([])
 const usageRecords = ref<RequestLogRecord[]>([])
 const revenueRecords = ref<RevenueRecord[]>([])
+const creditPackages = ref<CreditPackage[]>([])
+const rechargeOrders = ref<RechargeOrder[]>([])
 const usageTotal = ref(0)
 const revenueTotal = ref(0)
 const isLoading = ref(false)
+const isBillingLoading = ref(false)
+const isPackageDialogOpen = ref(false)
+const isSubmittingPackage = ref(false)
+const orderActionId = ref<string | null>(null)
 const selectedBucket = ref('')
 const groupBy = ref<BusinessGroupBy>('day')
 const rangeDays = ref(30)
 const modelFilter = ref('')
 const lossOnly = ref(false)
+const editingPackage = ref<CreditPackage | null>(null)
+const packageStatusTarget = ref<CreditPackage | null>(null)
+const orderStatusFilter = ref('all')
+const orderUserFilter = ref('')
+const orderSearch = ref('')
+const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+
+// Model scope selector
+const availableModels = ref<ModelPricingRecord[]>([])
+const modelSearchQuery = ref('')
+const isModelDropdownOpen = ref(false)
+
+const filteredModels = computed(() => {
+  const query = modelSearchQuery.value.trim().toLowerCase()
+  const models = availableModels.value.filter(m => m.is_active)
+  if (!query) return models
+  return models.filter(m =>
+    m.model_id.toLowerCase().includes(query) ||
+    (m.display_name && m.display_name.toLowerCase().includes(query))
+  )
+})
+
+const selectedModelIds = computed(() => {
+  const scope = packageForm.model_scope.trim()
+  if (scope === '*' || scope === '') return new Set<string>()
+  return new Set(scope.split(',').map(s => s.trim()).filter(Boolean))
+})
+
+const isAllModelsSelected = computed(() => {
+  const activeModels = availableModels.value.filter(m => m.is_active)
+  return activeModels.length > 0 && selectedModelIds.value.size >= activeModels.length
+})
+
+function toggleAllModels() {
+  if (isAllModelsSelected.value) {
+    packageForm.model_scope = ''
+  } else {
+    packageForm.model_scope = availableModels.value.filter(m => m.is_active).map(m => m.model_id).join(',')
+  }
+}
+
+function toggleModel(modelId: string) {
+  const current = selectedModelIds.value
+  if (current.has(modelId)) {
+    current.delete(modelId)
+  } else {
+    current.add(modelId)
+  }
+  packageForm.model_scope = current.size === 0 ? '' : Array.from(current).join(',')
+}
+
+function scopeDisplayName(scope: string): string {
+  if (scope === '*' || scope === '') return t('business.allModels')
+  const ids = scope.split(',').map(s => s.trim()).filter(Boolean)
+  if (ids.length === 0) return t('business.allModels')
+  if (ids.length >= availableModels.value.filter(m => m.is_active).length && availableModels.value.length > 0) return t('business.allModels')
+  if (ids.length <= 3) return ids.join(', ')
+  return `${ids.length} ${t('business.modelsCount')}`
+}
+
+async function fetchAvailableModels() {
+  try {
+    const models = await listModelPricing(connection.value)
+    availableModels.value = models
+  } catch {
+    // ignore - fallback to manual input
+  }
+}
+
+const packageForm = reactive({
+  name: '',
+  description: '',
+  package_type: 'mixed' as CreditPackage['package_type'],
+  price_amount: '',
+  price_currency: 'USD',
+  credit_amount: '',
+  request_count: '',
+  model_scope: '*',
+  valid_days: '',
+  is_active: true,
+  sort_order: '',
+})
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -115,6 +248,128 @@ function formatPercent(v: number): string {
 function formatTime(ts: number | null | undefined): string {
   if (!ts) return '-'
   return new Date(ts * 1000).toLocaleString(locale.value)
+}
+
+function formatMoney(amount: string | number | null | undefined, currency = 'USD'): string {
+  const n = Number(amount || 0)
+  return `${n.toFixed(2)} ${currency || 'USD'}`
+}
+
+function packageBenefits(pkg: {
+  credit_amount: string | number | null | undefined
+  request_count: number
+  model_scope?: string | null
+  valid_days?: number | null
+}): string {
+  const parts: string[] = []
+  const credits = Number(pkg.credit_amount || 0)
+  if (credits > 0) parts.push(`${formatCredits(credits)} ${t('common.credits')}`)
+  if (pkg.request_count > 0) parts.push(t('business.requestsUnit', { count: pkg.request_count.toLocaleString() }))
+  if (pkg.model_scope && pkg.model_scope !== '*') parts.push(scopeDisplayName(pkg.model_scope))
+  if (pkg.valid_days) parts.push(t('business.daysUnit', { count: pkg.valid_days }))
+  return parts.join(' / ') || '-'
+}
+
+function orderStatusStyle(status: string): string {
+  if (status === 'granted') return 'bg-emerald-100 text-emerald-700'
+  if (status === 'paid') return 'bg-blue-100 text-blue-700'
+  if (status === 'cancelled' || status === 'expired') return 'bg-rose-100 text-rose-700'
+  return 'bg-amber-100 text-amber-700'
+}
+
+function translatedOption(prefix: string, value: string): string {
+  const key = `${prefix}.${value}`
+  const label = t(key)
+  return label === key ? value : label
+}
+
+function setFeedback(type: 'success' | 'error', message: string) {
+  feedback.value = { type, message }
+}
+
+function resetPackageForm() {
+  editingPackage.value = null
+  packageForm.name = ''
+  packageForm.description = ''
+  packageForm.package_type = 'mixed'
+  packageForm.price_amount = ''
+  packageForm.price_currency = 'USD'
+  packageForm.credit_amount = ''
+  packageForm.request_count = ''
+  packageForm.model_scope = '*'
+  packageForm.valid_days = ''
+  packageForm.is_active = true
+  packageForm.sort_order = ''
+}
+
+function openCreatePackageDialog() {
+  resetPackageForm()
+  modelSearchQuery.value = ''
+  isModelDropdownOpen.value = false
+  isPackageDialogOpen.value = true
+  fetchAvailableModels()
+}
+
+function openEditPackageDialog(pkg: CreditPackage) {
+  editingPackage.value = pkg
+  packageForm.name = pkg.name
+  packageForm.description = pkg.description || ''
+  packageForm.package_type = pkg.package_type
+  packageForm.price_amount = pkg.price_amount
+  packageForm.price_currency = pkg.price_currency || 'USD'
+  packageForm.credit_amount = pkg.credit_amount
+  packageForm.request_count = String(pkg.request_count || 0)
+  packageForm.model_scope = pkg.model_scope || '*'
+  packageForm.valid_days = pkg.valid_days ? String(pkg.valid_days) : ''
+  packageForm.is_active = pkg.is_active
+  packageForm.sort_order = String(pkg.sort_order || 0)
+  modelSearchQuery.value = ''
+  isModelDropdownOpen.value = false
+  isPackageDialogOpen.value = true
+  fetchAvailableModels()
+}
+
+function toText(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value)
+}
+
+function buildPackagePayload(): CreditPackagePayload {
+  const requestCountText = toText(packageForm.request_count).trim()
+  const validDaysText = toText(packageForm.valid_days).trim()
+  const sortOrderText = toText(packageForm.sort_order).trim()
+  const requestCount = requestCountText ? Number(requestCountText) : 0
+  const validDays = validDaysText ? Number(validDaysText) : null
+  const sortOrder = sortOrderText ? Number(sortOrderText) : 0
+  const modelScope = toText(packageForm.model_scope).trim() || '*'
+  return {
+    name: toText(packageForm.name).trim(),
+    description: toText(packageForm.description).trim(),
+    package_type: packageForm.package_type,
+    price_amount: toText(packageForm.price_amount).trim() || '0',
+    price_currency: toText(packageForm.price_currency).trim() || 'USD',
+    credit_amount: toText(packageForm.credit_amount).trim() || '0',
+    request_count: Number.isFinite(requestCount) ? Math.trunc(requestCount) : 0,
+    model_scope: modelScope,
+    valid_days: validDays !== null && Number.isFinite(validDays) ? Math.trunc(validDays) : null,
+    is_active: packageForm.is_active,
+    sort_order: Number.isFinite(sortOrder) ? Math.trunc(sortOrder) : 0,
+  }
+}
+
+function packageToPayload(pkg: CreditPackage): CreditPackagePayload {
+  return {
+    name: pkg.name,
+    description: pkg.description || '',
+    package_type: pkg.package_type,
+    price_amount: pkg.price_amount,
+    price_currency: pkg.price_currency,
+    credit_amount: pkg.credit_amount,
+    request_count: pkg.request_count,
+    model_scope: pkg.model_scope,
+    valid_days: pkg.valid_days,
+    is_active: pkg.is_active,
+    sort_order: pkg.sort_order,
+  }
 }
 
 function shortBucket(bucket: string): string {
@@ -245,6 +500,18 @@ const businessChartOptions = computed<ChartOptions<'line'>>(() => ({
   },
 }))
 
+const filteredRechargeOrders = computed(() => {
+  const query = orderSearch.value.trim().toLowerCase()
+  if (!query) return rechargeOrders.value
+  return rechargeOrders.value.filter(order => [
+    order.order_no,
+    order.username || '',
+    order.user_id,
+    order.package_name,
+    order.payment_trade_no || '',
+  ].some(value => value.toLowerCase().includes(query)))
+})
+
 async function fetchBusiness() {
   isLoading.value = true
   try {
@@ -258,6 +525,139 @@ async function fetchBusiness() {
     await fetchDetails()
   } finally {
     isLoading.value = false
+  }
+}
+
+async function fetchBillingManagement() {
+  isBillingLoading.value = true
+  try {
+    const [packagesResult, ordersResult] = await Promise.all([
+      listAdminCreditPackages(connection.value),
+      listAdminRechargeOrders(connection.value, {
+        status: orderStatusFilter.value === 'all' ? undefined : orderStatusFilter.value,
+        user_id: orderUserFilter.value.trim() || undefined,
+        limit: 50,
+      }),
+    ])
+    creditPackages.value = packagesResult
+    rechargeOrders.value = ordersResult
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isBillingLoading.value = false
+  }
+}
+
+async function submitPackageForm() {
+  if (!toText(packageForm.name).trim()) {
+    setFeedback('error', t('business.packageNameRequired'))
+    return
+  }
+  const requestCountText = toText(packageForm.request_count).trim()
+  const validDaysText = toText(packageForm.valid_days).trim()
+  const sortOrderText = toText(packageForm.sort_order).trim()
+  const requestCount = requestCountText ? Number(requestCountText) : 0
+  const validDays = validDaysText ? Number(validDaysText) : null
+  const sortOrder = sortOrderText ? Number(sortOrderText) : 0
+  if (
+    !Number.isFinite(Number(toText(packageForm.price_amount).trim() || 0)) ||
+    !Number.isFinite(Number(toText(packageForm.credit_amount).trim() || 0)) ||
+    !Number.isFinite(requestCount) ||
+    (validDays !== null && !Number.isFinite(validDays)) ||
+    !Number.isFinite(sortOrder)
+  ) {
+    setFeedback('error', t('business.packageNumberInvalid'))
+    return
+  }
+
+  isSubmittingPackage.value = true
+  feedback.value = null
+  try {
+    const payload = buildPackagePayload()
+    if (editingPackage.value) {
+      const updated = await updateAdminCreditPackage(connection.value, editingPackage.value.id, payload)
+      creditPackages.value = creditPackages.value.map(item => (item.id === updated.id ? updated : item))
+      setFeedback('success', t('business.packageUpdated', { name: updated.name }))
+    } else {
+      const created = await createAdminCreditPackage(connection.value, payload)
+      creditPackages.value = [created, ...creditPackages.value]
+      setFeedback('success', t('business.packageCreated', { name: created.name }))
+    }
+    isPackageDialogOpen.value = false
+    resetPackageForm()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isSubmittingPackage.value = false
+  }
+}
+
+function openPackageStatusConfirm(pkg: CreditPackage) {
+  packageStatusTarget.value = pkg
+}
+
+async function togglePackageStatus() {
+  const pkg = packageStatusTarget.value
+  if (!pkg) return
+  orderActionId.value = pkg.id
+  feedback.value = null
+  try {
+    const updated = await updateAdminCreditPackage(connection.value, pkg.id, {
+      ...packageToPayload(pkg),
+      is_active: !pkg.is_active,
+    })
+    creditPackages.value = creditPackages.value.map(item => (item.id === updated.id ? updated : item))
+    setFeedback('success', t('business.packageStatusUpdated', {
+      name: updated.name,
+      status: updated.is_active ? t('common.enabled') : t('common.disabled'),
+    }))
+    packageStatusTarget.value = null
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
+  }
+}
+
+async function handleMarkPaid(order: RechargeOrder) {
+  orderActionId.value = order.id
+  feedback.value = null
+  try {
+    const updated = await markRechargeOrderPaid(connection.value, order.id)
+    rechargeOrders.value = rechargeOrders.value.map(item => (item.id === updated.id ? updated : item))
+    setFeedback('success', t('business.orderMarkedPaid', { order: updated.order_no }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
+  }
+}
+
+async function handleGrantOrder(order: RechargeOrder) {
+  orderActionId.value = order.id
+  feedback.value = null
+  try {
+    const updated = await grantRechargeOrder(connection.value, order.id)
+    rechargeOrders.value = rechargeOrders.value.map(item => (item.id === updated.id ? updated : item))
+    setFeedback('success', t('business.orderGranted', { order: updated.order_no }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
+  }
+}
+
+async function handleCancelOrder(order: RechargeOrder) {
+  orderActionId.value = order.id
+  feedback.value = null
+  try {
+    const updated = await cancelRechargeOrder(connection.value, order.id)
+    rechargeOrders.value = rechargeOrders.value.map(item => (item.id === updated.id ? updated : item))
+    setFeedback('success', t('business.orderCancelled', { order: updated.order_no }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
   }
 }
 
@@ -301,7 +701,23 @@ function changeGroup(value: BusinessGroupBy) {
   fetchBusiness()
 }
 
-onMounted(fetchBusiness)
+function refreshAll() {
+  feedback.value = null
+  fetchBusiness()
+  fetchBillingManagement()
+}
+
+function handleOutsideClick(event: MouseEvent) {
+  const target = event.target as HTMLElement
+  const dropdownEl = document.querySelector('.model-scope-dropdown')
+  if (isModelDropdownOpen.value && dropdownEl && !dropdownEl.contains(target)) {
+    isModelDropdownOpen.value = false
+  }
+}
+
+onMounted(refreshAll)
+onMounted(() => document.addEventListener('click', handleOutsideClick))
+onBeforeUnmount(() => document.removeEventListener('click', handleOutsideClick))
 </script>
 
 <template>
@@ -322,7 +738,7 @@ onMounted(fetchBusiness)
             {{ item }}
           </button>
         </div>
-        <Button variant="outline" size="sm" class="border-slate-200 bg-white" :disabled="isLoading" @click="fetchBusiness">
+        <Button variant="outline" size="sm" class="border-slate-200 bg-white" :disabled="isLoading || isBillingLoading" @click="refreshAll">
           <RefreshCw class="mr-2 size-3.5" />
           {{ t('business.refresh') }}
         </Button>
@@ -331,6 +747,20 @@ onMounted(fetchBusiness)
 
     <div v-if="isLoading && !summary" class="flex items-center justify-center py-20">
       <LoaderCircle class="size-6 animate-spin text-slate-300" />
+    </div>
+
+    <div
+      v-if="feedback"
+      :class="[
+        'flex items-start gap-3 rounded-lg border px-4 py-3 text-sm',
+        feedback.type === 'success'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          : 'border-rose-200 bg-rose-50 text-rose-800',
+      ]"
+    >
+      <CheckCircle2 v-if="feedback.type === 'success'" class="mt-0.5 size-4 shrink-0" />
+      <AlertTriangle v-else class="mt-0.5 size-4 shrink-0" />
+      <span>{{ feedback.message }}</span>
     </div>
 
     <template v-if="summary">
@@ -382,7 +812,193 @@ onMounted(fetchBusiness)
           </div>
         </CardContent>
       </Card>
+    </template>
 
+    <div class="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)]">
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <CardTitle class="flex items-center gap-2 text-base font-medium">
+                <WalletCards class="size-4" />
+                {{ t('business.creditPackages') }}
+              </CardTitle>
+              <Button size="sm" @click="openCreatePackageDialog">
+                <Plus class="mr-2 size-4" />
+                {{ t('business.newPackage') }}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div class="w-full overflow-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{{ t('common.name') }}</TableHead>
+                    <TableHead>{{ t('business.price') }}</TableHead>
+                    <TableHead>{{ t('business.benefits') }}</TableHead>
+                    <TableHead>{{ t('common.status') }}</TableHead>
+                    <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="pkg in creditPackages" :key="pkg.id">
+                    <TableCell>
+                      <div class="font-medium text-slate-900">{{ pkg.name }}</div>
+                      <div v-if="pkg.description" class="mt-1 max-w-[220px] truncate text-xs text-slate-500">{{ pkg.description }}</div>
+                    </TableCell>
+                    <TableCell class="font-mono text-sm">{{ formatMoney(pkg.price_amount, pkg.price_currency) }}</TableCell>
+                    <TableCell class="min-w-[190px] text-xs text-slate-500">{{ packageBenefits(pkg) }}</TableCell>
+                    <TableCell>
+                      <button
+                        :class="[
+                          'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors',
+                          pkg.is_active
+                            ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
+                        ]"
+                        :disabled="orderActionId === pkg.id"
+                        @click="openPackageStatusConfirm(pkg)"
+                      >
+                        <span :class="['size-1.5 rounded-full', pkg.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
+                        {{ pkg.is_active ? t('common.active') : t('common.disabled') }}
+                      </button>
+                    </TableCell>
+                    <TableCell class="text-right">
+                      <Button variant="secondary" size="sm" @click="openEditPackageDialog(pkg)">
+                        <PencilLine class="mr-2 size-4" />
+                        {{ t('common.edit') }}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                  <TableRow v-if="!creditPackages.length">
+                    <TableCell colspan="5" class="py-12 text-center text-sm text-slate-500">
+                      {{ isBillingLoading ? t('business.loadingPackages') : t('business.noCreditPackages') }}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <CardTitle class="flex items-center gap-2 text-base font-medium">
+                <ReceiptText class="size-4" />
+                {{ t('business.rechargeOrders') }}
+              </CardTitle>
+              <div class="flex flex-wrap items-center gap-2">
+                <Input
+                  v-model="orderUserFilter"
+                  class="h-9 w-[180px]"
+                  :placeholder="t('business.filterUserId')"
+                  @keyup.enter="fetchBillingManagement"
+                />
+                <Input
+                  v-model="orderSearch"
+                  class="h-9 w-[220px]"
+                  :placeholder="t('business.searchOrders')"
+                />
+                <Select v-model="orderStatusFilter" @update:model-value="fetchBillingManagement">
+                  <SelectTrigger class="h-9 w-[150px]">
+                    <SelectValue :placeholder="t('common.status')" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{{ t('common.all') }}</SelectItem>
+                    <SelectItem value="pending">{{ t('business.orderStatus.pending') }}</SelectItem>
+                    <SelectItem value="paid">{{ t('business.orderStatus.paid') }}</SelectItem>
+                    <SelectItem value="granted">{{ t('business.orderStatus.granted') }}</SelectItem>
+                    <SelectItem value="cancelled">{{ t('business.orderStatus.cancelled') }}</SelectItem>
+                    <SelectItem value="expired">{{ t('business.orderStatus.expired') }}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button variant="outline" size="sm" :disabled="isBillingLoading" @click="fetchBillingManagement">
+                  <RefreshCw class="mr-2 size-3.5" />
+                  {{ t('business.reload') }}
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div class="w-full overflow-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{{ t('business.order') }}</TableHead>
+                    <TableHead>{{ t('common.user') }}</TableHead>
+                    <TableHead>{{ t('business.package') }}</TableHead>
+                    <TableHead>{{ t('business.amount') }}</TableHead>
+                    <TableHead>{{ t('common.status') }}</TableHead>
+                    <TableHead>{{ t('common.createdAt') }}</TableHead>
+                    <TableHead>{{ t('business.expiresAt') }}</TableHead>
+                    <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="order in filteredRechargeOrders" :key="order.id">
+                    <TableCell class="font-mono text-xs">{{ order.order_no }}</TableCell>
+                    <TableCell>
+                      <div class="text-sm font-medium">{{ order.username || order.user_id }}</div>
+                      <div v-if="order.payment_trade_no" class="mt-1 font-mono text-[11px] text-slate-500">{{ order.payment_trade_no }}</div>
+                    </TableCell>
+                    <TableCell>
+                      <div class="text-sm font-medium">{{ order.package_name }}</div>
+                      <div class="text-xs text-slate-500">{{ packageBenefits(order) }}</div>
+                    </TableCell>
+                    <TableCell class="font-mono text-sm">{{ formatMoney(order.price_amount, order.price_currency) }}</TableCell>
+                    <TableCell>
+                      <span :class="['inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', orderStatusStyle(order.status)]">
+                        {{ translatedOption('business.orderStatus', order.status) }}
+                      </span>
+                    </TableCell>
+                    <TableCell class="whitespace-nowrap text-xs text-slate-500">{{ formatTime(order.created_at) }}</TableCell>
+                    <TableCell class="whitespace-nowrap text-xs text-slate-500">{{ formatTime(order.expires_at) }}</TableCell>
+                    <TableCell class="text-right">
+                      <div class="flex justify-end gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          :disabled="order.status !== 'pending' || orderActionId === order.id"
+                          @click="handleMarkPaid(order)"
+                        >
+                          <CheckCircle2 class="mr-2 size-4" />
+                          {{ t('business.markPaid') }}
+                        </Button>
+                        <Button
+                          size="sm"
+                          :disabled="order.status !== 'paid' || orderActionId === order.id"
+                          @click="handleGrantOrder(order)"
+                        >
+                          <Send class="mr-2 size-4" />
+                          {{ t('business.grantCredits') }}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          class="text-destructive hover:text-destructive"
+                          :disabled="order.status !== 'pending' || orderActionId === order.id"
+                          @click="handleCancelOrder(order)"
+                        >
+                          <CircleX class="mr-2 size-4" />
+                          {{ t('business.cancelOrder') }}
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  <TableRow v-if="!filteredRechargeOrders.length">
+                    <TableCell colspan="8" class="py-12 text-center text-sm text-slate-500">
+                      {{ isBillingLoading ? t('business.loadingOrders') : t('business.noRechargeOrders') }}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+    </div>
+
+    <template v-if="summary">
       <div class="grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(360px,1fr)]">
         <Card class="border-border/60 shadow-sm">
           <CardHeader class="space-y-4">
@@ -459,5 +1075,154 @@ onMounted(fetchBusiness)
         </Card>
       </div>
     </template>
+
+    <Dialog v-model:open="isPackageDialogOpen">
+      <DialogContent class="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{{ editingPackage ? t('business.editPackage') : t('business.newCreditPackage') }}</DialogTitle>
+          <DialogDescription>
+            {{ t('business.packageDialogDescription') }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="grid gap-4 py-2">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label for="package-name">{{ t('common.name') }}</Label>
+              <Input id="package-name" v-model="packageForm.name" :placeholder="t('business.packageNamePlaceholder')" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('common.type') }}</Label>
+              <Select v-model="packageForm.package_type">
+                <SelectTrigger>
+                  <SelectValue :placeholder="t('business.packageType')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="credit">{{ t('business.packageTypes.credit') }}</SelectItem>
+                  <SelectItem value="request_quota">{{ t('business.packageTypes.request_quota') }}</SelectItem>
+                  <SelectItem value="mixed">{{ t('business.packageTypes.mixed') }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="package-description">{{ t('business.packageDescription') }}</Label>
+            <Textarea id="package-description" v-model="packageForm.description" rows="3" :placeholder="t('business.packageDescriptionPlaceholder')" />
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-3">
+            <div class="space-y-2">
+              <Label for="package-price">{{ t('business.price') }}</Label>
+              <Input id="package-price" v-model="packageForm.price_amount" type="number" min="0" step="0.01" placeholder="9.99" />
+            </div>
+            <div class="space-y-2">
+              <Label for="package-currency">{{ t('business.currency') }}</Label>
+              <Input id="package-currency" v-model="packageForm.price_currency" placeholder="USD" />
+            </div>
+            <div class="space-y-2">
+              <Label for="package-sort">{{ t('business.sortOrder') }}</Label>
+              <Input id="package-sort" v-model="packageForm.sort_order" type="number" step="1" placeholder="0" />
+            </div>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label for="package-credits">{{ t('business.creditAmount') }}</Label>
+              <Input id="package-credits" v-model="packageForm.credit_amount" type="number" min="0" step="0.0001" placeholder="100" />
+            </div>
+            <div class="space-y-2">
+              <Label for="package-requests">{{ t('business.requestQuota') }}</Label>
+              <Input id="package-requests" v-model="packageForm.request_count" type="number" min="0" step="1" placeholder="1000" />
+            </div>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label>{{ t('business.modelScope') }}</Label>
+              <div class="relative">
+                <button
+                  type="button"
+                  class="flex h-9 w-full items-center justify-between rounded-md border border-slate-200 bg-white px-3 py-2 text-sm ring-offset-white focus:outline-none focus:ring-2 focus:ring-slate-950 focus:ring-offset-2"
+                  @click="isModelDropdownOpen = !isModelDropdownOpen"
+                >
+                  <span class="truncate">{{ scopeDisplayName(packageForm.model_scope) }}</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ml-2 shrink-0 opacity-50"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div v-if="isModelDropdownOpen" class="model-scope-dropdown absolute left-0 top-full z-50 mt-1 w-full min-w-[280px] rounded-md border border-slate-200 bg-white p-0 shadow-lg" @click.stop>
+                  <div class="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+                    <Input v-model="modelSearchQuery" class="h-7 text-xs" :placeholder="t('business.searchModels')" />
+                    <button
+                      type="button"
+                      :class="[
+                        'shrink-0 rounded px-2 py-1 text-xs font-medium transition-colors',
+                        isAllModelsSelected ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ]"
+                      @click="toggleAllModels"
+                    >
+                      {{ isAllModelsSelected ? t('business.deselectAll') : t('business.selectAll') }}
+                    </button>
+                  </div>
+                  <div class="max-h-[240px] overflow-y-auto p-1">
+                    <label
+                      v-for="model in filteredModels"
+                      :key="model.model_id"
+                      class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        :checked="selectedModelIds.has(model.model_id)"
+                        class="size-3.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                        @change="toggleModel(model.model_id)"
+                      />
+                      <span class="font-mono text-xs text-slate-700">{{ model.model_id }}</span>
+                      <span v-if="model.display_name && model.display_name !== model.model_id" class="text-xs text-slate-400">{{ model.display_name }}</span>
+                    </label>
+                    <div v-if="!filteredModels.length" class="px-2 py-3 text-center text-xs text-slate-400">
+                      {{ modelSearchQuery ? t('business.noMatchingModels') : t('business.noModelsAvailable') }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label for="package-valid-days">{{ t('business.validDays') }}</Label>
+              <Input id="package-valid-days" v-model="packageForm.valid_days" type="number" min="1" step="1" :placeholder="t('business.validDaysPlaceholder')" />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            :class="[
+              'inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
+              packageForm.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600',
+            ]"
+            @click="packageForm.is_active = !packageForm.is_active"
+          >
+            <span :class="['size-1.5 rounded-full', packageForm.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
+            {{ packageForm.is_active ? t('business.activeOnStorefront') : t('business.hiddenFromStorefront') }}
+          </button>
+        </div>
+
+        <DialogFooter>
+          <Button variant="secondary" @click="isPackageDialogOpen = false">{{ t('common.cancel') }}</Button>
+          <Button :disabled="isSubmittingPackage" @click="submitPackageForm">
+            <LoaderCircle v-if="isSubmittingPackage" class="mr-2 size-4 animate-spin" />
+            {{ editingPackage ? t('common.saveChanges') : t('business.createPackage') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <ConfirmDialog
+      :open="!!packageStatusTarget"
+      :title="t('business.togglePackageTitle')"
+      :description="t('business.togglePackageDescription', { name: packageStatusTarget?.name, action: packageStatusTarget?.is_active ? t('common.disable') : t('common.enable') })"
+      :confirm-label="packageStatusTarget?.is_active ? t('common.disable') : t('common.enable')"
+      :cancel-label="t('common.cancel')"
+      :loading="!!packageStatusTarget && orderActionId === packageStatusTarget.id"
+      @confirm="togglePackageStatus"
+      @cancel="packageStatusTarget = null"
+    />
   </div>
 </template>

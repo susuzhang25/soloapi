@@ -819,6 +819,8 @@ def _check_balance(api_key: ApiKey | None, model: str = "") -> JsonResponse | No
             today_cost = RequestLog.objects.filter(
                 api_key_id=api_key_id,
                 created_at__gte=today_start,
+                status_code__gte=200,
+                status_code__lt=400,
             ).aggregate(total=Sum("total_cost_usd"))["total"] or Decimal("0")
             if today_cost >= key_limits.daily_limit_usd:
                 return JsonResponse(
@@ -880,7 +882,9 @@ def _estimate_input_tokens(body: dict) -> int:
     text = "\n".join(part for part in text_parts if part)
     if not text:
         text = json.dumps(body, ensure_ascii=False, default=str)
-    return max(1, (len(text) + 3) // 4)
+    cjk_count = sum(1 for char in text if "\u4e00" <= char <= "\u9fff")
+    non_cjk_count = max(len(text) - cjk_count, 0)
+    return max(1, cjk_count + (non_cjk_count + 3) // 4)
 
 
 def _check_estimated_input_cost(

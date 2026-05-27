@@ -3,13 +3,13 @@
 import gzip
 import io
 import time
+import uuid
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core import management
-from django.db import transaction as db_transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek, TruncYear
 from django.http import FileResponse, StreamingHttpResponse
@@ -72,7 +72,6 @@ from gateway.models import (
     User,
     UserRequestQuota,
 )
-from gateway.services.account_state import AccountStateService
 from gateway.services.cost import CostService
 from gateway.services.credit import CreditLedgerService, PackageGrantService
 from gateway.services.gateway_config import GatewayConfigService
@@ -169,30 +168,63 @@ def _recharge_order_to_dict(order: CreditRechargeOrder) -> dict:
     }
 
 
+def _validate_credit_package_payload(payload: CreditPackageIn) -> dict:
+    package_type = payload.package_type
+    if package_type not in {"credit", "request_quota", "mixed"}:
+        raise ValueError("Invalid package_type")
+
+    try:
+        price_amount = Decimal(payload.price_amount)
+        credit_amount = Decimal(payload.credit_amount)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("Invalid decimal amount") from exc
+    if price_amount < 0:
+        raise ValueError("price_amount must be non-negative")
+    if credit_amount < 0:
+        raise ValueError("credit_amount must be non-negative")
+    if payload.request_count < 0:
+        raise ValueError("request_count must be non-negative")
+    if payload.valid_days is not None and payload.valid_days <= 0:
+        raise ValueError("valid_days must be positive")
+    if package_type == "credit" and credit_amount <= 0:
+        raise ValueError("credit package requires credit_amount")
+    if package_type == "request_quota" and payload.request_count <= 0:
+        raise ValueError("request_quota package requires request_count")
+    if package_type == "mixed" and credit_amount <= 0 and payload.request_count <= 0:
+        raise ValueError("mixed package requires credit_amount or request_count")
+
+    model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else "*"
+    return {
+        "package_type": package_type,
+        "price_amount": price_amount,
+        "credit_amount": credit_amount,
+        "model_scope": model_scope,
+    }
+
+
 @api.get("/admin/credit-packages", response=list[CreditPackageOut], tags=["Admin"])
 @_require_admin
-def list_credit_packages(request):
+def list_credit_packages(request, limit: int = 100, offset: int = 0):
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
     packages = CreditPackage.objects.all().order_by("sort_order", "price_amount", "created_at")
-    return [_credit_package_to_dict(package) for package in packages]
+    return [_credit_package_to_dict(package) for package in packages[offset : offset + limit]]
 
 
 @api.post("/admin/credit-packages", response=CreditPackageOut, tags=["Admin"])
 @_require_admin
 def create_credit_package(request, payload: CreditPackageIn):
     try:
-        package_type = payload.package_type
-        if package_type not in {"credit", "request_quota", "mixed"}:
-            raise ValueError("Invalid package_type")
-        model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else ""
+        values = _validate_credit_package_payload(payload)
         package = CreditPackage.objects.create(
             name=payload.name,
             description=payload.description,
-            package_type=package_type,
-            price_amount=Decimal(payload.price_amount),
+            package_type=values["package_type"],
+            price_amount=values["price_amount"],
             price_currency=payload.price_currency,
-            credit_amount=Decimal(payload.credit_amount),
+            credit_amount=values["credit_amount"],
             request_count=payload.request_count,
-            model_scope=model_scope or "*",
+            model_scope=values["model_scope"],
             valid_days=payload.valid_days,
             is_active=payload.is_active,
             sort_order=payload.sort_order,
@@ -209,16 +241,29 @@ def update_credit_package(request, package_id: str, payload: CreditPackageIn):
     if not package:
         raise HttpError(404, "Package not found")
     try:
-        if payload.package_type not in {"credit", "request_quota", "mixed"}:
-            raise ValueError("Invalid package_type")
+        values = _validate_credit_package_payload(payload)
+        has_pending_orders = CreditRechargeOrder.objects.filter(package=package, status="pending").exists()
+        immutable_fields_changed = any(
+            [
+                package.package_type != values["package_type"],
+                package.price_amount != values["price_amount"],
+                package.price_currency != payload.price_currency,
+                package.credit_amount != values["credit_amount"],
+                package.request_count != payload.request_count,
+                package.model_scope != values["model_scope"],
+                package.valid_days != payload.valid_days,
+            ]
+        )
+        if has_pending_orders and immutable_fields_changed:
+            raise ValueError("Package has pending orders; disable it or wait for orders to finish before changing price or benefits")
         package.name = payload.name
         package.description = payload.description
-        package.package_type = payload.package_type
-        package.price_amount = Decimal(payload.price_amount)
+        package.package_type = values["package_type"]
+        package.price_amount = values["price_amount"]
         package.price_currency = payload.price_currency
-        package.credit_amount = Decimal(payload.credit_amount)
+        package.credit_amount = values["credit_amount"]
         package.request_count = payload.request_count
-        package.model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else "*"
+        package.model_scope = values["model_scope"]
         package.valid_days = payload.valid_days
         package.is_active = payload.is_active
         package.sort_order = payload.sort_order
@@ -228,9 +273,23 @@ def update_credit_package(request, package_id: str, payload: CreditPackageIn):
     return _credit_package_to_dict(package)
 
 
+@api.delete("/admin/credit-packages/{package_id}", tags=["Admin"])
+@_require_admin
+def delete_credit_package(request, package_id: str):
+    package = CreditPackage.objects.filter(pk=package_id).first()
+    if not package:
+        raise HttpError(404, "Package not found")
+    if CreditRechargeOrder.objects.filter(package=package).exists():
+        raise HttpError(400, "Package has recharge orders and cannot be deleted; disable it instead")
+    package.delete()
+    return {"detail": "Package deleted"}
+
+
 @api.get("/admin/recharge-orders", response=list[RechargeOrderOut], tags=["Admin"])
 @_require_admin
 def list_recharge_orders(request, status: str = "", user_id: str = "", limit: int = 100):
+    limit = min(limit, 500)
+    PackageGrantService.expire_pending_orders(user_id=user_id or None)
     orders = CreditRechargeOrder.objects.select_related("user", "package").order_by("-created_at")
     if status:
         orders = orders.filter(status=status)
@@ -260,6 +319,18 @@ def mark_recharge_order_paid(request, order_id: str, payload: RechargeOrderMarkP
 def grant_recharge_order(request, order_id: str):
     try:
         order = PackageGrantService.grant_order(order_id=order_id, operator=request.api_user)
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _recharge_order_to_dict(CreditRechargeOrder.objects.select_related("user", "package").get(pk=order.pk))
+
+
+@api.post("/admin/recharge-orders/{order_id}/cancel", response=RechargeOrderOut, tags=["Admin"])
+@_require_admin
+def cancel_recharge_order(request, order_id: str):
+    try:
+        order = PackageGrantService.cancel_order(order_id=order_id, operator=request.api_user)
     except CreditRechargeOrder.DoesNotExist:
         raise HttpError(404, "Order not found")
     except ValueError as exc:
@@ -542,9 +613,11 @@ def business_revenue_records(
 
 @api.get("/admin/providers", response=list[ProviderOut], tags=["Admin"])
 @_require_admin
-def list_providers(request):
+def list_providers(request, limit: int = 500, offset: int = 0):
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
     providers = Provider.objects.all().order_by("sort_index", "name")
-    return [_provider_to_dict(p) for p in providers]
+    return [_provider_to_dict(p) for p in providers[offset : offset + limit]]
 
 
 @api.post("/admin/providers", tags=["Admin"])
@@ -888,8 +961,10 @@ def reset_circuit_breakers(request):
 
 @api.get("/admin/users", response=list[UserOut], tags=["Admin"])
 @_require_admin
-def list_users(request):
-    return [_user_to_dict(u) for u in User.objects.all()]
+def list_users(request, limit: int = 500, offset: int = 0):
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+    return [_user_to_dict(u) for u in User.objects.all()[offset : offset + limit]]
 
 
 @api.post("/admin/users", response=UserOut, tags=["Admin"])
@@ -953,28 +1028,21 @@ def adjust_balance(request, user_id: str, payload: BalanceIn):
     except User.DoesNotExist:
         raise HttpError(404, "用户不存在")
 
-    amount = Decimal(payload.amount)
-    description = payload.description or f"Admin credit adjustment: {amount}"
-
-    with db_transaction.atomic():
-        locked_user = User.objects.select_for_update().get(pk=user.pk)
-        balance_before = locked_user.balance
-        balance_after = balance_before + amount
-        if balance_after < 0:
-            raise HttpError(400, "积分余额不能为负数")
-        Transaction.objects.create(
-            user=locked_user,
-            type="admin_adjustment",
+    try:
+        amount = Decimal(payload.amount)
+        description = payload.description or f"Admin credit adjustment: {amount}"
+        change = CreditLedgerService.apply_balance_change(
+            user_id=str(user.pk),
             amount=amount,
-            balance_before=balance_before,
-            balance_after=balance_after,
+            tx_type="admin_adjustment",
             description=description,
             operator=request.api_user,
+            reference_type="admin_adjustment",
+            reference_id=payload.reference_id or str(uuid.uuid4()),
         )
-        locked_user.balance = balance_after
-        locked_user.save(update_fields=["balance", "updated_at"])
-        AccountStateService.set_balance(str(locked_user.pk), balance_after)
-    return {"balance": str(balance_after)}
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return {"balance": str(change.after)}
 
 
 @api.get("/admin/users/{user_id}/transactions", response=list[TransactionOut], tags=["Admin"])

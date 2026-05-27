@@ -1,4 +1,8 @@
-from decimal import ROUND_HALF_UP, ROUND_UP, Decimal
+import logging
+import time
+from decimal import ROUND_HALF_UP, Decimal
+
+logger = logging.getLogger(__name__)
 
 from gateway.models import ModelPricing
 from gateway.services.redis_client import safe_delete, safe_get_json, safe_set_json
@@ -6,8 +10,9 @@ from gateway.services.redis_client import safe_delete, safe_get_json, safe_set_j
 
 class CostService:
     REDIS_TTL_SECONDS = 300
+    LOCAL_TTL_SECONDS = 60
     NULL_SENTINEL_TTL_SECONDS = 60
-    _cache: dict[str, dict] = {}
+    _cache: dict[str, tuple[float, dict]] = {}
 
     @classmethod
     def _serialize_pricing(cls, p) -> dict:
@@ -32,8 +37,9 @@ class CostService:
     @classmethod
     def reload(cls):
         cls._cache.clear()
+        expires_at = time.monotonic() + cls.LOCAL_TTL_SECONDS
         for p in ModelPricing.objects.filter(is_active=True):
-            cls._cache[p.model_id.lower()] = cls._serialize_pricing(p)
+            cls._cache[p.model_id.lower()] = (expires_at, cls._serialize_pricing(p))
 
     @classmethod
     def invalidate(cls, model: str):
@@ -46,13 +52,16 @@ class CostService:
         model_lower = model.lower()
         cached = cls._cache.get(model_lower)
         if cached is not None:
-            return cached
+            expires_at, cached_data = cached
+            if expires_at > time.monotonic():
+                return cached_data
+            cls._cache.pop(model_lower, None)
 
         redis_data = safe_get_json(cls._redis_key(model_lower))
         if redis_data is not None:
             if not redis_data:
                 return {}
-            cls._cache[model_lower] = redis_data
+            cls._cache[model_lower] = (time.monotonic() + cls.LOCAL_TTL_SECONDS, redis_data)
             return redis_data
 
         try:
@@ -76,7 +85,7 @@ class CostService:
 
         if data:
             safe_set_json(cls._redis_key(model_lower), data, ex=cls.REDIS_TTL_SECONDS)
-        cls._cache[model_lower] = data
+        cls._cache[model_lower] = (time.monotonic() + cls.LOCAL_TTL_SECONDS, data)
         return data
 
     @classmethod
@@ -89,6 +98,9 @@ class CostService:
         cache_creation_tokens: int = 0,
         multiplier: Decimal = Decimal("1.0"),
     ) -> dict:
+        if multiplier <= 0:
+            logger.warning("Invalid cost multiplier %.4f for model %s, defaulting to 1.0", float(multiplier), model)
+            multiplier = Decimal("1.0")
         pricing = cls._get_pricing(model)
         input_cost = Decimal(str(pricing.get("input", 0))) * input_tokens / 1_000_000
         output_cost = Decimal(str(pricing.get("output", 0))) * output_tokens / 1_000_000
@@ -120,7 +132,7 @@ class CostService:
         credits = cost_usd * usd_cny_rate * cost_buffer * markup * credits_per_cny
         if cost_usd > 0 and credits < min_charge:
             credits = min_charge
-        return credits.quantize(Decimal("0.000001"), rounding=ROUND_UP)
+        return credits.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
 
     @classmethod
     def calculate_revenue_usd_from_credits(cls, model: str, credits: Decimal) -> Decimal:

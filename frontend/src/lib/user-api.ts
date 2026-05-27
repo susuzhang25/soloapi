@@ -183,6 +183,13 @@ export async function createMyRechargeOrder(
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function cancelMyRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
+  try {
+    const r = await rootClient(config).post<RechargeOrder>(`/api/user/recharge-orders/${orderId}/cancel`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export interface UserModelProvider {
   id: string
   name: string
@@ -247,6 +254,12 @@ export interface UserTransaction {
   id: string
   type: string
   amount: string
+  payment_amount: string
+  payment_currency: string
+  base_amount_usd: string
+  exchange_rate: string
+  payment_provider: string
+  payment_status: string
   balance_before: string
   balance_after: string
   description: string | null
@@ -284,9 +297,14 @@ export async function adjustBalance(
   userId: string,
   amount: string,
   description?: string,
+  referenceId?: string,
 ): Promise<{ balance: string }> {
   try {
-    const r = await apiClient(config).post<{ balance: string }>(`/admin/users/${userId}/balance`, { amount, description })
+    const r = await apiClient(config).post<{ balance: string }>(`/admin/users/${userId}/balance`, {
+      amount,
+      description,
+      reference_id: referenceId,
+    })
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
@@ -336,7 +354,7 @@ export async function grantAdminUserQuota(
 // ── User Dashboard ────────────────────────────────────────────────────────────
 
 export interface UserDashboardStats {
-  balance: number
+  balance: string
   active_api_keys: number
   today: {
     requests: number
@@ -416,6 +434,13 @@ export async function markRechargeOrderPaid(
 export async function grantRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
   try {
     const r = await apiClient(config).post<RechargeOrder>(`/admin/recharge-orders/${orderId}/grant`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function cancelRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
+  try {
+    const r = await apiClient(config).post<RechargeOrder>(`/admin/recharge-orders/${orderId}/cancel`)
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }

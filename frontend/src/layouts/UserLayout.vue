@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BookOpen, KeyRound, LogOut, ScrollText, User, Wallet, Zap } from 'lucide-vue-next'
+import { BarChart3, BookOpen, KeyRound, LogOut, ScrollText, User, Wallet, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -18,12 +18,13 @@ function handleLogout() {
   router.replace('/user/login')
 }
 
-const navItems = [
+const navItems: Array<{ labelKey: string; icon: typeof KeyRound; to: string; dividerBefore?: boolean }> = [
+  { labelKey: 'user.nav.dashboard', icon: BarChart3, to: '/user/dashboard' },
   { labelKey: 'user.nav.keys', icon: KeyRound, to: '/user/keys' },
   { labelKey: 'user.nav.models', icon: BookOpen, to: '/user/models' },
   { labelKey: 'user.nav.consumption', icon: ScrollText, to: '/user/request-logs' },
   { labelKey: 'user.nav.credits', icon: Wallet, to: '/user/credits' },
-  { labelKey: 'user.nav.account', icon: User, to: '/user/account' },
+  { labelKey: 'user.nav.account', icon: User, to: '/user/account', dividerBefore: true },
 ]
 </script>
 
@@ -37,29 +38,37 @@ const navItems = [
           <Zap class="size-3.5 text-white" />
         </div>
         <span class="text-sm font-bold tracking-tight text-slate-900">SoloAPI</span>
-        <span class="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">用户端</span>
+        <span class="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">{{ t('layout.userLabel') }}</span>
       </div>
 
       <!-- Nav -->
       <nav class="flex-1 space-y-0.5 px-3 pt-4">
-        <RouterLink
-          v-for="item in navItems"
-          :key="item.labelKey"
-          :to="item.to"
-          :class="cn(
-            'flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-all',
-            route.path === item.to
-              ? 'bg-slate-100 text-slate-900 font-medium'
-              : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
-          )"
-        >
-          <component :is="item.icon" class="size-[18px] shrink-0" />
-          <span>{{ t(item.labelKey) }}</span>
-        </RouterLink>
+        <template v-for="item in navItems" :key="item.labelKey">
+          <hr v-if="item.dividerBefore" class="mx-2 my-2 border-slate-200" />
+          <RouterLink
+            :to="item.to"
+            :class="cn(
+              'flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-all',
+              route.path === item.to
+                ? 'bg-slate-100 text-slate-900 font-medium'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
+            )"
+          >
+            <component :is="item.icon" class="size-[18px] shrink-0" />
+            <span>{{ t(item.labelKey) }}</span>
+          </RouterLink>
+        </template>
       </nav>
 
       <!-- Bottom -->
       <div class="space-y-1 border-t border-slate-200 px-3 py-3">
+        <RouterLink
+          to="/user/credits"
+          class="flex items-center justify-center gap-2 rounded-lg bg-violet-500 px-3 py-2 text-[13px] font-medium text-white transition-colors hover:bg-violet-600"
+        >
+          <Zap class="size-[16px] shrink-0" />
+          <span>{{ t('layout.recharge') }}</span>
+        </RouterLink>
         <LanguageSwitcher />
         <button
           class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600"

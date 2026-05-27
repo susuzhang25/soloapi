@@ -6,7 +6,7 @@ from gateway.services.redis_client import safe_delete, safe_get, safe_set
 
 
 class AccountStateService:
-    TTL_SECONDS = 3600
+    TTL_SECONDS = 120
 
     @classmethod
     def _key(cls, user_id: str) -> str:
@@ -35,10 +35,10 @@ class AccountStateService:
         return balance
 
     @classmethod
-    def set_balance(cls, user_id: str | None, balance: Decimal) -> None:
+    def set_balance(cls, user_id: str | None, balance: Decimal) -> bool:
         if not user_id:
-            return
-        safe_set(cls._key(user_id), str(balance), ex=cls.TTL_SECONDS)
+            return False
+        return safe_set(cls._key(user_id), str(balance), ex=cls.TTL_SECONDS)
 
     @classmethod
     def invalidate(cls, user_id: str | None) -> None:
