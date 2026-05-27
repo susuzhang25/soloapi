@@ -170,7 +170,7 @@ DATABASES = {
 
 AUTH_PASSWORD_VALIDATORS = []
 
-AUTH_USER_MODEL = "gateway.User"
+AUTH_USER_MODEL = "users.User"
 
 LANGUAGE_CODE = "zh-hans"
 TIME_ZONE = "Asia/Shanghai"

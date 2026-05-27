@@ -1,13 +1,5 @@
-"""Product catalog model pointers."""
+"""Product catalog models."""
 
-from gateway.models import ModelPricing as GatewayModelPricing
-
-
-class ModelPricing(GatewayModelPricing):
-    class Meta:
-        proxy = True
-        app_label = "products"
-        verbose_name = "model pricing"
-        verbose_name_plural = "model pricing"
+from gateway.models import ModelPricing
 
 __all__ = ["ModelPricing"]

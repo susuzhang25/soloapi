@@ -285,7 +285,7 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.SET_NULL,
                         related_name="api_keys",
-                        to=settings.AUTH_USER_MODEL,
+                        to="gateway.user",
                     ),
                 ),
                 (
@@ -404,7 +404,7 @@ class Migration(migrations.Migration):
                 (
                     "user",
                     models.ForeignKey(
-                        blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to=settings.AUTH_USER_MODEL
+                        blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to="gateway.user"
                     ),
                 ),
             ],
@@ -443,7 +443,7 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.SET_NULL,
                         related_name="operated_transactions",
-                        to=settings.AUTH_USER_MODEL,
+                        to="gateway.user",
                     ),
                 ),
                 (
@@ -451,7 +451,7 @@ class Migration(migrations.Migration):
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="transactions",
-                        to=settings.AUTH_USER_MODEL,
+                        to="gateway.user",
                     ),
                 ),
             ],

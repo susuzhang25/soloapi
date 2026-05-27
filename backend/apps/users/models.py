@@ -1,13 +1,5 @@
-"""Users domain model pointer."""
+"""Users domain models."""
 
-from gateway.models import User as GatewayUser
-
-
-class User(GatewayUser):
-    class Meta:
-        proxy = True
-        app_label = "users"
-        verbose_name = "user"
-        verbose_name_plural = "users"
+from gateway.models import User
 
 __all__ = ["User"]

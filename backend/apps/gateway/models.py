@@ -34,6 +34,7 @@ class User(AbstractUser):
     last_login_at = models.DateTimeField(null=True, blank=True, verbose_name="最后登录时间")
 
     class Meta:
+        app_label = "users"
         db_table = "users"
         ordering = ["-created_at"]
         verbose_name = "用户"
@@ -94,6 +95,7 @@ class Transaction(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
 
     class Meta:
+        app_label = "wallet"
         db_table = "transactions"
         ordering = ["-created_at"]
         indexes = [
@@ -348,6 +350,7 @@ class ModelPricing(models.Model):
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
     class Meta:
+        app_label = "products"
         db_table = "model_pricing"
         ordering = ["model_id"]
         verbose_name = "模型定价"
@@ -381,6 +384,7 @@ class UserRequestQuota(models.Model):
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
     class Meta:
+        app_label = "billing"
         db_table = "user_request_quotas"
         ordering = ["-created_at"]
         verbose_name = "用户请求配额"
@@ -427,6 +431,7 @@ class CreditPackage(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        app_label = "billing"
         db_table = "credit_packages"
         ordering = ["sort_order", "price_amount", "created_at"]
         indexes = [
@@ -481,6 +486,7 @@ class CreditRechargeOrder(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        app_label = "billing"
         db_table = "credit_recharge_orders"
         ordering = ["-created_at"]
         indexes = [

@@ -1,13 +1,5 @@
-"""Wallet domain model pointers."""
+"""Wallet domain models."""
 
-from gateway.models import Transaction as GatewayTransaction
-
-
-class Transaction(GatewayTransaction):
-    class Meta:
-        proxy = True
-        app_label = "wallet"
-        verbose_name = "transaction"
-        verbose_name_plural = "transactions"
+from gateway.models import Transaction
 
 __all__ = ["Transaction"]
