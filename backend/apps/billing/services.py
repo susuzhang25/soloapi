@@ -8,7 +8,8 @@ from django.db import IntegrityError, transaction as db_transaction
 from django.utils import timezone
 
 from apps.wallet.ledger import CreditLedgerService
-from gateway.models import CreditPackage, CreditRechargeOrder, User, UserRequestQuota
+from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
+from apps.users.models import User
 from gateway.services.quota import normalize_model_scope
 
 
@@ -177,4 +178,3 @@ class PackageGrantService:
             order.metadata = metadata
             order.save(update_fields=["status", "metadata", "updated_at"])
             return order
-

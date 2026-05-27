@@ -135,6 +135,30 @@ export async function getGatewaySettings(config: AdminConnectionConfig): Promise
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export interface PaymentSettings {
+  mbd_enabled: boolean
+  mbd_app_id: string
+  mbd_app_key: string
+  updated_at: string
+}
+
+export async function getPaymentSettings(config: AdminConnectionConfig): Promise<PaymentSettings> {
+  try {
+    const r = await apiClient(config).get<PaymentSettings>('/admin/payment-settings')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updatePaymentSettings(
+  config: AdminConnectionConfig,
+  data: Partial<PaymentSettings>,
+): Promise<PaymentSettings> {
+  try {
+    const r = await apiClient(config).put<PaymentSettings>('/admin/payment-settings', data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export async function updateGatewaySettings(
   config: AdminConnectionConfig,
   data: Partial<GatewaySettings>,

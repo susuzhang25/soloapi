@@ -18,9 +18,10 @@ from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
 
 from apps.billing.calculators import CostService
+from apps.billing.models import UserRequestQuota
 from apps.wallet.cache import AccountStateService
 from apps.wallet.ledger import CreditLedgerService
-from gateway.models import ApiKey, Provider, RequestLog, UserRequestQuota
+from gateway.models import ApiKey, Provider, RequestLog
 from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
 
 

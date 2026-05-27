@@ -8,8 +8,8 @@ from ninja.errors import HttpError
 
 from gateway.api import auth_api
 from gateway.api.deps import _store_token
-from gateway.api.schemas import AuthOut, LoginIn, RegisterAdminIn
-from gateway.models import User
+from apps.users.models import User
+from apps.users.schemas import AuthOut, LoginIn, RegisterAdminIn
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # AUTH ENDPOINTS

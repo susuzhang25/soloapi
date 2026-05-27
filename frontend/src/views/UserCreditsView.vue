@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
 import { CircleDollarSign, CircleX, LoaderCircle, PackageCheck, RefreshCw, ShoppingCart, TicketCheck, TrendingDown } from 'lucide-vue-next'
+import type { PayOrderResult } from '@/lib/user-api'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -14,7 +15,9 @@ import {
   getUserDashboard,
   listMyRechargeOrders,
   listMyRequestQuotas,
+  listPaymentMethods,
   listUserCreditPackages,
+  payMyRechargeOrder,
   type CreditPackage,
   type RechargeOrder,
   type UserDashboardStats,
@@ -34,6 +37,10 @@ const isOrdering = ref(false)
 const orderActionId = ref<string | null>(null)
 const orderPackageTarget = ref<CreditPackage | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+const payDialogOrder = ref<RechargeOrder | null>(null)
+const payDialogMethods = ref<string[]>([])
+const payDialogPayway = ref<string>('wx')
+const payDialogLoading = ref(false)
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -190,6 +197,60 @@ async function cancelOrder(order: RechargeOrder) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     orderActionId.value = null
+  }
+}
+
+async function openPayDialog(order: RechargeOrder) {
+  payDialogOrder.value = order
+  payDialogLoading.value = false
+  try {
+    const result = await listPaymentMethods(connection.value)
+    payDialogMethods.value = result.methods
+    payDialogPayway.value = result.methods.includes('wx') ? 'wx' : (result.methods[0] || 'wx')
+  } catch {
+    payDialogMethods.value = []
+  }
+}
+
+async function confirmPayOrder() {
+  if (!payDialogOrder.value) return
+  const orderId = payDialogOrder.value.id
+  payDialogLoading.value = true
+  feedback.value = null
+  try {
+    const result: PayOrderResult = await payMyRechargeOrder(
+      connection.value,
+      payDialogOrder.value.id,
+      payDialogPayway.value,
+    )
+    if (result.pay_url) {
+      window.open(result.pay_url, '_blank')
+    } else if (result.pay_html) {
+      const w = window.open('', '_blank')
+      if (w) {
+        w.document.write(result.pay_html)
+        w.document.close()
+      }
+    } else {
+      throw new Error(t('user.credits.noPaymentMethods'))
+    }
+    payDialogOrder.value = null
+    // Poll order status after a short delay
+    setTimeout(async () => {
+      try {
+        const updatedOrders = await listMyRechargeOrders(connection.value)
+        orders.value = updatedOrders
+        const updated = updatedOrders.find(o => o.id === orderId)
+        if (updated && updated.status === 'granted') {
+          setFeedback('success', t('user.credits.paymentSuccess'))
+          fetchDashboard()
+        }
+      } catch { /* ignore poll errors */ }
+    }, 5000)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    payDialogLoading.value = false
   }
 }
 
@@ -367,16 +428,28 @@ onMounted(refresh)
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.created_at) }}</TableCell>
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.expires_at) }}</TableCell>
                 <TableCell class="text-right">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="text-destructive hover:text-destructive"
-                    :disabled="order.status !== 'pending' || orderActionId === order.id"
-                    @click="cancelOrder(order)"
-                  >
-                    <CircleX class="mr-2 size-4" />
-                    {{ t('user.credits.cancelOrder') }}
-                  </Button>
+                  <div class="flex items-center justify-end gap-1">
+                    <Button
+                      v-if="order.status === 'pending'"
+                      variant="default"
+                      size="sm"
+                      class="bg-violet-600 hover:bg-violet-700 text-white"
+                      @click="openPayDialog(order)"
+                    >
+                      <ShoppingCart class="mr-1.5 size-3" />
+                      {{ t('user.credits.payNow') }}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="text-destructive hover:text-destructive"
+                      :disabled="order.status !== 'pending' || orderActionId === order.id"
+                      @click="cancelOrder(order)"
+                    >
+                      <CircleX class="mr-2 size-4" />
+                      {{ t('user.credits.cancelOrder') }}
+                    </Button>
+                  </div>
                 </TableCell>
               </TableRow>
               <TableRow v-if="!orders.length">
@@ -472,5 +545,34 @@ onMounted(refresh)
       @confirm="confirmCreateOrder"
       @cancel="orderPackageTarget = null"
     />
+
+    <!-- Pay Dialog -->
+    <ConfirmDialog
+      :open="!!payDialogOrder"
+      :title="t('user.credits.payDialogTitle')"
+      :description="t('user.credits.payDialogDescription', { order: payDialogOrder?.order_no || '', amount: payDialogOrder ? `${payDialogOrder.price_amount} ${payDialogOrder.price_currency}` : '' })"
+      :confirm-label="t('user.credits.payNow')"
+      :cancel-label="t('common.cancel')"
+      :loading="payDialogLoading"
+      :disabled="!payDialogMethods.length"
+      @confirm="confirmPayOrder"
+      @cancel="payDialogOrder = null"
+    >
+      <div v-if="payDialogMethods.length" class="flex gap-3 pb-2">
+        <Button
+          v-for="method in payDialogMethods"
+          :key="method"
+          :variant="payDialogPayway === method ? 'default' : 'outline'"
+          size="sm"
+          class="flex-1"
+          @click="payDialogPayway = method"
+        >
+          {{ method === 'wx' ? t('user.credits.payWechat') : method === 'alipay' ? t('user.credits.payAlipay') : method }}
+        </Button>
+      </div>
+      <p v-else-if="payDialogOrder" class="text-sm text-muted-foreground">
+        {{ t('user.credits.noPaymentMethods') }}
+      </p>
+    </ConfirmDialog>
   </div>
 </template>

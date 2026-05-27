@@ -1,23 +1,27 @@
 from __future__ import annotations
 
+from gateway.api.deps import _require_auth
+from ninja import Router
 from ninja.errors import HttpError
 
 from apps.billing.api_common import credit_package_to_dict, recharge_order_to_dict
+from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.schemas import CreditPackageOut, RechargeOrderCreateIn, RechargeOrderOut
 from apps.billing.services import PackageGrantService
-from gateway.api import api
-from gateway.api.deps import _require_auth
-from gateway.api.schemas import CreditPackageOut, RechargeOrderCreateIn, RechargeOrderOut
-from gateway.models import CreditPackage, CreditRechargeOrder
+from apps.payment.schemas import PayOrderIn
+from apps.payment.services import PaymentService
+
+router = Router(tags=["User"])
 
 
-@api.get("/user/credit-packages", response=list[CreditPackageOut], tags=["User"])
+@router.get("/user/credit-packages", response=list[CreditPackageOut])
 @_require_auth
 def list_user_credit_packages(request):
     packages = CreditPackage.objects.filter(is_active=True).order_by("sort_order", "price_amount", "created_at")
     return [credit_package_to_dict(package) for package in packages]
 
 
-@api.get("/user/recharge-orders", response=list[RechargeOrderOut], tags=["User"])
+@router.get("/user/recharge-orders", response=list[RechargeOrderOut])
 @_require_auth
 def list_my_recharge_orders(request, limit: int = 50):
     limit = min(limit, 200)
@@ -30,7 +34,7 @@ def list_my_recharge_orders(request, limit: int = 50):
     return [recharge_order_to_dict(order) for order in orders]
 
 
-@api.post("/user/recharge-orders", response=RechargeOrderOut, tags=["User"])
+@router.post("/user/recharge-orders", response=RechargeOrderOut)
 @_require_auth
 def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
     package = CreditPackage.objects.filter(pk=payload.package_id, is_active=True).first()
@@ -43,7 +47,30 @@ def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
     return recharge_order_to_dict(order)
 
 
-@api.post("/user/recharge-orders/{order_id}/cancel", response=RechargeOrderOut, tags=["User"])
+@router.post("/user/recharge-orders/{order_id}/pay")
+@_require_auth
+def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
+    try:
+        order = CreditRechargeOrder.objects.get(pk=order_id, user=request.api_user)
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    if order.status != "pending":
+        raise HttpError(400, "Order is not pending")
+    return_url = request.build_absolute_uri("/user/credits")
+    try:
+        result = PaymentService.create_checkout(order=order, payway=payload.payway, return_url=return_url)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return {"pay_url": result.pay_url, "pay_html": result.pay_html}
+
+
+@router.get("/user/payment/methods")
+@_require_auth
+def list_payment_methods(request):
+    return {"methods": PaymentService.available_methods()}
+
+
+@router.post("/user/recharge-orders/{order_id}/cancel", response=RechargeOrderOut)
 @_require_auth
 def cancel_my_recharge_order(request, order_id: str):
     try:
@@ -53,4 +80,3 @@ def cancel_my_recharge_order(request, order_id: str):
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     return recharge_order_to_dict(order)
-

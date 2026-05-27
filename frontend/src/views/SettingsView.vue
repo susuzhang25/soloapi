@@ -3,6 +3,7 @@ import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
   CheckCircle2,
+  CreditCard,
   Database,
   Download,
   LoaderCircle,
@@ -52,10 +53,13 @@ import {
   downloadCurrentDatabase,
   downloadBackup,
   getGatewaySettings,
+  getPaymentSettings,
   updateGatewaySettings,
+  updatePaymentSettings,
   type BackupStatus,
   type BackupRecord,
   type GatewaySettings,
+  type PaymentSettings,
 } from '@/lib/settings-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -63,7 +67,9 @@ const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 
 // ── Tab state ─────────────────────────────────────────────────────────────────
-const activeTab = ref<'backup' | 'gateway'>('backup')
+type SettingsTab = 'backup' | 'gateway' | 'payment'
+
+const activeTab = ref<SettingsTab>('backup')
 
 // ── Backup state ──────────────────────────────────────────────────────────────
 const status = ref<BackupStatus | null>(null)
@@ -296,7 +302,11 @@ async function saveGwSettings() {
   gwSaving.value = true
   feedback.value = null
   try {
-    const result = await updateGatewaySettings(connection.value, gwSettings.value)
+    const gatewayPayload = { ...gwSettings.value } as Partial<GatewaySettings> & Record<string, unknown>
+    delete gatewayPayload.mbd_enabled
+    delete gatewayPayload.mbd_app_id
+    delete gatewayPayload.mbd_app_key
+    const result = await updateGatewaySettings(connection.value, gatewayPayload)
     gwFieldsUpdated.value = result.fields_updated
     setFeedback('success', t('settings.gatewaySaved'))
     setTimeout(() => gwFieldsUpdated.value = [], 3000)
@@ -307,11 +317,45 @@ async function saveGwSettings() {
   }
 }
 
+// ── Payment settings state ───────────────────────────────────────────────────
+const paymentSettings = ref<PaymentSettings | null>(null)
+const paymentLoading = ref(false)
+const paymentSaving = ref(false)
+const showMbdKey = ref(false)
+
+async function fetchPaymentSettings() {
+  paymentLoading.value = true
+  try {
+    paymentSettings.value = await getPaymentSettings(connection.value)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    paymentLoading.value = false
+  }
+}
+
+async function savePaymentSettings() {
+  if (!paymentSettings.value) return
+  paymentSaving.value = true
+  feedback.value = null
+  try {
+    paymentSettings.value = await updatePaymentSettings(connection.value, paymentSettings.value)
+    setFeedback('success', t('settings.paymentSaved'))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    paymentSaving.value = false
+  }
+}
+
 // Load gateway settings when tab is activated
-function onTabChange(tab: 'backup' | 'gateway') {
+function onTabChange(tab: SettingsTab) {
   activeTab.value = tab
   if (tab === 'gateway' && !gwSettings.value) {
     fetchGwSettings()
+  }
+  if (tab === 'payment' && !paymentSettings.value) {
+    fetchPaymentSettings()
   }
 }
 </script>
@@ -324,7 +368,7 @@ function onTabChange(tab: 'backup' | 'gateway') {
     </div>
 
     <!-- Tab switcher -->
-    <div class="flex gap-1 rounded-lg bg-slate-100 p-1 w-fit">
+    <div class="flex w-fit flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
       <button
         :class="[
           'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
@@ -344,6 +388,16 @@ function onTabChange(tab: 'backup' | 'gateway') {
       >
         <Settings2 class="inline size-3.5 mr-1.5" />
         {{ t('settings.gatewayTitle') }}
+      </button>
+      <button
+        :class="[
+          'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
+          activeTab === 'payment' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+        ]"
+        @click="onTabChange('payment')"
+      >
+        <CreditCard class="inline size-3.5 mr-1.5" />
+        {{ t('settings.paymentTitle') }}
       </button>
     </div>
 
@@ -649,6 +703,63 @@ function onTabChange(tab: 'backup' | 'gateway') {
           <span v-if="gwFieldsUpdated.length" class="text-xs text-emerald-600">
             {{ t('settings.gatewaySavedDetails', { count: gwFieldsUpdated.length }) }}
           </span>
+        </div>
+      </div>
+    </template>
+
+    <!-- ─── Payment settings tab ───────────────────────────────────────────── -->
+    <template v-if="activeTab === 'payment'">
+      <div v-if="paymentLoading" class="py-20 text-center text-sm text-muted-foreground">
+        <LoaderCircle class="mr-2 inline size-5 animate-spin" />{{ t('common.loading') }}
+      </div>
+
+      <div v-else-if="paymentSettings" class="space-y-5">
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <CreditCard class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.mbdTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.mbdDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.mbdEnabled') }}</Label>
+              <Switch v-model:checked="paymentSettings.mbd_enabled" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.mbdAppId') }}</Label>
+              <Input
+                v-model="paymentSettings.mbd_app_id"
+                class="font-mono text-xs"
+                :placeholder="t('settings.mbdAppIdPlaceholder')"
+              />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.mbdAppKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="paymentSettings.mbd_app_key"
+                  :type="showMbdKey ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                  :placeholder="t('settings.mbdAppKeyPlaceholder')"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showMbdKey = !showMbdKey">
+                  <Eye v-if="!showMbdKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.mbdAppKeyHelp') }}</p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <div class="flex items-center gap-3">
+          <Button :disabled="paymentSaving" @click="savePaymentSettings">
+            <LoaderCircle v-if="paymentSaving" class="mr-2 size-4 animate-spin" />
+            <Save v-else class="mr-2 size-4" />
+            {{ t('common.saveChanges') }}
+          </Button>
         </div>
       </div>
     </template>

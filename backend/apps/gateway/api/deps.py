@@ -9,12 +9,12 @@ from ninja.errors import HttpError
 from gateway.api.schemas import ProviderRef
 from gateway.models import (
     ModelMapping,
-    ModelPricing,
     Provider,
     ProviderKey,
     RequestLog,
-    User,
 )
+from apps.products.models import ModelPricing
+from apps.users.models import User
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
 

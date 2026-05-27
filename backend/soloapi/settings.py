@@ -119,8 +119,10 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "apps.users",
     "apps.wallet",
     "apps.billing",
+    "apps.products",
     "apps.payment",
     "gateway",
     "corsheaders",
@@ -235,3 +237,4 @@ GATEWAY_SETTINGS = {
     "log_request_body": _env_bool("LOG_REQUEST_BODY", False),
     "backup_frequency": os.getenv("BACKUP_FREQUENCY", "weekly"),
 }
+

@@ -1,2 +1,45 @@
-"""Payment app models will be introduced when payment provider integration lands."""
+from django.db import models
 
+
+class PaymentSettings(models.Model):
+    """Payment provider configuration owned by the payment app."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    mbd_enabled = models.BooleanField(default=False)
+    mbd_app_id = models.CharField(max_length=64, blank=True, default="")
+    mbd_app_key = models.CharField(max_length=128, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "payment_settings"
+        verbose_name = "Payment settings"
+        verbose_name_plural = verbose_name
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    @classmethod
+    def load_with_gateway_fallback(cls):
+        obj = cls.load()
+        if obj.mbd_enabled or obj.mbd_app_id or obj.mbd_app_key:
+            return obj
+        from gateway.models import GatewaySettings
+
+        gateway_settings = GatewaySettings.load()
+        obj.mbd_enabled = gateway_settings.mbd_enabled
+        obj.mbd_app_id = gateway_settings.mbd_app_id
+        obj.mbd_app_key = gateway_settings.mbd_app_key
+        return obj
+
+    def __str__(self):
+        return f"PaymentSettings (updated {self.updated_at})"
+
+
+from apps.billing.models import CreditRechargeOrder  # noqa: E402
+
+__all__ = [
+    "CreditRechargeOrder",
+    "PaymentSettings",
+]

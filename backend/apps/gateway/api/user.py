@@ -12,11 +12,13 @@ from gateway.api import api
 from gateway.api.deps import _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
 from gateway.api.schemas import (
     ChangePasswordIn,
-    RequestQuotaOut,
     UserApiKeyOut,
     UserModelOut,
 )
-from gateway.models import ApiKey, ModelMapping, ModelPricing, RequestLog, UserRequestQuota
+from apps.billing.models import UserRequestQuota
+from apps.products.models import ModelPricing
+from apps.billing.schemas import RequestQuotaOut
+from gateway.models import ApiKey, ModelMapping, RequestLog
 from gateway.services.quota import expire_stale_quotas
 
 

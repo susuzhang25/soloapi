@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 
-from gateway.models import ModelPricing, Provider
+from apps.billing.models import ModelPricing
+from gateway.models import Provider
 
 
 class Command(BaseCommand):

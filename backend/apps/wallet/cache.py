@@ -28,7 +28,7 @@ class AccountStateService:
             cls.set_balance(user_id, fallback)
             return fallback
 
-        from gateway.models import User
+        from apps.users.models import User
 
         balance = User.objects.only("balance").get(pk=user_id).balance
         cls.set_balance(user_id, balance)
@@ -45,4 +45,3 @@ class AccountStateService:
         if not user_id:
             return
         safe_delete(cls._key(user_id))
-

@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import logging
+from decimal import Decimal, InvalidOperation
+
+from apps.billing.models import CreditRechargeOrder
+from apps.billing.services import PackageGrantService
+from apps.payment.models import PaymentSettings
+from apps.payment.providers.base import CheckoutResult
+from apps.payment.providers.mbd import MbdPayProvider
+
+logger = logging.getLogger(__name__)
+
+
+class PaymentService:
+    @staticmethod
+    def get_provider() -> MbdPayProvider | None:
+        gs = PaymentSettings.load_with_gateway_fallback()
+        if not gs.mbd_enabled or not gs.mbd_app_id or not gs.mbd_app_key:
+            return None
+        return MbdPayProvider(app_id=gs.mbd_app_id, app_key=gs.mbd_app_key)
+
+    @classmethod
+    def create_checkout(cls, *, order, payway: str, return_url: str = "") -> CheckoutResult:
+        provider = cls.get_provider()
+        if not provider:
+            raise ValueError("Payment not configured")
+        return provider.create_checkout(
+            order_no=order.order_no,
+            amount=str(order.price_amount),
+            currency=order.price_currency,
+            description=order.package_name,
+            payway=payway,
+            return_url=return_url,
+        )
+
+    @classmethod
+    def handle_webhook(cls, payload: dict) -> dict:
+        provider = cls.get_provider()
+        if not provider:
+            raise ValueError("Payment not configured")
+        if not provider.verify_webhook(payload):
+            raise ValueError("Signature verification failed")
+        parsed = provider.parse_webhook(payload)
+        order_no = parsed["order_no"]
+        if not order_no:
+            raise ValueError("Missing order_no in webhook data")
+        order = CreditRechargeOrder.objects.filter(order_no=order_no).first()
+        if not order:
+            raise ValueError(f"Order not found: {order_no}")
+        if order.status in ("granted", "paid"):
+            return parsed  # idempotent
+        expected_amount = MbdPayProvider.amount_to_cents(order.price_amount)
+        try:
+            paid_amount = int(Decimal(str(parsed["amount_total"])))
+        except (KeyError, InvalidOperation, ValueError):
+            raise ValueError("Invalid payment amount in webhook data")
+        if paid_amount != expected_amount:
+            raise ValueError("Payment amount does not match order amount")
+        PackageGrantService.mark_paid(
+            order_id=str(order.id),
+            payment_provider=parsed["provider"],
+            payment_trade_no=parsed["trade_no"],
+        )
+        return parsed
+
+    @classmethod
+    def available_methods(cls) -> list[str]:
+        if cls.get_provider():
+            return ["wx", "alipay"]
+        return []

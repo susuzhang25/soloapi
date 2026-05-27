@@ -2,7 +2,7 @@ import logging
 import time
 from decimal import ROUND_HALF_UP, Decimal
 
-from gateway.models import ModelPricing
+from apps.products.models import ModelPricing
 from gateway.services.redis_client import safe_delete, safe_get_json, safe_set_json
 
 logger = logging.getLogger(__name__)
@@ -147,4 +147,3 @@ class CostService:
         if denominator <= 0:
             return Decimal("0")
         return (credits / denominator).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
-

@@ -67,7 +67,8 @@ class HealthService:
 
     @classmethod
     def record_success(cls, provider_id: str, latency_ms: int = 0) -> None:
-        h, _ = ProviderHealth.objects.get_or_create(provider_id=provider_id)
+        h, created = ProviderHealth.objects.get_or_create(provider_id=provider_id)
+        was_unhealthy = not h.is_healthy
         h.is_healthy = True
         h.status = "healthy"
         h.consecutive_failures = 0
@@ -82,7 +83,8 @@ class HealthService:
             h.avg_response_time_ms = int(0.8 * h.avg_response_time_ms + 0.2 * latency_ms)
 
         h.save()
-        ProviderStateManager.invalidate(provider_id)
+        if created or was_unhealthy:
+            ProviderStateManager.invalidate(provider_id)
 
     @classmethod
     def record_failure(cls, provider_id: str, error: str = "", *, force_circuit_break: bool = False) -> None:
@@ -129,7 +131,8 @@ class HealthService:
 
         Updates EMA latency and marks the combo as healthy.
         """
-        mh, _ = ProviderModelHealth.objects.get_or_create(provider_id=provider_id, model_id=model_id)
+        mh, created = ProviderModelHealth.objects.get_or_create(provider_id=provider_id, model_id=model_id)
+        was_unhealthy = not mh.is_healthy
         mh.is_healthy = True
         mh.error_message = ""
         mh.last_check_at = timezone.now()
@@ -142,7 +145,8 @@ class HealthService:
             mh.latency_ms = int((1 - MODEL_LATENCY_ALPHA) * mh.latency_ms + MODEL_LATENCY_ALPHA * latency_ms)
 
         mh.save()
-        ProviderStateManager.invalidate_model_health(provider_id, model_id)
+        if created or was_unhealthy:
+            ProviderStateManager.invalidate_model_health(provider_id, model_id)
 
     @classmethod
     def record_model_failure(cls, provider_id: str, model_id: str, error: str = "") -> None:

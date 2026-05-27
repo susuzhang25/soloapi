@@ -1,5 +1,4 @@
-from __future__ import annotations
-
+from ninja import Router
 from ninja.errors import HttpError
 
 from apps.billing.api_common import (
@@ -7,14 +6,16 @@ from apps.billing.api_common import (
     recharge_order_to_dict,
     validate_credit_package_payload,
 )
+from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.schemas import CreditPackageIn, CreditPackageOut, RechargeOrderMarkPaidIn, RechargeOrderOut
 from apps.billing.services import PackageGrantService
-from gateway.api import api
 from gateway.api.deps import _require_admin
-from gateway.api.schemas import CreditPackageIn, CreditPackageOut, RechargeOrderMarkPaidIn, RechargeOrderOut
-from gateway.models import CreditPackage, CreditRechargeOrder
 
 
-@api.get("/admin/credit-packages", response=list[CreditPackageOut], tags=["Admin"])
+router = Router(tags=["Admin"])
+
+
+@router.get("/admin/credit-packages", response=list[CreditPackageOut])
 @_require_admin
 def list_credit_packages(request, limit: int = 100, offset: int = 0):
     limit = max(1, min(limit, 500))
@@ -23,7 +24,7 @@ def list_credit_packages(request, limit: int = 100, offset: int = 0):
     return [credit_package_to_dict(package) for package in packages[offset : offset + limit]]
 
 
-@api.post("/admin/credit-packages", response=CreditPackageOut, tags=["Admin"])
+@router.post("/admin/credit-packages", response=CreditPackageOut)
 @_require_admin
 def create_credit_package(request, payload: CreditPackageIn):
     try:
@@ -46,7 +47,7 @@ def create_credit_package(request, payload: CreditPackageIn):
     return credit_package_to_dict(package)
 
 
-@api.put("/admin/credit-packages/{package_id}", response=CreditPackageOut, tags=["Admin"])
+@router.put("/admin/credit-packages/{package_id}", response=CreditPackageOut)
 @_require_admin
 def update_credit_package(request, package_id: str, payload: CreditPackageIn):
     package = CreditPackage.objects.filter(pk=package_id).first()
@@ -85,7 +86,7 @@ def update_credit_package(request, package_id: str, payload: CreditPackageIn):
     return credit_package_to_dict(package)
 
 
-@api.delete("/admin/credit-packages/{package_id}", tags=["Admin"])
+@router.delete("/admin/credit-packages/{package_id}")
 @_require_admin
 def delete_credit_package(request, package_id: str):
     package = CreditPackage.objects.filter(pk=package_id).first()
@@ -97,7 +98,7 @@ def delete_credit_package(request, package_id: str):
     return {"detail": "Package deleted"}
 
 
-@api.get("/admin/recharge-orders", response=list[RechargeOrderOut], tags=["Admin"])
+@router.get("/admin/recharge-orders", response=list[RechargeOrderOut])
 @_require_admin
 def list_recharge_orders(request, status: str = "", user_id: str = "", limit: int = 100):
     limit = min(limit, 500)
@@ -110,7 +111,7 @@ def list_recharge_orders(request, status: str = "", user_id: str = "", limit: in
     return [recharge_order_to_dict(order) for order in orders[:limit]]
 
 
-@api.post("/admin/recharge-orders/{order_id}/mark-paid", response=RechargeOrderOut, tags=["Admin"])
+@router.post("/admin/recharge-orders/{order_id}/mark-paid", response=RechargeOrderOut)
 @_require_admin
 def mark_recharge_order_paid(request, order_id: str, payload: RechargeOrderMarkPaidIn):
     try:
@@ -127,7 +128,7 @@ def mark_recharge_order_paid(request, order_id: str, payload: RechargeOrderMarkP
     return recharge_order_to_dict(CreditRechargeOrder.objects.select_related("user", "package").get(pk=order.pk))
 
 
-@api.post("/admin/recharge-orders/{order_id}/cancel", response=RechargeOrderOut, tags=["Admin"])
+@router.post("/admin/recharge-orders/{order_id}/cancel", response=RechargeOrderOut)
 @_require_admin
 def cancel_recharge_order(request, order_id: str):
     try:
@@ -137,4 +138,3 @@ def cancel_recharge_order(request, order_id: str):
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     return recharge_order_to_dict(CreditRechargeOrder.objects.select_related("user", "package").get(pk=order.pk))
-

@@ -3,8 +3,8 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 
 from gateway.api.deps import _ts
-from gateway.api.schemas import CreditPackageIn
-from gateway.models import CreditPackage, CreditRechargeOrder
+from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.schemas import CreditPackageIn
 from gateway.services.quota import normalize_model_scope
 
 
@@ -85,4 +85,3 @@ def validate_credit_package_payload(payload: CreditPackageIn) -> dict:
         "credit_amount": credit_amount,
         "model_scope": model_scope,
     }
-

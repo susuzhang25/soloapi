@@ -68,6 +68,8 @@ from ._dispatch import (
     _normalize_client_model,
     _stream_error_chunk,
     _stream_with_failover,
+)
+from ._views import (
     anthropic_messages,
     gemini_generate,
     gemini_models,

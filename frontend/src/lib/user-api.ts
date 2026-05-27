@@ -190,6 +190,33 @@ export async function cancelMyRechargeOrder(config: AdminConnectionConfig, order
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export interface PayOrderResult {
+  pay_url: string
+  pay_html: string
+}
+
+export async function payMyRechargeOrder(
+  config: AdminConnectionConfig,
+  orderId: string,
+  payway: string,
+): Promise<PayOrderResult> {
+  try {
+    const r = await rootClient(config).post<PayOrderResult>(`/api/user/recharge-orders/${orderId}/pay`, { payway })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export interface PaymentMethodsResult {
+  methods: string[]
+}
+
+export async function listPaymentMethods(config: AdminConnectionConfig): Promise<PaymentMethodsResult> {
+  try {
+    const r = await rootClient(config).get<PaymentMethodsResult>('/api/user/payment/methods')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export interface UserModelProvider {
   id: string
   name: string
@@ -266,6 +293,13 @@ export interface UserTransaction {
   created_at: number | null
 }
 
+export interface UserTransactionListResponse {
+  total: number
+  page: number
+  page_size: number
+  items: UserTransaction[]
+}
+
 export async function listUsers(config: AdminConnectionConfig): Promise<UserRecord[]> {
   try {
     const r = await apiClient(config).get<UserRecord[]>('/admin/users')
@@ -312,10 +346,15 @@ export async function adjustBalance(
 export async function getUserTransactions(
   config: AdminConnectionConfig,
   userId: string,
-  limit = 50,
-): Promise<UserTransaction[]> {
+  params: { page?: number; page_size?: number } = {},
+): Promise<UserTransactionListResponse> {
   try {
-    const r = await apiClient(config).get<UserTransaction[]>(`/admin/users/${userId}/transactions`, { params: { limit } })
+    const r = await apiClient(config).get<UserTransactionListResponse>(`/admin/users/${userId}/transactions`, {
+      params: {
+        page: params.page ?? 1,
+        page_size: params.page_size ?? 10,
+      },
+    })
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }

@@ -555,6 +555,9 @@ class GatewaySettingsOut(Schema):
     log_level: str = "INFO"
     request_trace_enabled: bool = True
     log_request_body: bool = False
+    mbd_enabled: bool = False
+    mbd_app_id: str = ""
+    mbd_app_key: str = ""
     updated_at: str = ""
 
 
@@ -583,3 +586,10 @@ class GatewaySettingsIn(Schema):
     log_level: str | None = None
     request_trace_enabled: bool | None = None
     log_request_body: bool | None = None
+    mbd_enabled: bool | None = None
+    mbd_app_id: str | None = None
+    mbd_app_key: str | None = None
+
+
+class PayOrderIn(Schema):
+    payway: str = "wx"

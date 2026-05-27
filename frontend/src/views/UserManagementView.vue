@@ -3,6 +3,8 @@ import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   LoaderCircle,
   PencilLine,
   Plus,
@@ -87,6 +89,9 @@ const isDeleting = ref(false)
 const editingUser = ref<UserRecord | null>(null)
 const balanceUser = ref<UserRecord | null>(null)
 const transactions = ref<UserTransaction[]>([])
+const transactionsPage = ref(1)
+const transactionsPageSize = ref(10)
+const transactionsTotal = ref(0)
 const loadingTransactions = ref(false)
 const users = ref<UserRecord[]>([])
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -154,6 +159,20 @@ const userStats = computed(() => {
   return { total, active, admins, totalBalance }
 })
 
+const transactionsTotalPages = computed(() => Math.max(1, Math.ceil(transactionsTotal.value / transactionsPageSize.value)))
+
+const transactionsPageNumbers = computed(() => {
+  const total = transactionsTotalPages.value
+  const current = transactionsPage.value
+  let start = Math.max(1, current - 2)
+  let end = Math.min(total, start + 4)
+  start = Math.max(1, end - 4)
+
+  const pages: number[] = []
+  for (let page = start; page <= end; page += 1) pages.push(page)
+  return pages
+})
+
 function resetForm() {
   form.username = ''
   form.display_name = ''
@@ -215,15 +234,35 @@ function openBalanceDialog(user: UserRecord) {
 async function openTransactionsDialog(user: UserRecord) {
   balanceUser.value = user
   transactionsDialogOpen.value = true
-  loadingTransactions.value = true
   transactions.value = []
+  transactionsPage.value = 1
+  transactionsTotal.value = 0
+  await fetchTransactions(1)
+}
+
+async function fetchTransactions(page = transactionsPage.value) {
+  if (!balanceUser.value) return
+  loadingTransactions.value = true
   try {
-    transactions.value = await getUserTransactions(connection.value, user.id)
+    const result = await getUserTransactions(connection.value, balanceUser.value.id, {
+      page,
+      page_size: transactionsPageSize.value,
+    })
+    transactions.value = result.items
+    transactionsPage.value = result.page
+    transactionsTotal.value = result.total
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('users.transactionLoadFailed'))
   } finally {
     loadingTransactions.value = false
   }
+}
+
+function loadTransactionsPage(page: number) {
+  if (loadingTransactions.value) return
+  const nextPage = Math.min(Math.max(page, 1), transactionsTotalPages.value)
+  if (nextPage === transactionsPage.value) return
+  fetchTransactions(nextPage)
 }
 
 function setFeedback(type: 'success' | 'error', message: string) {
@@ -709,7 +748,7 @@ fetchUsers()
 
     <!-- Transactions Dialog -->
     <Dialog v-model:open="transactionsDialogOpen">
-      <DialogContent class="sm:max-w-3xl">
+      <DialogContent class="w-[calc(100vw-2rem)] overflow-hidden sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>{{ t('users.transactionTitle', { name: balanceUser?.display_name }) }}</DialogTitle>
           <DialogDescription>
@@ -717,16 +756,16 @@ fetchUsers()
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea class="max-h-[400px]">
-          <Table>
+        <div class="max-h-[55vh] overflow-auto rounded-md border">
+          <Table class="min-w-[820px] table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead>{{ t('common.type') }}</TableHead>
-                <TableHead>{{ t('users.amount') }}</TableHead>
-                <TableHead>{{ t('users.balanceBefore') }}</TableHead>
-                <TableHead>{{ t('users.balanceAfter') }}</TableHead>
-                <TableHead>{{ t('users.descriptionLabel') }}</TableHead>
-                <TableHead>{{ t('logs.time') }}</TableHead>
+                <TableHead class="w-[120px]">{{ t('common.type') }}</TableHead>
+                <TableHead class="w-[110px]">{{ t('users.amount') }}</TableHead>
+                <TableHead class="w-[120px]">{{ t('users.balanceBefore') }}</TableHead>
+                <TableHead class="w-[120px]">{{ t('users.balanceAfter') }}</TableHead>
+                <TableHead class="w-[220px]">{{ t('users.descriptionLabel') }}</TableHead>
+                <TableHead class="w-[150px]">{{ t('logs.time') }}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -741,7 +780,7 @@ fetchUsers()
                 </TableCell>
                 <TableCell class="font-mono text-sm">{{ Number(txn.balance_before).toFixed(2) }}</TableCell>
                 <TableCell class="font-mono text-sm">{{ Number(txn.balance_after).toFixed(2) }}</TableCell>
-                <TableCell class="max-w-[200px] truncate text-muted-foreground">
+                <TableCell class="whitespace-normal break-words text-muted-foreground">
                   {{ txn.description || '—' }}
                 </TableCell>
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
@@ -763,7 +802,44 @@ fetchUsers()
               </TableRow>
             </TableBody>
           </Table>
-        </ScrollArea>
+        </div>
+
+        <div v-if="transactionsTotal > transactionsPageSize" class="flex flex-wrap items-center justify-between gap-3">
+          <div class="text-sm text-muted-foreground">
+            {{ t('logs.pagination', { total: transactionsTotal, current: transactionsPage, pages: transactionsTotalPages }) }}
+          </div>
+          <div class="flex flex-wrap items-center justify-end gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-8 w-8 p-0"
+              :disabled="transactionsPage <= 1 || loadingTransactions"
+              @click="loadTransactionsPage(transactionsPage - 1)"
+            >
+              <ChevronLeft class="size-4" />
+            </Button>
+            <Button
+              v-for="page in transactionsPageNumbers"
+              :key="page"
+              :variant="page === transactionsPage ? 'default' : 'outline'"
+              size="sm"
+              class="h-8 min-w-8 px-2"
+              :disabled="loadingTransactions"
+              @click="loadTransactionsPage(page)"
+            >
+              {{ page }}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-8 w-8 p-0"
+              :disabled="transactionsPage >= transactionsTotalPages || loadingTransactions"
+              @click="loadTransactionsPage(transactionsPage + 1)"
+            >
+              <ChevronRight class="size-4" />
+            </Button>
+          </div>
+        </div>
 
         <DialogFooter>
           <Button variant="secondary" @click="transactionsDialogOpen = false">{{ t('common.close') }}</Button>

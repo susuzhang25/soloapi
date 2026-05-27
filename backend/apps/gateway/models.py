@@ -768,6 +768,10 @@ class GatewaySettings(models.Model):
     request_trace_enabled = models.BooleanField(default=True, verbose_name="启用请求追踪")
     log_request_body = models.BooleanField(default=False, verbose_name="记录请求体")
 
+    mbd_enabled = models.BooleanField(default=False, verbose_name="启用面包多支付")
+    mbd_app_id = models.CharField(max_length=64, blank=True, default="", verbose_name="面包多 App ID")
+    mbd_app_key = models.CharField(max_length=128, blank=True, default="", verbose_name="面包多 App Key")
+
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
     class Meta:

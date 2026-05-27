@@ -6,7 +6,7 @@ from fnmatch import fnmatchcase
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from gateway.models import UserRequestQuota
+from apps.billing.models import UserRequestQuota
 
 _SCOPE_RE = re.compile(r"^(\*|[a-z0-9][a-z0-9._:/+\-*]*)(,(\*|[a-z0-9][a-z0-9._:/+\-*]*))*$")
 

@@ -1,8 +1,4 @@
-"""SoloAPI Django Ninja API package.
-
-- ``api``      – admin + user JSON endpoints (mounted at /api/)
-- ``auth_api`` – login / register / setup-status  (mounted at /auth/)
-"""
+"""SoloAPI Django Ninja API package."""
 
 from ninja import NinjaAPI
 
@@ -20,7 +16,19 @@ auth_api = NinjaAPI(
     openapi_url=None,
 )
 
-# Import sub-modules so their @api.get / @auth_api.post decorators are executed.
-from apps.billing import api_admin as billing_api_admin  # noqa: E402, F401
-from apps.billing import api_user as billing_api_user  # noqa: E402, F401
-from gateway.api import admin, auth, user  # noqa: E402, F401
+# Import app routers/endpoints so decorators are executed.
+from apps.billing.api_admin import router as billing_admin_router  # noqa: E402
+from apps.billing.api_user import router as billing_user_router  # noqa: E402
+from apps.payment.api_admin import router as payment_admin_router  # noqa: E402
+from apps.products.api_admin import router as products_admin_router  # noqa: E402
+from apps.users.api_admin import router as users_admin_router  # noqa: E402
+from gateway.api import admin, admin_backup, admin_logs, admin_settings, auth, user  # noqa: E402, F401
+
+api.add_router("", billing_admin_router)
+api.add_router("", billing_user_router)
+api.add_router("", payment_admin_router)
+api.add_router("", products_admin_router)
+api.add_router("", users_admin_router)
+api.add_router("", admin_logs.router)
+api.add_router("", admin_settings.router)
+api.add_router("", admin_backup.router)

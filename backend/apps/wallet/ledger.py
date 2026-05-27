@@ -6,7 +6,8 @@ from decimal import Decimal
 from django.db import transaction as db_transaction
 
 from apps.wallet.cache import AccountStateService
-from gateway.models import Transaction, User
+from apps.users.models import User
+from apps.wallet.models import Transaction
 
 
 @dataclass(frozen=True)
@@ -70,4 +71,3 @@ class CreditLedgerService:
             if not AccountStateService.set_balance(str(locked_user.pk), after):
                 AccountStateService.invalidate(str(locked_user.pk))
             return BalanceChange(before, after, True)
-

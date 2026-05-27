@@ -70,20 +70,29 @@ pushd "%BACKEND%"
 "%PYTHON%" manage.py migrate --run-syncdb 2>&1
 popd
 
-:: -- 5. Launch four terminal windows --
+:: -- 5. Launch services in one terminal window when Windows Terminal is available --
 echo.
 echo  Launching...
 echo.
 
-start "SoloAPI Worker (tasks)" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Task Worker === && echo. && "%PYTHON%" manage.py run_redis_tasks --continuous"
-
-start "SoloAPI Probe (health)" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Health Probe === && echo. && "%PYTHON%" manage.py probe_providers --interval 60"
-
-start "SoloAPI Order Expire" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Order Expiration === && echo. && "%PYTHON%" manage.py expire_orders --interval 60"
-
-start "SoloAPI Backend (8000)" cmd /k "cd /d "%BACKEND%" && echo  === SoloAPI Backend === && echo  http://localhost:8000 && echo. && "%UVICORN%" soloapi.asgi:application --host 0.0.0.0 --port 8000 --reload --workers 1"
-
-start "SoloAPI Frontend (5173)" cmd /k "cd /d "%FRONTEND%" && echo  === SoloAPI Frontend === && echo  http://localhost:5173 && echo. && npx vite --host 0.0.0.0 --port 5173"
+set "LAUNCH_MODE=one Windows Terminal window with five tabs"
+where wt >nul 2>&1
+if not errorlevel 1 (
+    start "SoloAPI Dev" wt ^
+        new-tab --title "Worker" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Task Worker === && echo. && ""%PYTHON%"" manage.py run_redis_tasks --continuous" ^
+        ; new-tab --title "Probe" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Health Probe === && echo. && ""%PYTHON%"" manage.py probe_providers --interval 60" ^
+        ; new-tab --title "Expire" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Order Expiration === && echo. && ""%PYTHON%"" manage.py expire_orders --interval 60" ^
+        ; new-tab --title "Backend" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Backend === && echo  http://localhost:8000 && echo. && ""%UVICORN%"" soloapi.asgi:application --host 0.0.0.0 --port 8000 --reload --workers 1" ^
+        ; new-tab --title "Frontend" cmd /k "cd /d ""%FRONTEND%"" && echo  === SoloAPI Frontend === && echo  http://localhost:5173 && echo. && npx vite --host 0.0.0.0 --port 5173"
+) else (
+    set "LAUNCH_MODE=five cmd windows"
+    echo  [WARN] Windows Terminal wt.exe not found. Falling back to cmd windows.
+    start "SoloAPI Worker (tasks)" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Task Worker === && echo. && ""%PYTHON%"" manage.py run_redis_tasks --continuous"
+    start "SoloAPI Probe (health)" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Health Probe === && echo. && ""%PYTHON%"" manage.py probe_providers --interval 60"
+    start "SoloAPI Order Expire" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Order Expiration === && echo. && ""%PYTHON%"" manage.py expire_orders --interval 60"
+    start "SoloAPI Backend (8000)" cmd /k "cd /d ""%BACKEND%"" && echo  === SoloAPI Backend === && echo  http://localhost:8000 && echo. && ""%UVICORN%"" soloapi.asgi:application --host 0.0.0.0 --port 8000 --reload --workers 1"
+    start "SoloAPI Frontend (5173)" cmd /k "cd /d ""%FRONTEND%"" && echo  === SoloAPI Frontend === && echo  http://localhost:5173 && echo. && npx vite --host 0.0.0.0 --port 5173"
+)
 
 echo  Worker   : task-worker
 echo  Probe    : health check every 60s
@@ -91,6 +100,6 @@ echo  Expire   : order cleanup every 60s
 echo  Backend  : http://localhost:8000
 echo  Frontend : http://localhost:5173
 echo.
-echo  Five terminal windows opened. Close them to stop.
+echo  Opened: !LAUNCH_MODE!. Close it to stop.
 echo.
 pause

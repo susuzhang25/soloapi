@@ -1,5 +1,13 @@
-"""Wallet app models.
+"""Wallet domain model pointers."""
 
-Models still live in ``gateway.models`` during the first modularization phase.
-"""
+from gateway.models import Transaction as GatewayTransaction
 
+
+class Transaction(GatewayTransaction):
+    class Meta:
+        proxy = True
+        app_label = "wallet"
+        verbose_name = "transaction"
+        verbose_name_plural = "transactions"
+
+__all__ = ["Transaction"]

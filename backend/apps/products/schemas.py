@@ -1,0 +1,55 @@
+from ninja import Schema
+
+from gateway.api.schemas import ProviderRef
+
+
+class ModelPricingOut(Schema):
+    model_id: str
+    display_name: str = ""
+    input_cost_per_million: str = "0"
+    output_cost_per_million: str = "0"
+    cache_read_cost_per_million: str = "0"
+    cache_creation_cost_per_million: str = "0"
+    fixed_request_cost_usd: str = "0"
+    usd_cny_rate: str = "7.2"
+    cost_buffer: str = "1.2"
+    markup: str = "2.0"
+    credits_per_cny: str = "100"
+    min_charge_credits: str = "0.01"
+    request_quota_supported: bool = True
+    context_length: int | None = None
+    max_output_tokens: int | None = None
+    supports_streaming: bool = True
+    supports_vision: bool = False
+    supports_function_calling: bool = False
+    supports_json_mode: bool = False
+    is_active: bool = True
+    updated_at: int = 0
+    providers: list[ProviderRef] = []
+
+
+class ModelPricingUpdateIn(Schema):
+    display_name: str | None = None
+    input_cost_per_million: str | None = None
+    output_cost_per_million: str | None = None
+    cache_read_cost_per_million: str | None = None
+    cache_creation_cost_per_million: str | None = None
+    fixed_request_cost_usd: str | None = None
+    usd_cny_rate: str | None = None
+    cost_buffer: str | None = None
+    markup: str | None = None
+    credits_per_cny: str | None = None
+    min_charge_credits: str | None = None
+    request_quota_supported: bool | None = None
+    context_length: int | None = None
+    max_output_tokens: int | None = None
+    supports_streaming: bool | None = None
+    supports_vision: bool | None = None
+    supports_function_calling: bool | None = None
+    supports_json_mode: bool | None = None
+    is_active: bool | None = None
+
+
+class SyncResult(Schema):
+    message: str
+    created: int

@@ -11,6 +11,7 @@ admin.site.index_title = "系统管理"
 
 from gateway import proxy
 from gateway.api import api, auth_api
+from apps.payment.views import mbd_payment_callback
 
 
 def api_root(request):
@@ -48,6 +49,8 @@ urlpatterns = [
     path("auth/", auth_api.urls),
     # Django Ninja API – all /api/admin/*, /api/user/* endpoints
     path("api/", api.urls),
+    # MBD (面包多) payment callback – must be before the SPA catch-all
+    path("api/mbd/callback", mbd_payment_callback, name="mbd-callback"),
     # Gateway proxy endpoints
     path("v1", api_root, name="api_root"),
     path("v1/", api_root, name="api_root_slash"),
