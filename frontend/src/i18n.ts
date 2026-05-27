@@ -199,6 +199,11 @@ export const messages = {
           cancelled: '已取消',
           expired: '已过期',
         },
+        packageTypes: {
+          credit: '积分包',
+          request_quota: '请求配额',
+          mixed: '积分 + 请求配额',
+        },
       },
       dashboard: {
         title: '控制台',
@@ -891,6 +896,11 @@ export const messages = {
           granted: 'Granted',
           cancelled: 'Cancelled',
           expired: 'Expired',
+        },
+        packageTypes: {
+          credit: 'Credits',
+          request_quota: 'Request Quota',
+          mixed: 'Credits + Request Quota',
         },
       },
       dashboard: {

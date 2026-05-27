@@ -145,15 +145,14 @@ class PackageGrantService:
     def mark_paid(
         *,
         order_id: str,
+        operator: User | None = None,
         payment_provider: str = "manual",
         payment_trade_no: str = "",
     ) -> CreditRechargeOrder:
         with db_transaction.atomic():
-            order = CreditRechargeOrder.objects.select_for_update().get(pk=order_id)
+            order = CreditRechargeOrder.objects.select_for_update().select_related("user").get(pk=order_id)
             if PackageGrantService._expire_locked_order_if_needed(order):
                 raise ValueError("Order has expired")
-            if order.status == "paid":
-                return order
             if order.status == "granted":
                 return order
             if order.status != "pending":
@@ -163,6 +162,47 @@ class PackageGrantService:
             order.payment_trade_no = payment_trade_no
             order.paid_at = order.paid_at or timezone.now()
             order.save(update_fields=["status", "payment_provider", "payment_trade_no", "paid_at", "updated_at"])
+
+            # Auto-grant upon payment confirmation
+            if order.credit_amount > 0:
+                CreditLedgerService.apply_balance_change(
+                    user_id=str(order.user_id),
+                    amount=order.credit_amount,
+                    tx_type="credit_recharge",
+                    description=f"Recharge order {order.order_no}: {order.package_name}",
+                    operator=operator,
+                    reference_type="recharge_order",
+                    reference_id=str(order.id),
+                    payment_amount=order.price_amount,
+                    payment_currency=order.price_currency,
+                    payment_provider=order.payment_provider,
+                    payment_status="paid",
+                )
+
+            if order.request_count > 0:
+                model_scope = normalize_model_scope(order.model_scope or "*")
+                expires_at = None
+                if order.valid_days:
+                    expires_at = timezone.now() + timezone.timedelta(days=order.valid_days)
+                UserRequestQuota.objects.get_or_create(
+                    reference_type="recharge_order",
+                    reference_id=str(order.id),
+                    defaults={
+                        "user": order.user,
+                        "model_scope": model_scope,
+                        "total_count": order.request_count,
+                        "used_count": 0,
+                        "remaining_count": order.request_count,
+                        "starts_at": timezone.now(),
+                        "expires_at": expires_at,
+                        "status": "active",
+                        "notes": f"Recharge order {order.order_no}: {order.package_name}",
+                    },
+                )
+
+            order.status = "granted"
+            order.granted_at = order.granted_at or timezone.now()
+            order.save(update_fields=["status", "granted_at", "updated_at"])
             return order
 
     @staticmethod

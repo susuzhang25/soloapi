@@ -42,6 +42,17 @@ const connection = computed(() => ({
 
 const activeQuotaCount = computed(() => quotas.value.filter(q => q.status === 'active').length)
 
+const packageGroups = computed(() => {
+  const groups: { type: string; label: string; items: CreditPackage[] }[] = []
+  const creditPkgs = packages.value.filter(p => p.package_type === 'credit')
+  const quotaPkgs = packages.value.filter(p => p.package_type === 'request_quota')
+  const mixedPkgs = packages.value.filter(p => p.package_type === 'mixed')
+  if (creditPkgs.length) groups.push({ type: 'credit', label: t('user.credits.packageTypes.credit'), items: creditPkgs })
+  if (quotaPkgs.length) groups.push({ type: 'request_quota', label: t('user.credits.packageTypes.request_quota'), items: quotaPkgs })
+  if (mixedPkgs.length) groups.push({ type: 'mixed', label: t('user.credits.packageTypes.mixed'), items: mixedPkgs })
+  return groups
+})
+
 function formatCredits(credits: number): string {
   if (credits >= 10000) return `${(credits / 1000).toFixed(1)}K`
   if (credits >= 100) return credits.toFixed(2)
@@ -269,102 +280,115 @@ onMounted(refresh)
       </div>
     </template>
 
-    <div class="grid gap-4 xl:grid-cols-[1fr_1.2fr]">
-      <Card class="border-border/60 shadow-sm">
-        <CardHeader>
-          <CardTitle class="flex items-center gap-2 text-base font-medium">
-            <PackageCheck class="size-4" />
-            {{ t('user.credits.rechargePackages') }}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div
-              v-for="pkg in packages"
-              :key="pkg.id"
-              class="rounded-lg border border-border/70 p-4"
-            >
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <div class="font-medium">{{ pkg.name }}</div>
-                  <div class="mt-1 text-xs text-muted-foreground">{{ packageBenefits(pkg) }}</div>
-                </div>
-                <div class="whitespace-nowrap text-right font-mono text-sm font-semibold">
-                  {{ pkg.price_amount }} {{ pkg.price_currency }}
-                </div>
-              </div>
-              <div v-if="pkg.request_count > 0" class="mt-3 text-xs text-muted-foreground">
-                {{ scopeDisplayName(pkg.model_scope || '*') }} · {{ pkg.valid_days ? t('user.credits.daysUnit', { count: pkg.valid_days }) : t('user.credits.noExpiry') }}
-              </div>
-              <Button class="mt-4 w-full" size="sm" :disabled="isOrdering" @click="openCreateOrderConfirm(pkg)">
-                <ShoppingCart class="mr-2 size-4" />
-                {{ t('user.credits.createOrder') }}
-              </Button>
+    <!-- Packages -->
+    <Card class="border-border/60 shadow-sm">
+      <CardHeader>
+        <CardTitle class="flex items-center gap-2 text-base font-medium">
+          <PackageCheck class="size-4" />
+          {{ t('user.credits.rechargePackages') }}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div v-if="!packages.length" class="py-10 text-center text-sm text-muted-foreground">
+          {{ t('user.credits.noActivePackages') }}
+        </div>
+        <template v-else>
+          <div v-for="group in packageGroups" :key="group.type" class="mb-5 last:mb-0">
+            <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {{ group.label }}
             </div>
-            <div v-if="!packages.length" class="col-span-full py-10 text-center text-sm text-muted-foreground">
-              {{ t('user.credits.noActivePackages') }}
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div
+                v-for="pkg in group.items"
+                :key="pkg.id"
+                class="group relative rounded-lg border border-border/70 p-3 transition-colors hover:border-violet-200 hover:bg-violet-50/30"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-sm font-medium">{{ pkg.name }}</div>
+                    <div class="mt-0.5 text-xs text-muted-foreground">{{ packageBenefits(pkg) }}</div>
+                  </div>
+                  <div class="shrink-0 text-right font-mono text-xs font-semibold text-violet-700">
+                    {{ pkg.price_amount }} {{ pkg.price_currency }}
+                  </div>
+                </div>
+                <div v-if="pkg.request_count > 0" class="mt-1.5 text-[11px] text-muted-foreground">
+                  {{ scopeDisplayName(pkg.model_scope || '*') }} · {{ pkg.valid_days ? t('user.credits.daysUnit', { count: pkg.valid_days }) : t('user.credits.noExpiry') }}
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="mt-2.5 h-7 text-xs"
+                  :disabled="isOrdering"
+                  @click="openCreateOrderConfirm(pkg)"
+                >
+                  <ShoppingCart class="mr-1.5 size-3" />
+                  {{ t('user.credits.createOrder') }}
+                </Button>
+              </div>
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </template>
+      </CardContent>
+    </Card>
 
-      <Card class="border-border/60 shadow-sm">
-        <CardHeader>
-          <CardTitle class="text-base font-medium">{{ t('user.credits.rechargeOrders') }}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div class="w-full overflow-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{{ t('user.credits.order') }}</TableHead>
-                  <TableHead>{{ t('user.credits.package') }}</TableHead>
-                  <TableHead>{{ t('user.credits.amount') }}</TableHead>
-                  <TableHead>{{ t('user.credits.status') }}</TableHead>
-                  <TableHead>{{ t('common.createdAt') }}</TableHead>
-                  <TableHead>{{ t('user.credits.expiresAt') }}</TableHead>
-                  <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                <TableRow v-for="order in orders" :key="order.id">
-                  <TableCell class="font-mono text-xs">{{ order.order_no }}</TableCell>
-                  <TableCell>
-                    <div class="text-sm font-medium">{{ order.package_name }}</div>
-                    <div class="text-xs text-muted-foreground">{{ packageBenefits(order) }}</div>
-                  </TableCell>
-                  <TableCell class="font-mono text-sm">{{ order.price_amount }} {{ order.price_currency }}</TableCell>
-                  <TableCell>
-                    <span :class="['inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', orderStatusStyle(order.status)]">
-                      {{ orderStatusLabel(order.status) }}
-                    </span>
-                  </TableCell>
-                  <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.created_at) }}</TableCell>
-                  <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.expires_at) }}</TableCell>
-                  <TableCell class="text-right">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      class="text-destructive hover:text-destructive"
-                      :disabled="order.status !== 'pending' || orderActionId === order.id"
-                      @click="cancelOrder(order)"
-                    >
-                      <CircleX class="mr-2 size-4" />
-                      {{ t('user.credits.cancelOrder') }}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-                <TableRow v-if="!orders.length">
-                  <TableCell colspan="7" class="py-10 text-center text-sm text-muted-foreground">
-                    {{ t('user.credits.noRechargeOrders') }}
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+    <!-- Orders -->
+    <Card class="border-border/60 shadow-sm">
+      <CardHeader>
+        <CardTitle class="text-base font-medium">{{ t('user.credits.rechargeOrders') }}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div class="w-full overflow-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{{ t('user.credits.order') }}</TableHead>
+                <TableHead>{{ t('user.credits.package') }}</TableHead>
+                <TableHead>{{ t('user.credits.amount') }}</TableHead>
+                <TableHead>{{ t('user.credits.status') }}</TableHead>
+                <TableHead>{{ t('common.createdAt') }}</TableHead>
+                <TableHead>{{ t('user.credits.expiresAt') }}</TableHead>
+                <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="order in orders" :key="order.id">
+                <TableCell class="font-mono text-xs">{{ order.order_no }}</TableCell>
+                <TableCell>
+                  <div class="text-sm font-medium">{{ order.package_name }}</div>
+                  <div class="text-xs text-muted-foreground">{{ packageBenefits(order) }}</div>
+                </TableCell>
+                <TableCell class="font-mono text-sm">{{ order.price_amount }} {{ order.price_currency }}</TableCell>
+                <TableCell>
+                  <span :class="['inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', orderStatusStyle(order.status)]">
+                    {{ orderStatusLabel(order.status) }}
+                  </span>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.created_at) }}</TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground">{{ formatTime(order.expires_at) }}</TableCell>
+                <TableCell class="text-right">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    class="text-destructive hover:text-destructive"
+                    :disabled="order.status !== 'pending' || orderActionId === order.id"
+                    @click="cancelOrder(order)"
+                  >
+                    <CircleX class="mr-2 size-4" />
+                    {{ t('user.credits.cancelOrder') }}
+                  </Button>
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!orders.length">
+                <TableCell colspan="7" class="py-10 text-center text-sm text-muted-foreground">
+                  {{ t('user.credits.noRechargeOrders') }}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+      </CardContent>
+    </Card>
 
     <!-- Quotas Table -->
     <Card class="border-border/60 shadow-sm">

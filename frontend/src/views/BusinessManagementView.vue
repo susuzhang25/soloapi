@@ -25,11 +25,10 @@ import {
   Plus,
   ReceiptText,
   RefreshCw,
-  Send,
   TrendingDown,
   WalletCards,
 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Line } from 'vue-chartjs'
 import { useI18n } from 'vue-i18n'
 
@@ -71,7 +70,6 @@ import type { RequestLogRecord } from '@/lib/request-log-api'
 import {
   createAdminCreditPackage,
   cancelRechargeOrder,
-  grantRechargeOrder,
   listAdminCreditPackages,
   listAdminRechargeOrders,
   markRechargeOrderPaid,
@@ -116,8 +114,6 @@ const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null
 const availableModels = ref<ModelPricingRecord[]>([])
 const modelSearchQuery = ref('')
 const isModelDropdownOpen = ref(false)
-const dropdownStyle = ref<Record<string, string>>({})
-const dropdownTriggerRef = ref<HTMLElement | null>(null)
 
 const filteredModels = computed(() => {
   const query = modelSearchQuery.value.trim().toLowerCase()
@@ -174,26 +170,6 @@ async function fetchAvailableModels() {
   } catch {
     // ignore - fallback to manual input
   }
-}
-
-function toggleModelDropdown() {
-  if (isModelDropdownOpen.value) {
-    isModelDropdownOpen.value = false
-    return
-  }
-  // Calculate position from the trigger button
-  const el = dropdownTriggerRef.value
-  if (el) {
-    const rect = el.getBoundingClientRect()
-    dropdownStyle.value = {
-      position: 'fixed',
-      top: `${rect.bottom + 4}px`,
-      left: `${rect.left}px`,
-      width: `${rect.width}px`,
-      minWidth: '280px',
-    }
-  }
-  isModelDropdownOpen.value = true
 }
 
 const packageForm = reactive({
@@ -647,20 +623,6 @@ async function handleMarkPaid(order: RechargeOrder) {
   try {
     const updated = await markRechargeOrderPaid(connection.value, order.id)
     rechargeOrders.value = rechargeOrders.value.map(item => (item.id === updated.id ? updated : item))
-    setFeedback('success', t('business.orderMarkedPaid', { order: updated.order_no }))
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    orderActionId.value = null
-  }
-}
-
-async function handleGrantOrder(order: RechargeOrder) {
-  orderActionId.value = order.id
-  feedback.value = null
-  try {
-    const updated = await grantRechargeOrder(connection.value, order.id)
-    rechargeOrders.value = rechargeOrders.value.map(item => (item.id === updated.id ? updated : item))
     setFeedback('success', t('business.orderGranted', { order: updated.order_no }))
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -729,20 +691,13 @@ function refreshAll() {
   fetchBillingManagement()
 }
 
-function handleOutsideClick(event: MouseEvent) {
-  if (!isModelDropdownOpen.value) return
-  const target = event.target as HTMLElement
-  // Don't close if clicking the trigger button (it handles its own toggle)
-  if (dropdownTriggerRef.value?.contains(target)) return
-  // Don't close if clicking inside the dropdown
-  const dropdownEl = document.querySelector('.model-scope-dropdown')
-  if (dropdownEl?.contains(target)) return
+function onDialogPointerDownOutside(event: { target: EventTarget | null }) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.model-scope-dropdown')) return
   isModelDropdownOpen.value = false
 }
 
 onMounted(refreshAll)
-onMounted(() => document.addEventListener('click', handleOutsideClick))
-onBeforeUnmount(() => document.removeEventListener('click', handleOutsideClick))
 </script>
 
 <template>
@@ -991,14 +946,6 @@ onBeforeUnmount(() => document.removeEventListener('click', handleOutsideClick))
                           {{ t('business.markPaid') }}
                         </Button>
                         <Button
-                          size="sm"
-                          :disabled="order.status !== 'paid' || orderActionId === order.id"
-                          @click="handleGrantOrder(order)"
-                        >
-                          <Send class="mr-2 size-4" />
-                          {{ t('business.grantCredits') }}
-                        </Button>
-                        <Button
                           variant="outline"
                           size="sm"
                           class="text-destructive hover:text-destructive"
@@ -1102,7 +1049,7 @@ onBeforeUnmount(() => document.removeEventListener('click', handleOutsideClick))
     </template>
 
     <Dialog v-model:open="isPackageDialogOpen">
-      <DialogContent class="sm:max-w-2xl">
+      <DialogContent class="sm:max-w-2xl" @pointerDownOutside="onDialogPointerDownOutside" @interactOutside="onDialogPointerDownOutside">
         <DialogHeader>
           <DialogTitle>{{ editingPackage ? t('business.editPackage') : t('business.newCreditPackage') }}</DialogTitle>
           <DialogDescription>
@@ -1167,50 +1114,58 @@ onBeforeUnmount(() => document.removeEventListener('click', handleOutsideClick))
               <Label>{{ t('business.modelScope') }}</Label>
               <div class="relative">
                 <button
-                  ref="dropdownTriggerRef"
                   type="button"
                   class="flex h-9 w-full items-center justify-between rounded-md border border-slate-200 bg-white px-3 py-2 text-sm ring-offset-white focus:outline-none focus:ring-2 focus:ring-slate-950 focus:ring-offset-2"
-                  @click="toggleModelDropdown"
+                  @click.stop="isModelDropdownOpen = !isModelDropdownOpen"
                 >
                   <span class="truncate">{{ scopeDisplayName(packageForm.model_scope) }}</span>
                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ml-2 shrink-0 opacity-50"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
-                <Teleport to="body">
-                  <div v-if="isModelDropdownOpen" class="model-scope-dropdown fixed z-[9999] rounded-md border border-slate-200 bg-white p-0 shadow-lg" :style="dropdownStyle" @click.stop>
-                    <div class="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
-                      <Input v-model="modelSearchQuery" class="h-7 text-xs" :placeholder="t('business.searchModels')" />
-                      <button
-                        type="button"
-                        :class="[
-                          'shrink-0 rounded px-2 py-1 text-xs font-medium transition-colors',
-                          isAllModelsSelected ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                        ]"
-                        @click="toggleAllModels"
-                      >
-                        {{ isAllModelsSelected ? t('business.deselectAll') : t('business.selectAll') }}
-                      </button>
-                    </div>
-                    <div class="max-h-[240px] overflow-y-auto p-1">
-                      <label
-                        v-for="model in filteredModels"
-                        :key="model.model_id"
-                        class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50"
-                      >
-                        <input
-                          type="checkbox"
-                          :checked="selectedModelIds.has(model.model_id)"
-                          class="size-3.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
-                          @change="toggleModel(model.model_id)"
-                        />
-                        <span class="font-mono text-xs text-slate-700">{{ model.model_id }}</span>
-                        <span v-if="model.display_name && model.display_name !== model.model_id" class="text-xs text-slate-400">{{ model.display_name }}</span>
-                      </label>
-                      <div v-if="!filteredModels.length" class="px-2 py-3 text-center text-xs text-slate-400">
-                        {{ modelSearchQuery ? t('business.noMatchingModels') : t('business.noModelsAvailable') }}
-                      </div>
+                <!-- Invisible backdrop to close dropdown when clicking outside -->
+                <div v-if="isModelDropdownOpen" class="fixed inset-0 z-40" @click="isModelDropdownOpen = false" />
+                <div v-if="isModelDropdownOpen" class="model-scope-dropdown absolute left-0 top-full z-50 mt-1 w-full min-w-[280px] rounded-md border border-slate-200 bg-white p-0 shadow-lg" @click.stop>
+                  <div class="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+                    <input
+                      type="text"
+                      :value="modelSearchQuery"
+                      class="h-7 flex-1 rounded border border-slate-200 px-2 text-xs outline-none focus:border-violet-400"
+                      :placeholder="t('business.searchModels')"
+                      @input="modelSearchQuery = ($event.target as HTMLInputElement).value"
+                      @click.stop
+                      @keydown.stop
+                    />
+                    <button
+                      type="button"
+                      :class="[
+                        'shrink-0 rounded px-2 py-1 text-xs font-medium transition-colors',
+                        isAllModelsSelected ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ]"
+                      @click="toggleAllModels"
+                    >
+                      {{ isAllModelsSelected ? t('business.deselectAll') : t('business.selectAll') }}
+                    </button>
+                  </div>
+                  <div class="max-h-[240px] overflow-y-auto p-1">
+                    <label
+                      v-for="model in filteredModels"
+                      :key="model.model_id"
+                      class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        :checked="selectedModelIds.has(model.model_id)"
+                        class="size-3.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                        @click.stop
+                        @change="toggleModel(model.model_id)"
+                      />
+                      <span class="font-mono text-xs text-slate-700">{{ model.model_id }}</span>
+                      <span v-if="model.display_name && model.display_name !== model.model_id" class="text-xs text-slate-400">{{ model.display_name }}</span>
+                    </label>
+                    <div v-if="!filteredModels.length" class="px-2 py-3 text-center text-xs text-slate-400">
+                      {{ modelSearchQuery ? t('business.noMatchingModels') : t('business.noModelsAvailable') }}
                     </div>
                   </div>
-                </Teleport>
+                </div>
               </div>
             </div>
             <div class="space-y-2">

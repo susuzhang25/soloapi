@@ -431,13 +431,6 @@ export async function markRechargeOrderPaid(
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
-export async function grantRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
-  try {
-    const r = await apiClient(config).post<RechargeOrder>(`/admin/recharge-orders/${orderId}/grant`)
-    return r.data
-  } catch (e) { throw normalizeAxiosError(e) }
-}
-
 export async function cancelRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
   try {
     const r = await apiClient(config).post<RechargeOrder>(`/admin/recharge-orders/${orderId}/cancel`)

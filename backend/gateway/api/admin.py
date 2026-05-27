@@ -304,21 +304,10 @@ def mark_recharge_order_paid(request, order_id: str, payload: RechargeOrderMarkP
     try:
         order = PackageGrantService.mark_paid(
             order_id=order_id,
+            operator=request.api_user,
             payment_provider=payload.payment_provider,
             payment_trade_no=payload.payment_trade_no,
         )
-    except CreditRechargeOrder.DoesNotExist:
-        raise HttpError(404, "Order not found")
-    except ValueError as exc:
-        raise HttpError(400, str(exc)) from exc
-    return _recharge_order_to_dict(CreditRechargeOrder.objects.select_related("user", "package").get(pk=order.pk))
-
-
-@api.post("/admin/recharge-orders/{order_id}/grant", response=RechargeOrderOut, tags=["Admin"])
-@_require_admin
-def grant_recharge_order(request, order_id: str):
-    try:
-        order = PackageGrantService.grant_order(order_id=order_id, operator=request.api_user)
     except CreditRechargeOrder.DoesNotExist:
         raise HttpError(404, "Order not found")
     except ValueError as exc:
