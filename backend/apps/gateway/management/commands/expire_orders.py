@@ -10,7 +10,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from gateway.services.credit import PackageGrantService
+from apps.billing.services import PackageGrantService
 
 
 class Command(BaseCommand):

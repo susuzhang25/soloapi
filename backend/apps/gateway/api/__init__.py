@@ -21,4 +21,6 @@ auth_api = NinjaAPI(
 )
 
 # Import sub-modules so their @api.get / @auth_api.post decorators are executed.
+from apps.billing import api_admin as billing_api_admin  # noqa: E402, F401
+from apps.billing import api_user as billing_api_user  # noqa: E402, F401
 from gateway.api import admin, auth, user  # noqa: E402, F401

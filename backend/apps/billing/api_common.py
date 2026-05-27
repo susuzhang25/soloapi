@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from decimal import Decimal, InvalidOperation
+
+from gateway.api.deps import _ts
+from gateway.api.schemas import CreditPackageIn
+from gateway.models import CreditPackage, CreditRechargeOrder
+from gateway.services.quota import normalize_model_scope
+
+
+def credit_package_to_dict(package: CreditPackage) -> dict:
+    return {
+        "id": str(package.id),
+        "name": package.name,
+        "description": package.description,
+        "package_type": package.package_type,
+        "price_amount": str(package.price_amount),
+        "price_currency": package.price_currency,
+        "credit_amount": str(package.credit_amount),
+        "request_count": package.request_count,
+        "model_scope": package.model_scope,
+        "valid_days": package.valid_days,
+        "is_active": package.is_active,
+        "sort_order": package.sort_order,
+        "created_at": _ts(package.created_at),
+        "updated_at": _ts(package.updated_at),
+    }
+
+
+def recharge_order_to_dict(order: CreditRechargeOrder) -> dict:
+    return {
+        "id": str(order.id),
+        "order_no": order.order_no,
+        "user_id": str(order.user_id),
+        "username": getattr(order.user, "username", None),
+        "package_id": str(order.package_id) if order.package_id else None,
+        "package_name": order.package_name,
+        "package_type": order.package_type,
+        "status": order.status,
+        "price_amount": str(order.price_amount),
+        "price_currency": order.price_currency,
+        "credit_amount": str(order.credit_amount),
+        "request_count": order.request_count,
+        "model_scope": order.model_scope or None,
+        "valid_days": order.valid_days,
+        "payment_provider": order.payment_provider or None,
+        "payment_trade_no": order.payment_trade_no or None,
+        "paid_at": _ts(order.paid_at),
+        "granted_at": _ts(order.granted_at),
+        "expires_at": _ts(order.expires_at),
+        "created_at": _ts(order.created_at),
+        "updated_at": _ts(order.updated_at),
+    }
+
+
+def validate_credit_package_payload(payload: CreditPackageIn) -> dict:
+    package_type = payload.package_type
+    if package_type not in {"credit", "request_quota", "mixed"}:
+        raise ValueError("Invalid package_type")
+
+    try:
+        price_amount = Decimal(payload.price_amount)
+        credit_amount = Decimal(payload.credit_amount)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("Invalid decimal amount") from exc
+    if price_amount < 0:
+        raise ValueError("price_amount must be non-negative")
+    if credit_amount < 0:
+        raise ValueError("credit_amount must be non-negative")
+    if payload.request_count < 0:
+        raise ValueError("request_count must be non-negative")
+    if payload.valid_days is not None and payload.valid_days <= 0:
+        raise ValueError("valid_days must be positive")
+    if package_type == "credit" and credit_amount <= 0:
+        raise ValueError("credit package requires credit_amount")
+    if package_type == "request_quota" and payload.request_count <= 0:
+        raise ValueError("request_quota package requires request_count")
+    if package_type == "mixed" and credit_amount <= 0 and payload.request_count <= 0:
+        raise ValueError("mixed package requires credit_amount or request_count")
+
+    model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else "*"
+    return {
+        "package_type": package_type,
+        "price_amount": price_amount,
+        "credit_amount": credit_amount,
+        "model_scope": model_scope,
+    }
+

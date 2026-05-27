@@ -45,3 +45,4 @@ class AccountStateService:
         if not user_id:
             return
         safe_delete(cls._key(user_id))
+

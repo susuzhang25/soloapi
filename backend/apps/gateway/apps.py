@@ -29,7 +29,7 @@ def _invalidate_api_key_runtime_state(sender, instance, **kwargs) -> None:
 
 
 def _update_user_runtime_state(sender, instance, **kwargs) -> None:
-    from gateway.services.account_state import AccountStateService
+    from apps.wallet.cache import AccountStateService
 
     AccountStateService.set_balance(str(instance.pk), instance.balance)
 
@@ -43,7 +43,7 @@ def _reload_model_mapping_cache(sender, instance, **kwargs) -> None:
 
 
 def _reload_cost_cache(sender, instance, **kwargs) -> None:
-    from gateway.services.cost import CostService
+    from apps.billing.calculators import CostService
 
     CostService.reload()
 

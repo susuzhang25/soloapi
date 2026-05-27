@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from gateway.services.cost import CostService
+from apps.billing.calculators import CostService
 from gateway.services.model_mapping import ModelMappingService
 
 

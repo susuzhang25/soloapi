@@ -453,6 +453,7 @@ class CreditRechargeOrder(models.Model):
         ("granted", "Granted"),
         ("cancelled", "Cancelled"),
         ("expired", "Expired"),
+        ("refunded", "Refunded"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")

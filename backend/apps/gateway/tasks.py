@@ -17,16 +17,16 @@ from django.db.models import F
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
 
+from apps.billing.calculators import CostService
+from apps.wallet.cache import AccountStateService
+from apps.wallet.ledger import CreditLedgerService
 from gateway.models import ApiKey, Provider, RequestLog, UserRequestQuota
-from gateway.services.account_state import AccountStateService
-from gateway.services.cost import CostService
-from gateway.services.credit import CreditLedgerService
 from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
 
 
 @task()
 def expire_pending_recharge_orders(user_id: str | None = None) -> int:
-    from gateway.services.credit import PackageGrantService
+    from apps.billing.services import PackageGrantService
 
     return PackageGrantService.expire_pending_orders(user_id=user_id)
 
