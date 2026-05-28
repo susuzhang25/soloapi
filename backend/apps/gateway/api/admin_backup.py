@@ -1,5 +1,6 @@
 import gzip
 import io
+import json
 
 from django.conf import settings
 from django.core import management
@@ -13,6 +14,85 @@ from gateway.api.schemas import BackupCreatedOut, BackupRecordOut, BackupStatusO
 
 
 router = Router(tags=["Admin"])
+
+BACKUP_APP_LABELS = ("users", "wallet", "products", "billing", "gateway", "payment")
+NULLABLE_USER_REF_MODELS = {"gateway.apikey", "gateway.requestlog"}
+USER_MODEL_LABELS = {"users.user", "gateway.user"}
+
+
+def _dump_project_data(stdout):
+    management.call_command("dumpdata", *BACKUP_APP_LABELS, indent=2, stdout=stdout)
+
+
+def _fixture_user_pks(objects: list[dict]) -> set[str]:
+    return {
+        str(obj.get("pk"))
+        for obj in objects
+        if obj.get("model") in USER_MODEL_LABELS and obj.get("pk") is not None
+    }
+
+
+def _existing_user_pks() -> set[str]:
+    from gateway.models import User
+
+    return {str(pk) for pk in User.objects.values_list("pk", flat=True)}
+
+
+def _normalize_restore_data(data: str, valid_user_pks: set[str]) -> str:
+    objects = json.loads(data)
+    if not isinstance(objects, list):
+        return data
+
+    changed = False
+    for obj in objects:
+        if obj.get("model") not in NULLABLE_USER_REF_MODELS:
+            continue
+        fields = obj.get("fields")
+        if not isinstance(fields, dict):
+            continue
+        user_id = fields.get("user")
+        if user_id and str(user_id) not in valid_user_pks:
+            fields["user"] = None
+            changed = True
+
+    if not changed:
+        return data
+    return json.dumps(objects, ensure_ascii=False, indent=2)
+
+
+def _fixture_table_names(objects: list[dict]) -> list[str]:
+    from django.apps import apps
+
+    table_names = []
+    seen = set()
+    for obj in objects:
+        model_label = obj.get("model")
+        if not isinstance(model_label, str) or "." not in model_label:
+            continue
+        app_label, model_name = model_label.split(".", 1)
+        try:
+            model = apps.get_model(app_label, model_name)
+        except LookupError:
+            continue
+        table_name = model._meta.db_table
+        if table_name not in seen:
+            seen.add(table_name)
+            table_names.append(table_name)
+    return table_names
+
+
+def _flush_fixture_tables(objects: list[dict]) -> None:
+    from django.core.management.color import no_style
+    from django.db import connection
+
+    table_names = _fixture_table_names(objects)
+    if not table_names:
+        return
+
+    sql_list = connection.ops.sql_flush(no_style(), table_names, reset_sequences=True, allow_cascade=True)
+    with connection.cursor() as cursor:
+        for sql in sql_list:
+            cursor.execute(sql)
 
 
 @router.get("/admin/backup/status", response=BackupStatusOut)
@@ -36,7 +116,7 @@ def backup_now(request):
     backup_file = backup_dir / f"backup_{timestamp}.json.gz"
 
     buf = io.StringIO()
-    management.call_command("dumpdata", "gateway", indent=2, stdout=buf)
+    _dump_project_data(buf)
     with gzip.open(str(backup_file), "wt", encoding="utf-8") as gz:
         gz.write(buf.getvalue())
 
@@ -119,7 +199,7 @@ def restore_backup(request, filename: str):
         ts = timezone.now().strftime("%Y%m%d_%H%M%S")
         safety_file = backup_dir / f"pre_restore_{ts}.json.gz"
         buf = io.StringIO()
-        management.call_command("dumpdata", "gateway", indent=2, stdout=buf)
+        _dump_project_data(buf)
         with gzip.open(str(safety_file), "wt", encoding="utf-8") as gz:
             gz.write(buf.getvalue())
         safety = {
@@ -140,10 +220,19 @@ def restore_backup(request, filename: str):
         else:
             raise HttpError(400, "不支持该备份格式")
 
+        objects = json.loads(data)
+        fixture_user_pks = _fixture_user_pks(objects) if isinstance(objects, list) else set()
+        includes_users = bool(fixture_user_pks)
+        valid_user_pks = fixture_user_pks if includes_users else _existing_user_pks()
+        data = _normalize_restore_data(data, valid_user_pks)
+
         tmp = backup_dir / "_restore_tmp.json"
         tmp.write_text(data, encoding="utf-8")
-        management.call_command("flush", interactive=False, verbosity=0)
-        management.call_command("migrate", "--run-syncdb", verbosity=0)
+        if includes_users:
+            management.call_command("flush", interactive=False, verbosity=0)
+            management.call_command("migrate", "--run-syncdb", verbosity=0)
+        elif isinstance(objects, list):
+            _flush_fixture_tables(objects)
         management.call_command("loaddata", str(tmp), verbosity=0)
         tmp.unlink(missing_ok=True)
     except Exception as e:
@@ -162,7 +251,7 @@ def restore_backup(request, filename: str):
 @_require_admin
 def download_database(request):
     buf = io.StringIO()
-    management.call_command("dumpdata", "gateway", indent=2, stdout=buf)
+    _dump_project_data(buf)
     content = buf.getvalue().encode("utf-8")
 
     resp = StreamingHttpResponse(io.BytesIO(content), content_type="application/json")
