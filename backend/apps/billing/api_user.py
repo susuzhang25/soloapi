@@ -58,27 +58,21 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
         raise HttpError(400, "Order is not pending")
     return_url = PaymentService.build_public_url(request, "/user/credits")
     try:
-        if payload.payway == "wx" and not payload.openid:
-            if not PaymentService.get_provider():
-                raise ValueError("Payment not configured")
-            token = PaymentService.ensure_checkout_token(order)
-            path = "/api/mbd/wx-checkout?" + urlencode(
-                {
-                    "order_id": str(order.id),
-                    "token": token,
-                    "return_url": return_url,
-                }
-            )
-            return {"pay_url": PaymentService.build_public_url(request, path), "pay_html": ""}
-        result = PaymentService.create_checkout(
-            order=order,
-            payway=payload.payway,
-            return_url=return_url,
-            openid=payload.openid,
+        methods = PaymentService.available_methods()
+        if payload.payway not in methods:
+            raise ValueError("Unsupported payment method")
+        token = PaymentService.ensure_checkout_token(order)
+        path = "/api/mbd/checkout?" + urlencode(
+            {
+                "order_id": str(order.id),
+                "token": token,
+                "payway": payload.payway,
+                "return_url": return_url,
+            }
         )
+        return {"pay_url": PaymentService.build_public_url(request, path), "pay_html": ""}
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
-    return {"pay_url": result.pay_url, "pay_html": result.pay_html}
 
 
 @router.get("/user/payment/methods")

@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 class PaymentService:
     MBD_OUT_TRADE_NO_KEY = "mbd_out_trade_no"
     MBD_CHECKOUT_TOKEN_KEY = "mbd_checkout_token"
+    MBD_ORDER_NO_MAX_LENGTH = 32
 
     @staticmethod
     def build_public_url(request, path: str) -> str:
@@ -41,11 +42,17 @@ class PaymentService:
         if existing:
             return existing
 
-        out_trade_no = order.id.hex
+        out_trade_no = order.order_no
+        if not cls.is_mbd_order_no_compatible(out_trade_no):
+            out_trade_no = order.id.hex
         metadata[cls.MBD_OUT_TRADE_NO_KEY] = out_trade_no
         order.metadata = metadata
         order.save(update_fields=["metadata", "updated_at"])
         return out_trade_no
+
+    @classmethod
+    def is_mbd_order_no_compatible(cls, order_no: str) -> bool:
+        return bool(order_no and len(order_no) <= cls.MBD_ORDER_NO_MAX_LENGTH and order_no.isalnum())
 
     @classmethod
     def ensure_checkout_token(cls, order: CreditRechargeOrder) -> str:

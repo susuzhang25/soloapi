@@ -156,6 +156,75 @@ def test_mbd_wx_checkout_renders_jsapi_html(monkeypatch):
     ]
 
 
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="http://soloapi.tech:20042")
+def test_mbd_checkout_renders_qr_cashier():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="qr-cashier-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    token = PaymentService.ensure_checkout_token(order)
+
+    response = Client().get(f"/api/mbd/checkout?order_id={order.id}&token={token}&payway=alipay")
+
+    assert response.status_code == 200
+    body = response.content.decode()
+    assert "支付宝扫码支付" in body
+    assert order.order_no in body
+    assert "mobile=1" in body
+    assert "<svg" in body
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="http://soloapi.tech:20042")
+def test_mbd_checkout_mobile_alipay_returns_payment_html(monkeypatch):
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="mobile-alipay-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    token = PaymentService.ensure_checkout_token(order)
+    calls = []
+
+    def fake_create_checkout(cls, *, order, payway, return_url="", openid=None):
+        calls.append({"order": order.id, "payway": payway, "return_url": return_url, "openid": openid})
+        return CheckoutResult(pay_html="<form>alipay</form>")
+
+    monkeypatch.setattr(PaymentService, "create_checkout", classmethod(fake_create_checkout))
+
+    response = Client().get(f"/api/mbd/checkout?order_id={order.id}&token={token}&payway=alipay&mobile=1")
+
+    assert response.status_code == 200
+    assert response.content == b"<form>alipay</form>"
+    assert calls == [
+        {
+            "order": order.id,
+            "payway": "alipay",
+            "return_url": "http://soloapi.tech:20042/user/credits",
+            "openid": None,
+        }
+    ]
+
+
 def test_mbd_provider_surfaces_code_message_errors(monkeypatch):
     def fake_post(url, *, json, timeout):
         return FakeResponse({"code": "PARAM_ERROR", "message": "商户订单号错误，请核实后再试"})
@@ -296,12 +365,13 @@ def test_payment_service_create_checkout_uses_payment_settings_and_order(monkeyp
 
     assert result.pay_url == "https://pay.example/checkout"
     order.refresh_from_db()
-    assert order.metadata["mbd_out_trade_no"] == order.id.hex
+    assert len(order.order_no) <= 32
+    assert order.metadata["mbd_out_trade_no"] == order.order_no
     assert calls == [
         {
             "app_id": "app",
             "app_key": "secret",
-            "order_no": order.id.hex,
+            "order_no": order.order_no,
             "amount": "9.90",
             "currency": "CNY",
             "description": "Checkout Starter",

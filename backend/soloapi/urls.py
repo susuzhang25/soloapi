@@ -6,7 +6,7 @@ from django.http import FileResponse, JsonResponse
 from django.urls import path, re_path
 from gateway.api import api, auth_api
 
-from apps.payment.views import mbd_payment_callback, mbd_wx_checkout
+from apps.payment.views import mbd_checkout, mbd_payment_callback, mbd_wx_checkout
 from gateway import proxy
 
 admin.site.site_header = "SoloAPI 管理后台"
@@ -51,6 +51,7 @@ urlpatterns = [
     path("api/", api.urls),
     # MBD (面包多) payment callback – must be before the SPA catch-all
     path("api/mbd/callback", mbd_payment_callback, name="mbd-callback"),
+    path("api/mbd/checkout", mbd_checkout, name="mbd-checkout"),
     path("api/mbd/wx-checkout", mbd_wx_checkout, name="mbd-wx-checkout"),
     # Gateway proxy endpoints
     path("v1", api_root, name="api_root"),

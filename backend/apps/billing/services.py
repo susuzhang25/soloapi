@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import uuid
-from decimal import Decimal
 
 from django.conf import settings
-from django.db import IntegrityError, transaction as db_transaction
+from django.db import IntegrityError
+from django.db import transaction as db_transaction
 from django.utils import timezone
+from gateway.services.quota import normalize_model_scope
 
-from apps.wallet.ledger import CreditLedgerService
 from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
 from apps.users.models import User
-from gateway.services.quota import normalize_model_scope
+from apps.wallet.ledger import CreditLedgerService
 
 
 class PackageGrantService:
@@ -21,7 +21,10 @@ class PackageGrantService:
 
     @classmethod
     def generate_order_no(cls) -> str:
-        return f"{cls.ORDER_PREFIX}{timezone.now():%Y%m%d%H%M%S%f}{uuid.uuid4().hex[:12].upper()}"
+        prefix = "".join(ch for ch in cls.ORDER_PREFIX.upper() if ch.isalnum())[:6] or "CR"
+        timestamp = f"{timezone.now():%y%m%d%H%M%S}"
+        suffix_len = max(8, 32 - len(prefix) - len(timestamp))
+        return f"{prefix}{timestamp}{uuid.uuid4().hex[:suffix_len].upper()}"
 
     @staticmethod
     def expire_pending_orders(*, user_id: str | None = None) -> int:

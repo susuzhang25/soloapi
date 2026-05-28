@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import io
 import json
 import logging
+from html import escape
 from urllib.parse import urlencode
 
+import qrcode
+import qrcode.image.svg
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
@@ -14,6 +18,19 @@ from apps.payment.services import PaymentService
 logger = logging.getLogger(__name__)
 
 
+def _qr_svg(url: str) -> str:
+    qr = qrcode.QRCode(border=2, box_size=8)
+    qr.add_data(url)
+    qr.make(fit=True)
+    image = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+    output = io.BytesIO()
+    image.save(output)
+    svg = output.getvalue().decode("utf-8")
+    if svg.startswith("<?xml"):
+        svg = svg.split("\n", 1)[1]
+    return svg
+
+
 def _safe_return_url(request) -> str:
     return_url = request.GET.get("return_url", "")
     default_return_url = PaymentService.build_public_url(request, "/user/credits")
@@ -21,6 +38,76 @@ def _safe_return_url(request) -> str:
     if return_url and return_url.startswith(f"{public_base_url}/"):
         return return_url
     return default_return_url
+
+
+def _load_checkout_order(order_id: str, token: str) -> CreditRechargeOrder | HttpResponse:
+    try:
+        order = CreditRechargeOrder.objects.get(pk=order_id)
+    except (CreditRechargeOrder.DoesNotExist, ValueError):
+        return HttpResponseBadRequest("Invalid order")
+
+    if order.status != "pending":
+        return HttpResponseBadRequest("Order is not pending")
+    if not PaymentService.checkout_token_matches(order, token):
+        return HttpResponseForbidden("Invalid checkout token")
+    return order
+
+
+def _mobile_checkout_url(request, payway: str) -> str:
+    params = request.GET.copy()
+    params["payway"] = payway
+    params["mobile"] = "1"
+    params.pop("openid", None)
+    return PaymentService.build_public_url(request, f"{request.path}?{params.urlencode()}")
+
+
+def _render_qr_cashier(order: CreditRechargeOrder, *, payway: str, mobile_url: str, return_url: str) -> str:
+    qr_svg = _qr_svg(mobile_url)
+    method_label = "支付宝" if payway == "alipay" else "微信"
+    scan_label = "请用支付宝扫码支付" if payway == "alipay" else "请用微信扫码支付"
+    escaped_order_no = escape(order.order_no)
+    escaped_amount = escape(f"{order.price_amount} {order.price_currency}")
+    escaped_package = escape(order.package_name)
+    escaped_method = escape(method_label)
+    escaped_scan_label = escape(scan_label)
+    escaped_mobile_url = escape(mobile_url, quote=True)
+    escaped_return_url = escape(return_url, quote=True)
+    return f"""<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoloAPI {escaped_method}扫码支付</title>
+  <style>
+    body{{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f8fafc;color:#0f172a}}
+    main{{width:min(420px,calc(100vw - 40px));background:white;border:1px solid #e2e8f0;border-radius:14px;padding:28px;box-shadow:0 20px 45px rgba(15,23,42,.08);text-align:center}}
+    h1{{font-size:22px;margin:0 0 6px}}
+    p{{color:#64748b;font-size:14px;line-height:1.6;margin:6px 0}}
+    .qr{{display:grid;place-items:center;margin:22px auto 16px;width:260px;height:260px;border:1px solid #e2e8f0;border-radius:12px;background:white}}
+    .qr svg{{width:232px;height:232px}}
+    dl{{display:grid;grid-template-columns:72px 1fr;gap:8px 12px;margin:18px 0 0;text-align:left;font-size:13px}}
+    dt{{color:#64748b}}
+    dd{{margin:0;word-break:break-all}}
+    a.button{{display:block;margin-top:18px;border-radius:8px;background:#2563eb;color:white;text-decoration:none;font-weight:600;padding:12px 14px}}
+    a.link{{display:block;margin-top:12px;color:#64748b;font-size:13px}}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{escaped_method}扫码支付</h1>
+    <p>{escaped_scan_label}</p>
+    <div class="qr">{qr_svg}</div>
+    <p>手机支付完成后，原页面会自动更新订单状态。</p>
+    <dl>
+      <dt>订单号</dt><dd>{escaped_order_no}</dd>
+      <dt>套餐</dt><dd>{escaped_package}</dd>
+      <dt>金额</dt><dd>{escaped_amount}</dd>
+    </dl>
+    <a class="button" href="{escaped_mobile_url}">在本机继续支付</a>
+    <a class="link" href="{escaped_return_url}">返回 SoloAPI</a>
+  </main>
+</body>
+</html>"""
 
 
 @csrf_exempt
@@ -44,6 +131,55 @@ def mbd_payment_callback(request):
     except Exception:
         logger.exception("MBD webhook processing error")
         return JsonResponse({"status": "error", "message": "server error"}, status=500)
+
+
+@require_GET
+def mbd_checkout(request):
+    payway = request.GET.get("payway", "alipay")
+    if payway not in {"wx", "alipay"}:
+        return HttpResponseBadRequest("Unsupported payment method")
+
+    loaded = _load_checkout_order(request.GET.get("order_id", ""), request.GET.get("token", ""))
+    if isinstance(loaded, HttpResponse):
+        return loaded
+    order = loaded
+
+    if not PaymentService.get_provider():
+        return HttpResponseBadRequest("Payment not configured")
+
+    return_url = _safe_return_url(request)
+    if request.GET.get("mobile") != "1":
+        mobile_url = _mobile_checkout_url(request, payway)
+        return HttpResponse(
+            _render_qr_cashier(order, payway=payway, mobile_url=mobile_url, return_url=return_url),
+            content_type="text/html; charset=utf-8",
+        )
+
+    openid = request.GET.get("openid", "")
+    if payway == "wx" and not openid:
+        provider = PaymentService.get_provider()
+        if not provider:
+            return HttpResponseBadRequest("Payment not configured")
+        target_url = _mobile_checkout_url(request, payway)
+        openid_url = "https://p.mbd.pub/openid?" + urlencode({"app_id": provider.app_id, "target_url": target_url})
+        return HttpResponseRedirect(openid_url)
+
+    try:
+        result = PaymentService.create_checkout(
+            order=order,
+            payway=payway,
+            return_url=return_url,
+            openid=openid or None,
+        )
+    except ValueError as exc:
+        logger.warning("MBD checkout error: %s", exc)
+        return HttpResponseBadRequest(str(exc))
+
+    if result.pay_html:
+        return HttpResponse(result.pay_html, content_type="text/html; charset=utf-8")
+    if result.pay_url:
+        return HttpResponseRedirect(result.pay_url)
+    return HttpResponseBadRequest("MBD checkout did not return payment content")
 
 
 @require_GET
