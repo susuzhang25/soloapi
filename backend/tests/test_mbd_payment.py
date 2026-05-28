@@ -1,11 +1,14 @@
 from decimal import Decimal
 
 import pytest
-from gateway.models import CreditPackage, CreditRechargeOrder, GatewaySettings, User
 
+from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.billing.services import PackageGrantService
+from apps.payment.models import PaymentSettings
+from apps.payment.providers.base import CheckoutResult
 from apps.payment.providers.mbd import ALIPAY_URL, WX_PREPAY_URL, MbdPayProvider
 from apps.payment.services import PaymentService
+from apps.users.models import User
 
 
 class FakeResponse:
@@ -57,6 +60,23 @@ def test_mbd_provider_posts_json_and_parses_checkout(monkeypatch):
     assert all("sign" in call[1] for call in calls)
 
 
+def test_mbd_provider_surfaces_code_message_errors(monkeypatch):
+    def fake_post(url, *, json, timeout):
+        return FakeResponse({"code": "PARAM_ERROR", "message": "商户订单号错误，请核实后再试"})
+
+    monkeypatch.setattr("apps.payment.providers.mbd.httpx.post", fake_post)
+    provider = MbdPayProvider(app_id="app", app_key="secret")
+
+    with pytest.raises(ValueError, match="商户订单号错误"):
+        provider.create_checkout(
+            order_no="CR202605281234567890123456789012",
+            amount="12.34",
+            currency="CNY",
+            description="Starter",
+            payway="wx",
+        )
+
+
 def test_mbd_provider_rejects_unsupported_payway():
     provider = MbdPayProvider(app_id="app", app_key="secret")
 
@@ -73,11 +93,11 @@ def test_mbd_provider_rejects_unsupported_payway():
 
 @pytest.mark.django_db(transaction=True)
 def test_mbd_webhook_grants_matching_unsigned_payment():
-    gs = GatewaySettings.load()
-    gs.mbd_enabled = True
-    gs.mbd_app_id = "app"
-    gs.mbd_app_key = "secret"
-    gs.save()
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
 
     user = User.objects.create(username="mbd-user", balance=Decimal("0"))
     package = CreditPackage.objects.create(
@@ -108,11 +128,11 @@ def test_mbd_webhook_grants_matching_unsigned_payment():
 
 @pytest.mark.django_db(transaction=True)
 def test_mbd_webhook_rejects_amount_mismatch():
-    gs = GatewaySettings.load()
-    gs.mbd_enabled = True
-    gs.mbd_app_id = "app"
-    gs.mbd_app_key = "secret"
-    gs.save()
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
 
     user = User.objects.create(username="mbd-mismatch-user", balance=Decimal("0"))
     package = CreditPackage.objects.create(
@@ -136,3 +156,92 @@ def test_mbd_webhook_rejects_amount_mismatch():
 
     order.refresh_from_db()
     assert CreditRechargeOrder.objects.get(pk=order.pk).status == "pending"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_payment_service_create_checkout_uses_payment_settings_and_order(monkeypatch):
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+    user = User.objects.create(username="checkout-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Checkout Starter",
+        package_type="credit",
+        price_amount=Decimal("9.90"),
+        price_currency="CNY",
+        credit_amount=Decimal("50"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    calls = []
+
+    def fake_create_checkout(self, *, order_no, amount, currency, description, payway, return_url=""):
+        calls.append(
+            {
+                "app_id": self.app_id,
+                "app_key": self.app_key,
+                "order_no": order_no,
+                "amount": amount,
+                "currency": currency,
+                "description": description,
+                "payway": payway,
+                "return_url": return_url,
+            }
+        )
+        return CheckoutResult(pay_url="https://pay.example/checkout")
+
+    monkeypatch.setattr(MbdPayProvider, "create_checkout", fake_create_checkout)
+
+    assert PaymentService.available_methods() == ["wx", "alipay"]
+    result = PaymentService.create_checkout(order=order, payway="wx", return_url="https://example.com/return")
+
+    assert result.pay_url == "https://pay.example/checkout"
+    order.refresh_from_db()
+    assert order.metadata["mbd_out_trade_no"] == order.id.hex
+    assert calls == [
+        {
+            "app_id": "app",
+            "app_key": "secret",
+            "order_no": order.id.hex,
+            "amount": "9.90",
+            "currency": "CNY",
+            "description": "Checkout Starter",
+            "payway": "wx",
+            "return_url": "https://example.com/return",
+        }
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mbd_webhook_finds_order_by_metadata_out_trade_no():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="mbd-metadata-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    order.metadata = {"mbd_out_trade_no": order.id.hex}
+    order.save(update_fields=["metadata", "updated_at"])
+
+    PaymentService.handle_webhook(
+        {
+            "description": "Starter",
+            "out_trade_no": order.id.hex,
+            "amount": 1990,
+            "charge_id": "mbd-charge-metadata",
+            "payway": 1,
+        }
+    )
+
+    order.refresh_from_db()
+    assert order.status == "granted"
+    assert order.payment_trade_no == "mbd-charge-metadata"

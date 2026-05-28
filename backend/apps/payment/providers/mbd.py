@@ -53,6 +53,10 @@ class MbdPayProvider(BasePaymentProvider):
             raise ValueError("MBD payment response is not an object")
         if data.get("error"):
             raise ValueError(f"MBD payment error: {data['error']}")
+        code = str(data.get("code") or "").strip()
+        if code and code not in {"0", "SUCCESS", "OK"}:
+            message = str(data.get("message") or data.get("msg") or code)
+            raise ValueError(f"MBD payment error: {message}")
         return data
 
     def create_checkout(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from decimal import Decimal, InvalidOperation
 
 from apps.billing.models import CreditRechargeOrder
@@ -13,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 
 class PaymentService:
+    MBD_OUT_TRADE_NO_KEY = "mbd_out_trade_no"
+
     @staticmethod
     def get_provider() -> MbdPayProvider | None:
         gs = PaymentSettings.load_with_gateway_fallback()
@@ -21,12 +24,41 @@ class PaymentService:
         return MbdPayProvider(app_id=gs.mbd_app_id, app_key=gs.mbd_app_key)
 
     @classmethod
+    def _get_mbd_out_trade_no(cls, order: CreditRechargeOrder) -> str:
+        metadata = dict(order.metadata or {})
+        existing = str(metadata.get(cls.MBD_OUT_TRADE_NO_KEY) or "")
+        if existing:
+            return existing
+
+        out_trade_no = order.id.hex
+        metadata[cls.MBD_OUT_TRADE_NO_KEY] = out_trade_no
+        order.metadata = metadata
+        order.save(update_fields=["metadata", "updated_at"])
+        return out_trade_no
+
+    @classmethod
+    def _find_order_by_mbd_out_trade_no(cls, out_trade_no: str) -> CreditRechargeOrder | None:
+        order = CreditRechargeOrder.objects.filter(order_no=out_trade_no).first()
+        if order:
+            return order
+        order = CreditRechargeOrder.objects.filter(metadata__mbd_out_trade_no=out_trade_no).first()
+        if order:
+            return order
+        try:
+            return CreditRechargeOrder.objects.filter(pk=uuid.UUID(out_trade_no)).first()
+        except (TypeError, ValueError, AttributeError):
+            return None
+
+    @classmethod
     def create_checkout(cls, *, order, payway: str, return_url: str = "") -> CheckoutResult:
         provider = cls.get_provider()
         if not provider:
             raise ValueError("Payment not configured")
+        order_no = order.order_no
+        if isinstance(provider, MbdPayProvider):
+            order_no = cls._get_mbd_out_trade_no(order)
         return provider.create_checkout(
-            order_no=order.order_no,
+            order_no=order_no,
             amount=str(order.price_amount),
             currency=order.price_currency,
             description=order.package_name,
@@ -45,7 +77,7 @@ class PaymentService:
         order_no = parsed["order_no"]
         if not order_no:
             raise ValueError("Missing order_no in webhook data")
-        order = CreditRechargeOrder.objects.filter(order_no=order_no).first()
+        order = cls._find_order_by_mbd_out_trade_no(order_no)
         if not order:
             raise ValueError(f"Order not found: {order_no}")
         if order.status in ("granted", "paid"):
