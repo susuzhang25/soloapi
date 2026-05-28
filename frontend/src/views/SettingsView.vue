@@ -578,11 +578,11 @@ function onTabChange(tab: SettingsTab) {
               <Input v-model.number="gwSettings.provider_cache_ttl" type="number" min="5" max="600" />
             </div>
             <div class="flex items-center gap-3">
-              <Switch :checked="gwSettings.provider_cache_enabled" @update:checked="gwSettings.provider_cache_enabled = $event" />
+              <Switch :model-value="gwSettings.provider_cache_enabled" @update:model-value="gwSettings.provider_cache_enabled = $event" />
               <Label>{{ t('settings.providerCacheEnabled') }}</Label>
             </div>
             <div class="flex items-center gap-3">
-              <Switch :checked="gwSettings.failover_enabled" @update:checked="gwSettings.failover_enabled = $event" />
+              <Switch :model-value="gwSettings.failover_enabled" @update:model-value="gwSettings.failover_enabled = $event" />
               <Label>{{ t('settings.failoverEnabled') }}</Label>
             </div>
           </CardContent>
@@ -649,7 +649,7 @@ function onTabChange(tab: SettingsTab) {
               <Input v-model.number="gwSettings.default_max_tokens" type="number" min="128" />
             </div>
             <div class="flex items-center gap-3">
-              <Switch :checked="gwSettings.prompt_caching_enabled" @update:checked="gwSettings.prompt_caching_enabled = $event" />
+              <Switch :model-value="gwSettings.prompt_caching_enabled" @update:model-value="gwSettings.prompt_caching_enabled = $event" />
               <Label>{{ t('settings.promptCachingEnabled') }}</Label>
             </div>
           </CardContent>
@@ -672,11 +672,11 @@ function onTabChange(tab: SettingsTab) {
               </Select>
             </div>
             <div class="flex items-center gap-3">
-              <Switch :checked="gwSettings.request_trace_enabled" @update:checked="gwSettings.request_trace_enabled = $event" />
+              <Switch :model-value="gwSettings.request_trace_enabled" @update:model-value="gwSettings.request_trace_enabled = $event" />
               <Label>{{ t('settings.requestTraceEnabled') }}</Label>
             </div>
             <div class="flex items-center gap-3">
-              <Switch :checked="gwSettings.log_request_body" @update:checked="gwSettings.log_request_body = $event" />
+              <Switch :model-value="gwSettings.log_request_body" @update:model-value="gwSettings.log_request_body = $event" />
               <Label>{{ t('settings.logRequestBody') }}</Label>
             </div>
           </CardContent>
@@ -714,7 +714,7 @@ function onTabChange(tab: SettingsTab) {
           <CardContent class="space-y-4">
             <div class="flex items-center justify-between">
               <Label>{{ t('settings.mbdEnabled') }}</Label>
-              <Switch v-model:checked="paymentSettings.mbd_enabled" />
+              <Switch v-model:model-value="paymentSettings.mbd_enabled" />
             </div>
             <div class="space-y-2">
               <Label>{{ t('settings.mbdAppId') }}</Label>

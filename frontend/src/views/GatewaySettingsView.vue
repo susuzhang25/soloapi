@@ -158,11 +158,11 @@ onMounted(fetchSettings)
             <Input v-model.number="settings.provider_cache_ttl" type="number" min="5" max="600" />
           </div>
           <div class="flex items-center gap-3">
-            <Switch :checked="settings.provider_cache_enabled" @update:checked="settings.provider_cache_enabled = $event" />
+            <Switch :model-value="settings.provider_cache_enabled" @update:model-value="settings.provider_cache_enabled = $event" />
             <Label>{{ t('settings.providerCacheEnabled') }}</Label>
           </div>
           <div class="flex items-center gap-3">
-            <Switch :checked="settings.failover_enabled" @update:checked="settings.failover_enabled = $event" />
+            <Switch :model-value="settings.failover_enabled" @update:model-value="settings.failover_enabled = $event" />
             <Label>{{ t('settings.failoverEnabled') }}</Label>
           </div>
         </CardContent>
@@ -226,7 +226,7 @@ onMounted(fetchSettings)
             <Input v-model.number="settings.default_max_tokens" type="number" min="128" />
           </div>
           <div class="flex items-center gap-3">
-            <Switch :checked="settings.prompt_caching_enabled" @update:checked="settings.prompt_caching_enabled = $event" />
+            <Switch :model-value="settings.prompt_caching_enabled" @update:model-value="settings.prompt_caching_enabled = $event" />
             <Label>{{ t('settings.promptCachingEnabled') }}</Label>
           </div>
         </CardContent>
@@ -248,11 +248,11 @@ onMounted(fetchSettings)
             </Select>
           </div>
           <div class="flex items-center gap-3">
-            <Switch :checked="settings.request_trace_enabled" @update:checked="settings.request_trace_enabled = $event" />
+            <Switch :model-value="settings.request_trace_enabled" @update:model-value="settings.request_trace_enabled = $event" />
             <Label>{{ t('settings.requestTraceEnabled') }}</Label>
           </div>
           <div class="flex items-center gap-3">
-            <Switch :checked="settings.log_request_body" @update:checked="settings.log_request_body = $event" />
+            <Switch :model-value="settings.log_request_body" @update:model-value="settings.log_request_body = $event" />
             <Label>{{ t('settings.logRequestBody') }}</Label>
           </div>
         </CardContent>
