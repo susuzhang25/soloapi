@@ -4,14 +4,14 @@ from django.conf import settings
 from django.contrib import admin
 from django.http import FileResponse, JsonResponse
 from django.urls import path, re_path
+from gateway.api import api, auth_api
+
+from apps.payment.views import mbd_payment_callback
+from gateway import proxy
 
 admin.site.site_header = "SoloAPI 管理后台"
 admin.site.site_title = "SoloAPI"
 admin.site.index_title = "系统管理"
-
-from gateway import proxy
-from gateway.api import api, auth_api
-from apps.payment.views import mbd_payment_callback
 
 
 def api_root(request):

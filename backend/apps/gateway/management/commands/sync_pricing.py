@@ -16,7 +16,7 @@ class Command(BaseCommand):
                     model_id = model_name.lower().strip()
                     _, created = ModelPricing.objects.get_or_create(
                         model_id=model_id,
-                        defaults={"display_name": model_name, "is_active": True},
+                        defaults={"display_name": model_name, "is_active": False},
                     )
                     if created:
                         count += 1

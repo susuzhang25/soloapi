@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { formatRoutedModel } from '@/lib/request-log-display'
 import { listMyLogs, getUserDashboard, type UserRequestLog, type UserDashboardStats } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -224,7 +225,7 @@ onMounted(() => {
               <TableCell class="align-top text-sm">
                 <Badge variant="secondary" class="text-xs">{{ log.api_key_name || '—' }}</Badge>
               </TableCell>
-              <TableCell class="align-top font-mono text-sm">{{ log.model || '—' }}</TableCell>
+              <TableCell class="align-top font-mono text-sm">{{ formatRoutedModel(log) || '—' }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ log.input_tokens }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ log.output_tokens }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ Number(log.charged_credits || 0).toFixed(4) }}</TableCell>

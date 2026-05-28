@@ -23,6 +23,7 @@ ENV PATH="/app/.venv/bin:${PATH}"
 COPY --from=python-deps /app/.venv /app/.venv
 
 COPY backend/manage.py ./
+COPY backend/apps/ apps/
 COPY backend/gateway/ gateway/
 COPY backend/soloapi/ soloapi/
 

@@ -225,17 +225,17 @@ onMounted(fetchDashboard)
           <span>{{ t('dashboard.viewUsers') }}</span>
           <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
         </button>
-        <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/admin/providers')">
+        <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/admin/model-gateway/providers')">
           <Boxes class="size-4" />
           <span>{{ t('dashboard.viewProviders') }}</span>
           <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
         </button>
-        <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/admin/request-logs')">
+        <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/admin/model-gateway/request-logs')">
           <BarChart3 class="size-4" />
           <span>{{ t('dashboard.viewLogs') }}</span>
           <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
         </button>
-        <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/admin/model-pricing')">
+        <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/admin/model-gateway/pricing')">
           <CircleDollarSign class="size-4" />
           <span>{{ t('dashboard.viewPricing') }}</span>
           <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />

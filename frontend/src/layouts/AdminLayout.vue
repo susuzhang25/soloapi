@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, Boxes, BriefcaseBusiness, Clock, DollarSign, LogOut, Settings2, User, Users, Zap } from 'lucide-vue-next'
+import { BarChart3, Boxes, BriefcaseBusiness, Clock, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -18,16 +18,56 @@ function handleLogout() {
   router.replace('/admin/login')
 }
 
-const navItems: Array<{ label?: string; labelKey: string; icon: typeof Boxes; to: string; dividerBefore?: boolean }> = [
+type NavIcon = typeof Boxes
+interface NavChild {
+  labelKey: string
+  icon: NavIcon
+  to: string
+}
+interface NavItem {
+  labelKey: string
+  icon: NavIcon
+  to?: string
+  children?: NavChild[]
+  dividerBefore?: boolean
+}
+
+const navItems: NavItem[] = [
   { labelKey: 'layout.nav.dashboard', icon: BarChart3, to: '/admin/dashboard' },
-  { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/providers' },
-  { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-pricing' },
+  {
+    labelKey: 'layout.nav.modelGateway',
+    icon: Route,
+    children: [
+      { labelKey: 'layout.nav.providers', icon: Boxes, to: '/admin/model-gateway/providers' },
+      { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/model-gateway/request-logs' },
+      { labelKey: 'layout.nav.modelPricing', icon: DollarSign, to: '/admin/model-gateway/pricing' },
+      { labelKey: 'layout.nav.modelRouter', icon: Route, to: '/admin/model-gateway/router' },
+      { labelKey: 'layout.nav.gatewaySettings', icon: Settings2, to: '/admin/model-gateway/settings' },
+    ],
+  },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
-  { labelKey: 'layout.nav.requestLogs', icon: Clock, to: '/admin/request-logs' },
-  { labelKey: 'layout.nav.business', icon: BriefcaseBusiness, to: '/admin/business' },
+  {
+    labelKey: 'layout.nav.operations',
+    icon: BriefcaseBusiness,
+    children: [
+      { labelKey: 'layout.nav.businessDashboard', icon: BarChart3, to: '/admin/operations/dashboard' },
+      { labelKey: 'layout.nav.packageManagement', icon: WalletCards, to: '/admin/operations/packages' },
+      { labelKey: 'layout.nav.orderManagement', icon: ReceiptText, to: '/admin/operations/orders' },
+      { labelKey: 'layout.nav.businessLedger', icon: DollarSign, to: '/admin/operations/ledger' },
+    ],
+  },
   { labelKey: 'layout.nav.settings', icon: Settings2, to: '/admin/settings', dividerBefore: true },
   { labelKey: 'layout.nav.account', icon: User, to: '/admin/account' },
 ]
+
+function isActivePath(path: string) {
+  return route.path === path || route.path.startsWith(`${path}/`)
+}
+
+function isItemActive(item: NavItem) {
+  if (item.children?.length) return item.children.some((child) => isActivePath(child.to))
+  return item.to ? isActivePath(item.to) : false
+}
 </script>
 
 <template>
@@ -47,17 +87,47 @@ const navItems: Array<{ label?: string; labelKey: string; icon: typeof Boxes; to
       <nav class="flex-1 space-y-0.5 px-3 pt-4">
         <template v-for="item in navItems" :key="item.labelKey">
           <hr v-if="item.dividerBefore" class="mx-2 my-2 border-slate-200" />
+          <div v-if="item.children?.length" class="space-y-0.5">
+            <div
+              :class="cn(
+                'flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px]',
+                isItemActive(item)
+                  ? 'bg-slate-100 text-slate-900 font-medium'
+                  : 'text-slate-500'
+              )"
+            >
+              <component :is="item.icon" class="size-[18px] shrink-0" />
+              <span>{{ t(item.labelKey) }}</span>
+            </div>
+            <div class="ml-5 border-l border-slate-200 pl-2">
+              <RouterLink
+                v-for="child in item.children"
+                :key="child.labelKey"
+                :to="child.to"
+                :class="cn(
+                  'flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px] transition-all',
+                  isActivePath(child.to)
+                    ? 'bg-slate-100 text-slate-900 font-medium'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
+                )"
+              >
+                <component :is="child.icon" class="size-3.5 shrink-0" />
+                <span>{{ t(child.labelKey) }}</span>
+              </RouterLink>
+            </div>
+          </div>
           <RouterLink
-            :to="item.to"
+            v-else
+            :to="item.to || '/admin/dashboard'"
             :class="cn(
               'flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-all',
-              route.path === item.to
+              isItemActive(item)
                 ? 'bg-slate-100 text-slate-900 font-medium'
                 : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
             )"
           >
             <component :is="item.icon" class="size-[18px] shrink-0" />
-            <span>{{ item.label || t(item.labelKey) }}</span>
+            <span>{{ t(item.labelKey) }}</span>
           </RouterLink>
         </template>
       </nav>

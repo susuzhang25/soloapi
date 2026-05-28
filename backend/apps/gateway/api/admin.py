@@ -21,6 +21,8 @@ from gateway.api.deps import (
     _sync_model_artifacts,
     _ts,
     _user_to_dict,
+    _virtual_model_candidate_to_dict,
+    _virtual_model_to_dict,
 )
 from gateway.api.schemas import (
     HealthResponse,
@@ -31,6 +33,11 @@ from gateway.api.schemas import (
     ProviderUpdateIn,
     SyncResult,
     TestResult,
+    VirtualModelCandidateIn,
+    VirtualModelCandidateOut,
+    VirtualModelCreateIn,
+    VirtualModelOut,
+    VirtualModelUpdateIn,
 )
 from gateway.models import (
     ApiKey,
@@ -40,9 +47,12 @@ from gateway.models import (
     ProviderKey,
     RequestLog,
     User,
+    VirtualModel,
+    VirtualModelCandidate,
 )
 from ninja.errors import HttpError
 
+from apps.products.models import ModelPricing
 from apps.wallet.models import Transaction
 
 
@@ -285,7 +295,12 @@ def business_usage_records(
     start, end = _parse_time_range(start_time, end_time)
     logs = RequestLog.objects.filter(created_at__gte=start, created_at__lte=end)
     if model:
-        logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
+        logs = logs.filter(
+            Q(model__icontains=model)
+            | Q(request_model__icontains=model)
+            | Q(requested_model__icontains=model)
+            | Q(resolved_model__icontains=model)
+        )
     if provider_id:
         logs = logs.filter(provider_id=provider_id)
     if user_id:
@@ -443,6 +458,178 @@ def delete_provider(request, provider_id: str):
         raise HttpError(404, "提供商不存在")
     provider.delete()
     return {"detail": "已删除"}
+
+
+def _validate_choice(value: str, allowed: set[str], field: str) -> str:
+    normalized = (value or "").strip()
+    if normalized not in allowed:
+        raise HttpError(400, f"Invalid {field}: {value}")
+    return normalized
+
+
+def _ensure_virtual_model_pricing(virtual_model: VirtualModel) -> None:
+    ModelPricing.objects.get_or_create(
+        model_id=virtual_model.model_id,
+        defaults={
+            "display_name": virtual_model.display_name or virtual_model.model_id,
+            "is_active": False,
+        },
+    )
+
+
+@api.get("/admin/virtual-models", response=list[VirtualModelOut], tags=["Admin"])
+@_require_admin
+def list_virtual_models(request):
+    virtual_models = VirtualModel.objects.prefetch_related("candidates__provider").order_by("model_id")
+    return [_virtual_model_to_dict(virtual_model) for virtual_model in virtual_models]
+
+
+@api.post("/admin/virtual-models", response=VirtualModelOut, tags=["Admin"])
+@_require_admin
+def create_virtual_model(request, payload: VirtualModelCreateIn):
+    model_id = (payload.model_id or "").strip().lower()
+    if not model_id:
+        raise HttpError(400, "model_id is required")
+    mode = _validate_choice(payload.mode, {"random", "auto"}, "mode")
+    pricing_policy = _validate_choice(payload.pricing_policy, {"alias", "selected_model"}, "pricing_policy")
+    if VirtualModel.objects.filter(model_id__iexact=model_id).exists():
+        raise HttpError(400, "virtual model already exists")
+
+    virtual_model = VirtualModel.objects.create(
+        model_id=model_id,
+        display_name=payload.display_name or "",
+        mode=mode,
+        pricing_policy=pricing_policy,
+        expose_to_users=payload.expose_to_users,
+        is_active=payload.is_active,
+        config=payload.config or {},
+        notes=payload.notes or "",
+    )
+    _ensure_virtual_model_pricing(virtual_model)
+    return _virtual_model_to_dict(virtual_model)
+
+
+@api.put("/admin/virtual-models/{model_id}", response=VirtualModelOut, tags=["Admin"])
+@_require_admin
+def update_virtual_model(request, model_id: str, payload: VirtualModelUpdateIn):
+    virtual_model = VirtualModel.objects.filter(model_id__iexact=model_id).first()
+    if not virtual_model:
+        raise HttpError(404, "virtual model not found")
+
+    values = payload.model_dump(exclude_unset=True)
+    if "mode" in values and values["mode"] is not None:
+        values["mode"] = _validate_choice(values["mode"], {"random", "auto"}, "mode")
+    if "pricing_policy" in values and values["pricing_policy"] is not None:
+        values["pricing_policy"] = _validate_choice(
+            values["pricing_policy"],
+            {"alias", "selected_model"},
+            "pricing_policy",
+        )
+    for field, value in values.items():
+        if value is None:
+            continue
+        setattr(virtual_model, field, value)
+    virtual_model.save()
+    _ensure_virtual_model_pricing(virtual_model)
+    return _virtual_model_to_dict(virtual_model)
+
+
+@api.delete("/admin/virtual-models/{model_id}", tags=["Admin"])
+@_require_admin
+def delete_virtual_model(request, model_id: str):
+    virtual_model = VirtualModel.objects.filter(model_id__iexact=model_id).first()
+    if not virtual_model:
+        raise HttpError(404, "virtual model not found")
+    virtual_model.delete()
+    return {"detail": "deleted"}
+
+
+@api.post(
+    "/admin/virtual-models/{model_id}/candidates",
+    response=VirtualModelCandidateOut,
+    tags=["Admin"],
+)
+@_require_admin
+def create_virtual_model_candidate(request, model_id: str, payload: VirtualModelCandidateIn):
+    virtual_model = VirtualModel.objects.filter(model_id__iexact=model_id).first()
+    if not virtual_model:
+        raise HttpError(404, "virtual model not found")
+
+    target_model = (payload.target_model or "").strip().lower()
+    if not target_model:
+        raise HttpError(400, "target_model is required")
+    if target_model == virtual_model.model_id:
+        raise HttpError(400, "target_model cannot point to the same virtual model")
+
+    provider = None
+    if payload.provider_id:
+        provider = Provider.objects.filter(pk=payload.provider_id).first()
+        if not provider:
+            raise HttpError(404, "provider not found")
+
+    candidate = VirtualModelCandidate.objects.create(
+        virtual_model=virtual_model,
+        target_model=target_model,
+        provider=provider,
+        weight=payload.weight,
+        quality_score=Decimal(str(payload.quality_score)),
+        min_context_length=payload.min_context_length,
+        supports_vision=payload.supports_vision,
+        supports_function_calling=payload.supports_function_calling,
+        supports_json_mode=payload.supports_json_mode,
+        is_active=payload.is_active,
+        sort_order=payload.sort_order,
+        notes=payload.notes or "",
+    )
+    return _virtual_model_candidate_to_dict(candidate)
+
+
+@api.put(
+    "/admin/virtual-model-candidates/{candidate_id}",
+    response=VirtualModelCandidateOut,
+    tags=["Admin"],
+)
+@_require_admin
+def update_virtual_model_candidate(request, candidate_id: str, payload: VirtualModelCandidateIn):
+    candidate = VirtualModelCandidate.objects.select_related("virtual_model", "provider").filter(pk=candidate_id).first()
+    if not candidate:
+        raise HttpError(404, "virtual model candidate not found")
+
+    target_model = (payload.target_model or "").strip().lower()
+    if not target_model:
+        raise HttpError(400, "target_model is required")
+    if target_model == candidate.virtual_model.model_id:
+        raise HttpError(400, "target_model cannot point to the same virtual model")
+
+    provider = None
+    if payload.provider_id:
+        provider = Provider.objects.filter(pk=payload.provider_id).first()
+        if not provider:
+            raise HttpError(404, "provider not found")
+
+    candidate.target_model = target_model
+    candidate.provider = provider
+    candidate.weight = payload.weight
+    candidate.quality_score = Decimal(str(payload.quality_score))
+    candidate.min_context_length = payload.min_context_length
+    candidate.supports_vision = payload.supports_vision
+    candidate.supports_function_calling = payload.supports_function_calling
+    candidate.supports_json_mode = payload.supports_json_mode
+    candidate.is_active = payload.is_active
+    candidate.sort_order = payload.sort_order
+    candidate.notes = payload.notes or ""
+    candidate.save()
+    return _virtual_model_candidate_to_dict(candidate)
+
+
+@api.delete("/admin/virtual-model-candidates/{candidate_id}", tags=["Admin"])
+@_require_admin
+def delete_virtual_model_candidate(request, candidate_id: str):
+    candidate = VirtualModelCandidate.objects.filter(pk=candidate_id).first()
+    if not candidate:
+        raise HttpError(404, "virtual model candidate not found")
+    candidate.delete()
+    return {"detail": "deleted"}
 
 
 @api.post("/admin/providers/{provider_id}/test", response=TestResult, tags=["Admin"])

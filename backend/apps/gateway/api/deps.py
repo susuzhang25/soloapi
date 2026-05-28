@@ -12,6 +12,8 @@ from gateway.models import (
     Provider,
     ProviderKey,
     RequestLog,
+    VirtualModel,
+    VirtualModelCandidate,
 )
 from apps.products.models import ModelPricing
 from apps.users.models import User
@@ -182,6 +184,50 @@ def _provider_key_to_dict(k: ProviderKey) -> dict:
     }
 
 
+def _virtual_model_candidate_to_dict(candidate: VirtualModelCandidate) -> dict:
+    return {
+        "id": str(candidate.id),
+        "virtual_model_id": str(candidate.virtual_model_id),
+        "target_model": candidate.target_model,
+        "provider_id": str(candidate.provider_id) if candidate.provider_id else None,
+        "provider_name": candidate.provider.name if candidate.provider else None,
+        "weight": candidate.weight,
+        "quality_score": str(candidate.quality_score),
+        "min_context_length": candidate.min_context_length,
+        "supports_vision": candidate.supports_vision,
+        "supports_function_calling": candidate.supports_function_calling,
+        "supports_json_mode": candidate.supports_json_mode,
+        "is_active": candidate.is_active,
+        "sort_order": candidate.sort_order,
+        "notes": candidate.notes or None,
+        "created_at": _ts(candidate.created_at),
+        "updated_at": _ts(candidate.updated_at),
+    }
+
+
+def _virtual_model_to_dict(virtual_model: VirtualModel, *, include_candidates: bool = True) -> dict:
+    candidates = []
+    if include_candidates:
+        candidates = [
+            _virtual_model_candidate_to_dict(candidate)
+            for candidate in virtual_model.candidates.select_related("provider").all()
+        ]
+    return {
+        "id": str(virtual_model.id),
+        "model_id": virtual_model.model_id,
+        "display_name": virtual_model.display_name,
+        "mode": virtual_model.mode,
+        "pricing_policy": virtual_model.pricing_policy,
+        "expose_to_users": virtual_model.expose_to_users,
+        "is_active": virtual_model.is_active,
+        "config": virtual_model.config or {},
+        "notes": virtual_model.notes or None,
+        "created_at": _ts(virtual_model.created_at),
+        "updated_at": _ts(virtual_model.updated_at),
+        "candidates": candidates,
+    }
+
+
 def _log_to_dict(log: RequestLog) -> dict:
     """Admin version of request log serialization."""
     return {
@@ -196,6 +242,10 @@ def _log_to_dict(log: RequestLog) -> dict:
         "app_type": log.app_type or None,
         "model": log.model or None,
         "request_model": log.request_model or None,
+        "requested_model": log.requested_model or None,
+        "resolved_model": log.resolved_model or None,
+        "routing_mode": log.routing_mode or None,
+        "routing_metadata": log.routing_metadata or {},
         "input_tokens": log.input_tokens,
         "output_tokens": log.output_tokens,
         "cache_read_tokens": log.cache_read_tokens,
@@ -238,6 +288,9 @@ def _user_log_to_dict(log: RequestLog) -> dict:
         "provider_name": log.provider.name if log.provider else None,
         "api_key_name": log.api_key.name if log.api_key else None,
         "model": log.model or None,
+        "requested_model": log.requested_model or None,
+        "resolved_model": log.resolved_model or None,
+        "routing_mode": log.routing_mode or None,
         "input_tokens": log.input_tokens,
         "output_tokens": log.output_tokens,
         "total_cost_usd": str(log.total_cost_usd),
@@ -312,7 +365,7 @@ def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
 
         _, pricing_created = ModelPricing.objects.get_or_create(
             model_id=platform_model,
-            defaults={"display_name": provider_model, "is_active": True},
+            defaults={"display_name": provider_model, "is_active": False},
         )
         if pricing_created:
             created_pricings.append(platform_model)

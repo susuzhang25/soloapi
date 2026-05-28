@@ -1,14 +1,13 @@
 from decimal import Decimal
 
+from gateway.api.deps import _pricing_to_dict, _require_admin
+from gateway.models import ModelMapping, Provider
 from ninja import Router
 from ninja.errors import HttpError
 
 from apps.billing.calculators import CostService
 from apps.products.models import ModelPricing
-from apps.products.schemas import ModelPricingUpdateIn, SyncResult
-from gateway.api.deps import _pricing_to_dict, _require_admin
-from gateway.models import ModelMapping, Provider
-
+from apps.products.schemas import BatchStatusResult, ModelPricingBatchStatusIn, ModelPricingUpdateIn, SyncResult
 
 router = Router(tags=["Admin"])
 
@@ -40,11 +39,24 @@ def sync_model_pricing(request):
                 model_id = model_name.lower().strip()
                 _, created = ModelPricing.objects.get_or_create(
                     model_id=model_id,
-                    defaults={"display_name": model_name, "is_active": True},
+                    defaults={"display_name": model_name, "is_active": False},
                 )
                 if created:
                     count += 1
     return {"message": f"已同步 {count} 条新定价记录", "created": count}
+
+
+@router.post("/admin/model-pricing/batch-status", response=BatchStatusResult)
+@_require_admin
+def batch_update_model_pricing_status(request, payload: ModelPricingBatchStatusIn):
+    model_ids = sorted({model_id.strip().lower() for model_id in payload.model_ids if model_id.strip()})
+    if not model_ids:
+        raise HttpError(400, "model_ids is required")
+
+    updated = ModelPricing.objects.filter(model_id__in=model_ids).update(is_active=payload.is_active)
+    for model_id in model_ids:
+        CostService.invalidate(model_id)
+    return {"updated": updated}
 
 
 @router.put("/admin/model-pricing/{model_id}")

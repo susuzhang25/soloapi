@@ -2,13 +2,17 @@
 import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
+  CheckSquare,
   CheckCircle2,
   Eye,
   LoaderCircle,
   PencilLine,
   Play,
+  Power,
+  PowerOff,
   RefreshCw,
   Search,
+  Square,
   Trash2,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
@@ -29,6 +33,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import {
   Table,
   TableBody,
@@ -38,6 +43,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  batchUpdateModelPricingStatus,
   listModelPricing,
   syncModelPricing,
   updateModelPricing,
@@ -54,9 +60,12 @@ const { t } = useI18n()
 const allPricing = ref<ModelPricingRecord[]>([])
 const isLoading = ref(false)
 const isSyncing = ref(false)
+const isBatchUpdating = ref(false)
+const statusUpdatingModel = ref('')
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const searchQuery = ref('')
+const selectedModelIds = ref<Set<string>>(new Set())
 
 const editingItem = ref<ModelPricingRecord | null>(null)
 const dialogOpen = ref(false)
@@ -126,9 +135,15 @@ const filteredPricing = computed(() => {
   return allPricing.value.filter(
     (p) =>
       p.model_id.toLowerCase().includes(keyword) ||
-      p.display_name.toLowerCase().includes(keyword)
+      p.display_name.toLowerCase().includes(keyword) ||
+      p.providers.some((provider) => provider.name.toLowerCase().includes(keyword))
   )
 })
+
+const selectedCount = computed(() => selectedModelIds.value.size)
+const isAllFilteredSelected = computed(
+  () => filteredPricing.value.length > 0 && filteredPricing.value.every((item) => selectedModelIds.value.has(item.model_id)),
+)
 
 const stats = computed(() => ({
   total: allPricing.value.length,
@@ -144,6 +159,8 @@ async function fetchPricing() {
   feedback.value = null
   try {
     allPricing.value = await listModelPricing(connection.value, undefined)
+    const existingIds = new Set(allPricing.value.map((item) => item.model_id))
+    selectedModelIds.value = new Set([...selectedModelIds.value].filter((modelId) => existingIds.has(modelId)))
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('pricing.loadFailed'))
   } finally {
@@ -162,6 +179,57 @@ async function handleSync() {
     setFeedback('error', error instanceof Error ? error.message : t('pricing.syncFailed'))
   } finally {
     isSyncing.value = false
+  }
+}
+
+function toggleSelected(modelId: string, checked: boolean) {
+  const next = new Set(selectedModelIds.value)
+  if (checked) {
+    next.add(modelId)
+  } else {
+    next.delete(modelId)
+  }
+  selectedModelIds.value = next
+}
+
+function toggleAllFiltered() {
+  const next = new Set(selectedModelIds.value)
+  if (isAllFilteredSelected.value) {
+    filteredPricing.value.forEach((item) => next.delete(item.model_id))
+  } else {
+    filteredPricing.value.forEach((item) => next.add(item.model_id))
+  }
+  selectedModelIds.value = next
+}
+
+async function togglePricingStatus(item: ModelPricingRecord, enabled: boolean) {
+  statusUpdatingModel.value = item.model_id
+  feedback.value = null
+  try {
+    await updateModelPricing(connection.value, item.model_id, { is_active: enabled })
+    setFeedback('success', `${item.model_id} ${enabled ? '已开启' : '已关闭'}`)
+    await fetchPricing()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('pricing.updateFailed'))
+  } finally {
+    statusUpdatingModel.value = ''
+  }
+}
+
+async function handleBatchStatus(enabled: boolean) {
+  const modelIds = [...selectedModelIds.value]
+  if (!modelIds.length) return
+  isBatchUpdating.value = true
+  feedback.value = null
+  try {
+    const result = await batchUpdateModelPricingStatus(connection.value, modelIds, enabled)
+    setFeedback('success', `${enabled ? '开启' : '关闭'} ${result.updated} 个模型`)
+    selectedModelIds.value = new Set()
+    await fetchPricing()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : t('pricing.updateFailed'))
+  } finally {
+    isBatchUpdating.value = false
   }
 }
 
@@ -288,6 +356,22 @@ onMounted(fetchPricing)
             <Input v-model="searchQuery" class="pl-9" :placeholder="t('pricing.searchPlaceholder')" />
           </div>
 
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <button class="flex items-center gap-2 text-sm text-slate-600" @click="toggleAllFiltered">
+              <CheckSquare v-if="isAllFilteredSelected" class="size-4 text-blue-600" />
+              <Square v-else class="size-4" />
+              已选择 {{ selectedCount }} 个
+            </button>
+            <div class="flex items-center gap-2">
+              <Button size="sm" variant="outline" :disabled="!selectedCount || isBatchUpdating" @click="handleBatchStatus(true)">
+                <Power class="mr-2 size-4" /> 批量开启
+              </Button>
+              <Button size="sm" variant="outline" :disabled="!selectedCount || isBatchUpdating" @click="handleBatchStatus(false)">
+                <PowerOff class="mr-2 size-4" /> 批量关闭
+              </Button>
+            </div>
+          </div>
+
           <div
             v-if="feedback"
             :class="[
@@ -308,6 +392,12 @@ onMounted(fetchPricing)
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead class="w-10">
+                    <button class="flex size-6 items-center justify-center text-slate-500" @click="toggleAllFiltered">
+                      <CheckSquare v-if="isAllFilteredSelected" class="size-4 text-blue-600" />
+                      <Square v-else class="size-4" />
+                    </button>
+                  </TableHead>
                   <TableHead class="w-10">#</TableHead>
                   <TableHead>{{ t('common.model') }}</TableHead>
                   <TableHead>{{ t('pricing.providers') }}</TableHead>
@@ -323,6 +413,12 @@ onMounted(fetchPricing)
               </TableHeader>
               <TableBody>
                 <TableRow v-for="(item, index) in filteredPricing" :key="item.model_id">
+                  <TableCell class="align-top">
+                    <button class="flex size-6 items-center justify-center text-slate-500" @click="toggleSelected(item.model_id, !selectedModelIds.has(item.model_id))">
+                      <CheckSquare v-if="selectedModelIds.has(item.model_id)" class="size-4 text-blue-600" />
+                      <Square v-else class="size-4" />
+                    </button>
+                  </TableCell>
                   <TableCell class="align-top text-sm text-muted-foreground">
                     {{ index + 1 }}
                   </TableCell>
@@ -365,20 +461,27 @@ onMounted(fetchPricing)
                     </div>
                   </TableCell>
                   <TableCell class="align-top">
-                    <span
-                      :class="[
-                        'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                        item.is_active
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-rose-100 text-rose-700',
-                      ]"
-                    >
-                      {{ item.is_active ? t('common.enabled') : t('common.disabled') }}
-                    </span>
+                    <div class="flex items-center gap-2">
+                      <Switch
+                        :model-value="item.is_active"
+                        :disabled="statusUpdatingModel === item.model_id"
+                        @update:model-value="togglePricingStatus(item, Boolean($event))"
+                      />
+                      <span
+                        :class="[
+                          'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                          item.is_active
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-rose-100 text-rose-700',
+                        ]"
+                      >
+                        {{ item.is_active ? t('common.enabled') : t('common.disabled') }}
+                      </span>
+                    </div>
                   </TableCell>
                   <TableCell class="min-w-[180px] text-right align-top">
                     <div class="flex justify-end gap-2">
-                      <Button variant="default" size="sm" @click="openUseDialog(item)">
+                      <Button variant="default" size="sm" :disabled="!item.is_active" @click="openUseDialog(item)">
                         <Play class="mr-2 size-3" /> {{ t('useModel.btn') }}
                       </Button>
                       <Button variant="secondary" size="sm" @click="openEditDialog(item)">
@@ -397,13 +500,13 @@ onMounted(fetchPricing)
                 </TableRow>
 
                 <TableRow v-if="!isLoading && !filteredPricing.length">
-                  <TableCell colspan="11" class="py-14 text-center text-sm text-muted-foreground">
+                  <TableCell colspan="12" class="py-14 text-center text-sm text-muted-foreground">
                     {{ searchQuery ? t('pricing.noMatches') : t('pricing.noData') }}
                   </TableCell>
                 </TableRow>
 
                 <TableRow v-if="isLoading">
-                  <TableCell colspan="11" class="py-14 text-center text-sm text-muted-foreground">
+                  <TableCell colspan="12" class="py-14 text-center text-sm text-muted-foreground">
                     <LoaderCircle class="mr-2 inline size-4 animate-spin" />
                     {{ t('common.loading') }}
                   </TableCell>

@@ -123,6 +123,75 @@ class ProviderKeyIn(Schema):
     weight: int = 100
 
 
+class VirtualModelCandidateOut(Schema):
+    id: str
+    virtual_model_id: str
+    target_model: str
+    provider_id: str | None = None
+    provider_name: str | None = None
+    weight: int = 100
+    quality_score: str = "50.00"
+    min_context_length: int | None = None
+    supports_vision: bool | None = None
+    supports_function_calling: bool | None = None
+    supports_json_mode: bool | None = None
+    is_active: bool = True
+    sort_order: int = 0
+    notes: str | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
+
+
+class VirtualModelOut(Schema):
+    id: str
+    model_id: str
+    display_name: str = ""
+    mode: str = "auto"
+    pricing_policy: str = "alias"
+    expose_to_users: bool = True
+    is_active: bool = True
+    config: dict = {}
+    notes: str | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
+    candidates: list[VirtualModelCandidateOut] = []
+
+
+class VirtualModelCreateIn(Schema):
+    model_id: str
+    display_name: str = ""
+    mode: str = "auto"
+    pricing_policy: str = "alias"
+    expose_to_users: bool = True
+    is_active: bool = True
+    config: dict = {}
+    notes: str = ""
+
+
+class VirtualModelUpdateIn(Schema):
+    display_name: str | None = None
+    mode: str | None = None
+    pricing_policy: str | None = None
+    expose_to_users: bool | None = None
+    is_active: bool | None = None
+    config: dict | None = None
+    notes: str | None = None
+
+
+class VirtualModelCandidateIn(Schema):
+    target_model: str
+    provider_id: str | None = None
+    weight: int = 100
+    quality_score: str = "50.00"
+    min_context_length: int | None = None
+    supports_vision: bool | None = None
+    supports_function_calling: bool | None = None
+    supports_json_mode: bool | None = None
+    is_active: bool = True
+    sort_order: int = 0
+    notes: str = ""
+
+
 class TestResult(Schema):
     success: bool
     status_code: int = 0
@@ -306,6 +375,10 @@ class RequestLogOut(Schema):
     app_type: str | None = None
     model: str | None = None
     request_model: str | None = None
+    requested_model: str | None = None
+    resolved_model: str | None = None
+    routing_mode: str | None = None
+    routing_metadata: dict = {}
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
@@ -466,6 +539,9 @@ class UserRequestLogOut(Schema):
     provider_name: str | None = None
     api_key_name: str | None = None
     model: str | None = None
+    requested_model: str | None = None
+    resolved_model: str | None = None
+    routing_mode: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     total_cost_usd: str = "0"

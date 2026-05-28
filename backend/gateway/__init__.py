@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 # Compatibility namespace: the gateway Django app now lives under backend/apps/gateway,
 # while existing imports such as ``gateway.models`` and historical app label

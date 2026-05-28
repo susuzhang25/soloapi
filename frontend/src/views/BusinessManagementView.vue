@@ -31,6 +31,7 @@ import {
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Line } from 'vue-chartjs'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -66,6 +67,7 @@ import {
   type RevenueRecord,
 } from '@/lib/business-api'
 import { listModelPricing, type ModelPricingRecord } from '@/lib/model-pricing-api'
+import { formatRoutedModel } from '@/lib/request-log-display'
 import type { RequestLogRecord } from '@/lib/request-log-api'
 import {
   createAdminCreditPackage,
@@ -84,6 +86,7 @@ ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { locale, t } = useI18n()
+const route = useRoute()
 
 const summary = ref<BusinessSummary | null>(null)
 const series = ref<BusinessTimeseriesPoint[]>([])
@@ -190,6 +193,25 @@ const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
 }))
+
+type OperationSection = 'dashboard' | 'packages' | 'orders' | 'ledger'
+
+const operationSection = computed<OperationSection>(() => {
+  const path = route.path
+  if (path.endsWith('/packages')) return 'packages'
+  if (path.endsWith('/orders')) return 'orders'
+  if (path.endsWith('/ledger')) return 'ledger'
+  return 'dashboard'
+})
+
+const operationTitle = computed(() => {
+  if (operationSection.value === 'packages') return t('business.packageManagementTitle')
+  if (operationSection.value === 'orders') return t('business.orderManagementTitle')
+  if (operationSection.value === 'ledger') return t('business.ledgerTitle')
+  return t('business.dashboardTitle')
+})
+
+const showBusinessRangeControls = computed(() => operationSection.value === 'dashboard' || operationSection.value === 'ledger')
 
 const queryRange = computed(() => {
   const end = new Date()
@@ -704,16 +726,16 @@ onMounted(refreshAll)
   <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-xl font-semibold tracking-tight text-slate-900">{{ t('business.title') }}</h1>
+        <h1 class="text-xl font-semibold tracking-tight text-slate-900">{{ operationTitle }}</h1>
         <p class="mt-0.5 text-sm text-slate-500">{{ t('business.description') }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+        <div v-if="showBusinessRangeControls" class="inline-flex rounded-lg border border-slate-200 bg-white p-1">
           <button v-for="days in [30, 90, 365]" :key="days" :class="['rounded-md px-3 py-1.5 text-xs', rangeDays === days ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-50']" @click="changeRange(days)">
             {{ days === 365 ? '1Y' : `${days}D` }}
           </button>
         </div>
-        <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+        <div v-if="showBusinessRangeControls" class="inline-flex rounded-lg border border-slate-200 bg-white p-1">
           <button v-for="item in ['day', 'week', 'month', 'year']" :key="item" :class="['rounded-md px-3 py-1.5 text-xs', groupBy === item ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-50']" @click="changeGroup(item as BusinessGroupBy)">
             {{ item }}
           </button>
@@ -743,7 +765,7 @@ onMounted(refreshAll)
       <span>{{ feedback.message }}</span>
     </div>
 
-    <template v-if="summary">
+    <template v-if="summary && operationSection === 'dashboard'">
       <div class="grid grid-cols-2 gap-3 xl:grid-cols-6">
         <div class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
           <div class="flex items-center gap-2 text-xs text-slate-500"><WalletCards class="size-4 text-blue-600" /> {{ t('business.sales') }}</div>
@@ -794,8 +816,8 @@ onMounted(refreshAll)
       </Card>
     </template>
 
-    <div class="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)]">
-        <Card class="border-border/60 shadow-sm">
+    <div v-if="operationSection === 'packages' || operationSection === 'orders'" class="grid gap-5">
+        <Card v-if="operationSection === 'packages'" class="border-border/60 shadow-sm">
           <CardHeader class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <CardTitle class="flex items-center gap-2 text-base font-medium">
@@ -861,7 +883,7 @@ onMounted(refreshAll)
           </CardContent>
         </Card>
 
-        <Card class="border-border/60 shadow-sm">
+        <Card v-if="operationSection === 'orders'" class="border-border/60 shadow-sm">
           <CardHeader class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <CardTitle class="flex items-center gap-2 text-base font-medium">
@@ -970,7 +992,7 @@ onMounted(refreshAll)
         </Card>
     </div>
 
-    <template v-if="summary">
+    <template v-if="summary && operationSection === 'ledger'">
       <div class="grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(360px,1fr)]">
         <Card class="border-border/60 shadow-sm">
           <CardHeader class="space-y-4">
@@ -1003,7 +1025,7 @@ onMounted(refreshAll)
                   <TableRow v-for="log in usageRecords" :key="log.id">
                     <TableCell class="whitespace-nowrap text-xs text-slate-500">{{ formatTime(log.created_at) }}</TableCell>
                     <TableCell class="text-sm">{{ log.username || '-' }}</TableCell>
-                    <TableCell class="font-mono text-xs">{{ log.model || '-' }}</TableCell>
+                    <TableCell class="font-mono text-xs">{{ formatRoutedModel(log) || '-' }}</TableCell>
                     <TableCell class="font-mono text-xs">{{ formatCredits(log.charged_credits) }}</TableCell>
                     <TableCell class="font-mono text-xs">{{ formatUsd(log.revenue_amount_usd) }}</TableCell>
                     <TableCell class="font-mono text-xs">{{ formatUsd(log.total_cost_usd) }}</TableCell>

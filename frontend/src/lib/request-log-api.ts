@@ -15,6 +15,10 @@ export interface RequestLogRecord {
   app_type: string | null
   model: string | null
   request_model: string | null
+  requested_model: string | null
+  resolved_model: string | null
+  routing_mode: string | null
+  routing_metadata: Record<string, unknown>
   input_tokens: number
   output_tokens: number
   cache_read_tokens: number

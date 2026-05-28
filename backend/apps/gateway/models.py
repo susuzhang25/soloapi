@@ -346,7 +346,7 @@ class ModelPricing(models.Model):
     supports_vision = models.BooleanField(default=False, verbose_name="支持视觉")
     supports_function_calling = models.BooleanField(default=False, verbose_name="支持函数调用")
     supports_json_mode = models.BooleanField(default=False, verbose_name="支持JSON模式")
-    is_active = models.BooleanField(default=True, verbose_name="是否启用")
+    is_active = models.BooleanField(default=False, verbose_name="是否启用")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
     class Meta:
@@ -358,6 +358,100 @@ class ModelPricing(models.Model):
 
     def __str__(self):
         return self.model_id
+
+
+class VirtualModel(models.Model):
+    MODE_CHOICES = [
+        ("random", "Random"),
+        ("auto", "Auto"),
+    ]
+    PRICING_POLICY_CHOICES = [
+        ("alias", "Alias pricing"),
+        ("selected_model", "Selected model pricing"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    model_id = models.CharField(max_length=200, unique=True, verbose_name="Virtual model ID")
+    display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="Display name")
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default="auto", verbose_name="Routing mode")
+    pricing_policy = models.CharField(
+        max_length=30,
+        choices=PRICING_POLICY_CHOICES,
+        default="alias",
+        verbose_name="Pricing policy",
+    )
+    expose_to_users = models.BooleanField(default=True, verbose_name="Expose to users")
+    is_active = models.BooleanField(default=True, verbose_name="Is active")
+    config = models.JSONField(default=dict, blank=True, verbose_name="Router config")
+    notes = models.TextField(blank=True, default="", verbose_name="Notes")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "virtual_models"
+        ordering = ["model_id"]
+        verbose_name = "Virtual model"
+        verbose_name_plural = verbose_name
+
+    def save(self, *args, **kwargs):
+        self.model_id = (self.model_id or "").strip().lower()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.model_id
+
+
+class VirtualModelCandidate(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    virtual_model = models.ForeignKey(
+        VirtualModel,
+        on_delete=models.CASCADE,
+        related_name="candidates",
+        verbose_name="Virtual model",
+    )
+    target_model = models.CharField(max_length=200, verbose_name="Target model")
+    provider = models.ForeignKey(
+        Provider,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="virtual_model_candidates",
+        verbose_name="Provider",
+    )
+    weight = models.IntegerField(default=100, verbose_name="Weight")
+    quality_score = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("50.00"),
+        verbose_name="Quality score",
+    )
+    min_context_length = models.IntegerField(null=True, blank=True, verbose_name="Minimum context length")
+    supports_vision = models.BooleanField(null=True, blank=True, verbose_name="Supports vision")
+    supports_function_calling = models.BooleanField(null=True, blank=True, verbose_name="Supports function calling")
+    supports_json_mode = models.BooleanField(null=True, blank=True, verbose_name="Supports JSON mode")
+    is_active = models.BooleanField(default=True, verbose_name="Is active")
+    sort_order = models.IntegerField(default=0, verbose_name="Sort order")
+    notes = models.TextField(blank=True, default="", verbose_name="Notes")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "virtual_model_candidates"
+        ordering = ["sort_order", "target_model"]
+        indexes = [
+            models.Index(fields=["virtual_model", "is_active"], name="vmc_virtual_active_idx"),
+            models.Index(fields=["target_model"], name="vmc_target_model_idx"),
+        ]
+        verbose_name = "Virtual model candidate"
+        verbose_name_plural = verbose_name
+
+    def save(self, *args, **kwargs):
+        self.target_model = (self.target_model or "").strip().lower()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        provider = self.provider.name if self.provider else "any provider"
+        return f"{self.virtual_model.model_id} -> {self.target_model} ({provider})"
 
 
 class UserRequestQuota(models.Model):
@@ -544,6 +638,10 @@ class ApiKey(models.Model):
 
 
 class RequestLog(models.Model):
+    requested_model = models.CharField(max_length=200, blank=True, default="", verbose_name="Requested model")
+    resolved_model = models.CharField(max_length=200, blank=True, default="", verbose_name="Resolved model")
+    routing_mode = models.CharField(max_length=30, blank=True, default="", verbose_name="Routing mode")
+    routing_metadata = models.JSONField(default=dict, blank=True, verbose_name="Routing metadata")
     request_id = models.CharField(max_length=100, unique=True, verbose_name="请求ID")
     provider = models.ForeignKey(Provider, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="提供商")
     api_key = models.ForeignKey(ApiKey, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="API Key")

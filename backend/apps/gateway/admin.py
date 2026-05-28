@@ -13,6 +13,8 @@ from .models import (
     UsageDailyRollup,
     User,
     UserRequestQuota,
+    VirtualModel,
+    VirtualModelCandidate,
 )
 
 
@@ -61,6 +63,29 @@ class ModelPricingAdmin(admin.ModelAdmin):
     search_fields = ["model_id", "display_name"]
 
 
+class VirtualModelCandidateInline(admin.TabularInline):
+    model = VirtualModelCandidate
+    extra = 0
+    raw_id_fields = ["provider"]
+
+
+@admin.register(VirtualModel)
+class VirtualModelAdmin(admin.ModelAdmin):
+    list_display = ["model_id", "display_name", "mode", "pricing_policy", "is_active", "expose_to_users"]
+    list_filter = ["mode", "pricing_policy", "is_active", "expose_to_users"]
+    search_fields = ["model_id", "display_name"]
+    readonly_fields = ["id", "created_at", "updated_at"]
+    inlines = [VirtualModelCandidateInline]
+
+
+@admin.register(VirtualModelCandidate)
+class VirtualModelCandidateAdmin(admin.ModelAdmin):
+    list_display = ["virtual_model", "target_model", "provider", "weight", "quality_score", "is_active"]
+    list_filter = ["is_active", "supports_vision", "supports_function_calling", "supports_json_mode"]
+    search_fields = ["virtual_model__model_id", "target_model", "provider__name"]
+    raw_id_fields = ["virtual_model", "provider"]
+
+
 @admin.register(ApiKey)
 class ApiKeyAdmin(admin.ModelAdmin):
     list_display = ["name", "key_prefix", "user", "is_active", "total_requests", "total_cost_usd", "created_at"]
@@ -85,7 +110,7 @@ class RequestLogAdmin(admin.ModelAdmin):
         "created_at",
     ]
     list_filter = ["status_code", "app_type", "charge_mode", "is_streaming"]
-    search_fields = ["request_id", "model"]
+    search_fields = ["request_id", "model", "requested_model", "resolved_model", "request_model"]
     raw_id_fields = ["provider", "api_key", "user", "charged_quota"]
     readonly_fields = ["created_at"]
 

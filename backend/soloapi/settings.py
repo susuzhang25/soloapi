@@ -237,4 +237,3 @@ GATEWAY_SETTINGS = {
     "log_request_body": _env_bool("LOG_REQUEST_BODY", False),
     "backup_frequency": os.getenv("BACKUP_FREQUENCY", "weekly"),
 }
-

@@ -32,7 +32,12 @@ def list_request_logs(
     logs = RequestLog.objects.all()
 
     if model:
-        logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
+        logs = logs.filter(
+            Q(model__icontains=model)
+            | Q(request_model__icontains=model)
+            | Q(requested_model__icontains=model)
+            | Q(resolved_model__icontains=model)
+        )
     if provider_name:
         logs = logs.filter(provider__name__icontains=provider_name)
     if provider_id:
@@ -75,5 +80,4 @@ def list_request_logs(
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN MODEL PRICING
 # ═══════════════════════════════════════════════════════════════════════════════
-
 

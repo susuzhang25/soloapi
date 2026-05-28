@@ -6,6 +6,7 @@ import AccountView from '@/views/AccountView.vue'
 import LoginView from '@/views/LoginView.vue'
 import ProviderManagementView from '@/views/ProviderManagementView.vue'
 import ModelPricingView from '@/views/ModelPricingView.vue'
+import VirtualModelRouterView from '@/views/VirtualModelRouterView.vue'
 import RequestLogView from '@/views/RequestLogView.vue'
 import UserManagementView from '@/views/UserManagementView.vue'
 import UserKeyManagementView from '@/views/UserKeyManagementView.vue'
@@ -14,6 +15,7 @@ import UserRequestLogView from '@/views/UserRequestLogView.vue'
 import UserDashboardView from '@/views/UserDashboardView.vue'
 import UserCreditsView from '@/views/UserCreditsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
+import GatewaySettingsView from '@/views/GatewaySettingsView.vue'
 import AdminDashboardView from '@/views/AdminDashboardView.vue'
 import BusinessManagementView from '@/views/BusinessManagementView.vue'
 
@@ -36,11 +38,23 @@ const router = createRouter({
       children: [
         { path: '', redirect: '/admin/dashboard' },
         { path: '/admin/dashboard', name: 'dashboard', component: AdminDashboardView },
-        { path: '/admin/providers', name: 'providers', component: ProviderManagementView },
+        { path: '/admin/model-gateway', redirect: '/admin/model-gateway/providers' },
+        { path: '/admin/model-gateway/providers', name: 'model-gateway-providers', component: ProviderManagementView },
+        { path: '/admin/model-gateway/request-logs', name: 'model-gateway-request-logs', component: RequestLogView },
+        { path: '/admin/model-gateway/pricing', name: 'model-gateway-pricing', component: ModelPricingView },
+        { path: '/admin/model-gateway/router', name: 'model-gateway-router', component: VirtualModelRouterView },
+        { path: '/admin/model-gateway/settings', name: 'model-gateway-settings', component: GatewaySettingsView },
+        { path: '/admin/providers', redirect: '/admin/model-gateway/providers' },
+        { path: '/admin/request-logs', redirect: '/admin/model-gateway/request-logs' },
+        { path: '/admin/model-pricing', redirect: '/admin/model-gateway/pricing' },
+        { path: '/admin/model-router', redirect: '/admin/model-gateway/router' },
         { path: '/admin/users', name: 'users', component: UserManagementView },
-        { path: '/admin/business', name: 'business', component: BusinessManagementView },
-        { path: '/admin/request-logs', name: 'request-logs', component: RequestLogView },
-        { path: '/admin/model-pricing', name: 'model-pricing', component: ModelPricingView },
+        { path: '/admin/operations', redirect: '/admin/operations/dashboard' },
+        { path: '/admin/operations/dashboard', name: 'operations-dashboard', component: BusinessManagementView },
+        { path: '/admin/operations/packages', name: 'operations-packages', component: BusinessManagementView },
+        { path: '/admin/operations/orders', name: 'operations-orders', component: BusinessManagementView },
+        { path: '/admin/operations/ledger', name: 'operations-ledger', component: BusinessManagementView },
+        { path: '/admin/business', redirect: '/admin/operations/dashboard' },
         { path: '/admin/settings', name: 'settings', component: SettingsView },
         { path: '/admin/account', name: 'admin-account', component: AccountView },
       ],

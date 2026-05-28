@@ -9,17 +9,23 @@ from asgiref.sync import sync_to_async
 from django.http import JsonResponse, StreamingHttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
-
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
-from gateway.models import Provider
+from gateway.models import Provider, VirtualModel
 from gateway.proxy._dispatch import _dispatch, _normalize_client_model, _pkg
 from gateway.proxy._routing import _has_configured_provider, _select_providers
-from gateway.proxy._upstream import _attach_request_id, _emit_request_trace, _retry_after_seconds, _trace_id_from_request
+from gateway.proxy._upstream import (
+    _attach_request_id,
+    _emit_request_trace,
+    _retry_after_seconds,
+    _trace_id_from_request,
+)
 from gateway.services.error_utils import extract_usage_tokens
 from gateway.services.gateway_config import GatewayConfigService
 from gateway.services.key_pool import KeyPool
-
+from gateway.services.model_availability import ModelAvailabilityService
+from gateway.services.model_mapping import ModelMappingService
+from gateway.services.model_router import ModelRouteError, ModelRouterService
 
 # ── Public endpoint views ─────────────────────────────────────────────────────
 
@@ -27,13 +33,18 @@ from gateway.services.key_pool import KeyPool
 @require_GET
 def openai_models(request):
     providers = Provider.objects.filter(is_enabled=True)
+    enabled_model_ids = ModelAvailabilityService.enabled_model_ids()
     models = []
     seen: set[str] = set()
     for p in providers:
         for m in p.supported_models or []:
-            if m not in seen:
+            if m.lower() in enabled_model_ids and m not in seen:
                 seen.add(m)
                 models.append({"id": m, "object": "model", "owned_by": p.provider_type or "soloapi"})
+    for vm in VirtualModel.objects.filter(is_active=True, expose_to_users=True).order_by("model_id"):
+        if vm.model_id.lower() in enabled_model_ids and vm.model_id not in seen:
+            seen.add(vm.model_id)
+            models.append({"id": vm.model_id, "object": "model", "owned_by": "soloapi-virtual"})
     return JsonResponse({"object": "list", "data": models})
 
 
@@ -167,21 +178,38 @@ async def gemini_generate(request, model: str):
     if err:
         return _attach_request_id(err, request_id)
 
-    balance_err = await sync_to_async(_pkg()._check_balance, thread_sensitive=False)(api_key, model)
+    try:
+        route_decision = await sync_to_async(ModelRouterService.resolve, thread_sensitive=False)(
+            model,
+            body=body,
+            protocol="gemini",
+        )
+    except ModelRouteError as exc:
+        return _attach_request_id(
+            JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
+            request_id,
+        )
+
+    requested_model = route_decision.requested_model or model
+    route_model = route_decision.route_model or model
+    billing_model = route_decision.billing_model or route_model
+    trace_model = requested_model if route_decision.is_virtual else route_model
+
+    balance_err = await sync_to_async(_pkg()._check_balance, thread_sensitive=False)(api_key, billing_model)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
 
     select_started = time.monotonic()
-    providers = await sync_to_async(_select_providers, thread_sensitive=False)(model)
+    providers = await sync_to_async(_select_providers, thread_sensitive=False)(route_model, route_decision.provider_id)
     select_ms = int((time.monotonic() - select_started) * 1000)
     if not providers:
-        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(model):
+        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(route_model, route_decision.provider_id):
             return _attach_request_id(
                 JsonResponse(
                     {
                         "error": {
                             "type": "provider_unavailable",
-                            "message": f"No available provider for model: {model}",
+                            "message": f"No available provider for model: {requested_model}",
                         }
                     },
                     status=503,
@@ -190,7 +218,7 @@ async def gemini_generate(request, model: str):
             )
         return _attach_request_id(
             JsonResponse(
-                {"error": {"type": "model_not_found", "message": f"No provider for model: {model}"}},
+                {"error": {"type": "model_not_found", "message": f"No provider for model: {requested_model}"}},
                 status=404,
             ),
             request_id,
@@ -225,7 +253,10 @@ async def gemini_generate(request, model: str):
                 if not key:
                     break
 
-            url = f"{base}/v1beta/models/{model}:generateContent?key={key.api_key}"
+            provider_model = await sync_to_async(ModelMappingService.resolve, thread_sensitive=False)(
+                route_model, str(provider.id)
+            )
+            url = f"{base}/v1beta/models/{provider_model}:generateContent?key={key.api_key}"
             try:
                 upstream_started = time.monotonic()
                 result = await _pkg()._post_json(url, {"Content-Type": "application/json"}, body, timeout)
@@ -242,7 +273,7 @@ async def gemini_generate(request, model: str):
 
                 await sync_to_async(_pkg()._key_success)(key)
                 await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), latency)
-                await sync_to_async(_pkg().HealthService.record_model_success)(str(provider.id), model, upstream_ms)
+                await sync_to_async(_pkg().HealthService.record_model_success)(str(provider.id), route_model, upstream_ms)
 
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = extract_usage_tokens(
                     resp_data, "gemini"
@@ -252,8 +283,12 @@ async def gemini_generate(request, model: str):
                     request_id=request_id,
                     provider=provider,
                     api_key=api_key,
-                    model=model,
-                    provider_model=model,
+                    model=billing_model,
+                    provider_model=provider_model,
+                    requested_model=requested_model,
+                    resolved_model=route_model,
+                    routing_mode=route_decision.routing_mode,
+                    routing_metadata=route_decision.routing_metadata,
                     app_type="gemini",
                     trace_id=trace_id,
                     input_tokens=input_tokens,
@@ -270,7 +305,7 @@ async def gemini_generate(request, model: str):
                 _emit_request_trace(
                     trace_id=trace_id,
                     request_id=request_id,
-                    model=model,
+                    model=trace_model,
                     protocol="gemini",
                     provider_name=provider.name,
                     status_code=status_code,
@@ -285,17 +320,17 @@ async def gemini_generate(request, model: str):
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
                 await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), "timeout")
-                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), model, "timeout")
+                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), route_model, "timeout")
             except Exception as exc:
                 last_error = str(exc)[:200]
                 await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), last_error)
-                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), model, last_error)
+                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), route_model, last_error)
 
     response = JsonResponse({"error": {"type": "upstream_error", "message": last_error}}, status=503)
     _emit_request_trace(
         trace_id=trace_id,
         request_id=request_id,
-        model=model,
+        model=trace_model,
         protocol="gemini",
         provider_name="",
         status_code=503,
@@ -311,11 +346,12 @@ async def gemini_generate(request, model: str):
 @require_GET
 def gemini_models(request):
     providers = Provider.objects.filter(is_enabled=True)
+    enabled_model_ids = ModelAvailabilityService.enabled_model_ids()
     models = []
     seen: set[str] = set()
     for p in providers:
         for m in p.supported_models or []:
-            if m not in seen:
+            if m.lower() in enabled_model_ids and m not in seen:
                 seen.add(m)
                 models.append(
                     {
@@ -324,4 +360,14 @@ def gemini_models(request):
                         "supportedGenerationMethods": ["generateContent"],
                     }
                 )
+    for vm in VirtualModel.objects.filter(is_active=True, expose_to_users=True).order_by("model_id"):
+        if vm.model_id.lower() in enabled_model_ids and vm.model_id not in seen:
+            seen.add(vm.model_id)
+            models.append(
+                {
+                    "name": f"models/{vm.model_id}",
+                    "displayName": vm.display_name or vm.model_id,
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+            )
     return JsonResponse({"models": models})

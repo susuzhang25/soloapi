@@ -63,6 +63,9 @@ export interface UserRequestLog {
   provider_name: string | null
   api_key_name: string | null
   model: string | null
+  requested_model: string | null
+  resolved_model: string | null
+  routing_mode: string | null
   input_tokens: number
   output_tokens: number
   total_cost_usd: string

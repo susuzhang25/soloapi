@@ -64,11 +64,22 @@ def _no_billing():
     return patch("gateway.proxy._record_and_bill", return_value=None)
 
 
+async def _ensure_pricing(*model_ids: str):
+    from gateway.models import ModelPricing
+
+    for model_id in model_ids:
+        await ModelPricing.objects.aupdate_or_create(
+            model_id=model_id,
+            defaults={"display_name": model_id, "is_active": True},
+        )
+
+
 # ─── Provider fixtures ────────────────────────────────────────────────────────
 
 @pytest_asyncio.fixture
 async def openai_provider(transactional_db):
     from gateway.models import Provider
+    await _ensure_pricing("gpt-concurrent")
     return await Provider.objects.acreate(
         name="Concurrent OpenAI",
         base_url="https://concurrent.test/v1/chat/completions",
@@ -83,6 +94,7 @@ async def openai_provider(transactional_db):
 @pytest_asyncio.fixture
 async def anthropic_provider(transactional_db):
     from gateway.models import Provider
+    await _ensure_pricing("claude-concurrent")
     return await Provider.objects.acreate(
         name="Concurrent Anthropic",
         base_url="https://concurrent.test/v1/messages",
@@ -315,6 +327,7 @@ class TestConcurrentFailover:
         """Load balances across 3 providers under 30 concurrent requests."""
         from gateway.models import Provider
 
+        await _ensure_pricing("gpt-lb")
         providers = []
         for i in range(3):
             p = await Provider.objects.acreate(

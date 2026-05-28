@@ -65,7 +65,7 @@ def _provider_error_message(provider: Provider, provider_model: str, error: str)
     model_name = provider_model or "unknown-model"
     return f"{provider_name}/{model_name}: {error}"
 
-def _select_providers(model: str) -> list[Provider]:
+def _select_providers(model: str, provider_id: str | None = None) -> list[Provider]:
     """Return enabled providers that support *model*, skipping open circuits and over-quota ones.
 
     Uses :meth:`HealthService.should_try_provider` which allows half-open trial
@@ -74,6 +74,8 @@ def _select_providers(model: str) -> list[Provider]:
     ProviderStateManager.configure(max(1, int(GatewayConfigService.get("provider_cache_ttl", 30))))
     recovery_timeout = int(GatewayConfigService.get("cb_recovery_timeout", 60))
     candidates = list(ProviderStateManager.get_enabled_providers())
+    if provider_id:
+        candidates = [p for p in candidates if str(p.id) == str(provider_id)]
     candidates = [p for p in candidates if HealthService.should_try_provider(p, recovery_timeout)]
     # Skip providers that have exceeded their daily/monthly spend limits
     candidates = [p for p in candidates if not _pkg()._is_provider_over_quota(p)]
@@ -240,6 +242,9 @@ def _order_providers_for_request(providers: list[Provider], model: str = "") -> 
         return _weighted_provider_order(providers, dynamic_weights)
 
 
-def _has_configured_provider(model: str) -> bool:
+def _has_configured_provider(model: str, provider_id: str | None = None) -> bool:
     """Return True when any enabled provider explicitly declares support for model."""
-    return any(model in (provider.supported_models or []) for provider in ProviderStateManager.get_enabled_providers())
+    providers = ProviderStateManager.get_enabled_providers()
+    if provider_id:
+        providers = [provider for provider in providers if str(provider.id) == str(provider_id)]
+    return any(model in (provider.supported_models or []) for provider in providers)

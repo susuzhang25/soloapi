@@ -9,7 +9,6 @@ import {
   LoaderCircle,
   RefreshCw,
   RotateCcw,
-  Settings2,
   Trash2,
   Upload,
   Link,
@@ -378,16 +377,6 @@ function onTabChange(tab: SettingsTab) {
       >
         <Database class="inline size-3.5 mr-1.5" />
         {{ t('settings.backupTitle') }}
-      </button>
-      <button
-        :class="[
-          'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
-          activeTab === 'gateway' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
-        ]"
-        @click="onTabChange('gateway')"
-      >
-        <Settings2 class="inline size-3.5 mr-1.5" />
-        {{ t('settings.gatewayTitle') }}
       </button>
       <button
         :class="[

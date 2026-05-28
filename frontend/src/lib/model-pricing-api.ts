@@ -84,6 +84,20 @@ export async function syncModelPricing(config: AdminConnectionConfig): Promise<{
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function batchUpdateModelPricingStatus(
+  config: AdminConnectionConfig,
+  modelIds: string[],
+  isActive: boolean,
+): Promise<{ updated: number }> {
+  try {
+    const r = await apiClient(config).post<{ updated: number }>('/admin/model-pricing/batch-status', {
+      model_ids: modelIds,
+      is_active: isActive,
+    })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export async function deleteModelPricing(config: AdminConnectionConfig, pricingId: string): Promise<void> {
   try {
     await apiClient(config).delete(`/admin/model-pricing/${pricingId}`)

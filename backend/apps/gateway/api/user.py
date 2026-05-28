@@ -137,7 +137,12 @@ def list_user_models(request):
 def list_my_logs(request, page: int = 1, page_size: int = 20, model: str = "", sort: str = "desc"):
     logs = RequestLog.objects.filter(user=request.api_user)
     if model:
-        logs = logs.filter(Q(model__icontains=model) | Q(request_model__icontains=model))
+        logs = logs.filter(
+            Q(model__icontains=model)
+            | Q(request_model__icontains=model)
+            | Q(requested_model__icontains=model)
+            | Q(resolved_model__icontains=model)
+        )
 
     if sort == "asc":
         logs = logs.order_by("created_at")

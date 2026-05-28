@@ -7,16 +7,15 @@ import json
 import time
 import uuid
 from decimal import Decimal
-from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 import pytest_asyncio
-import httpx
 from django.test import AsyncClient
-
-from tests.conftest import openai_chat_response, anthropic_response
 from gateway.services.gateway_config import GatewayConfigService
+
+from tests.conftest import anthropic_response, openai_chat_response
 
 
 class _DetailedResult:
@@ -67,6 +66,16 @@ def _post_mock(response_dict, status=200):
 def _no_billing():
     """Suppress background billing thread during tests."""
     return patch("gateway.proxy._record_and_bill", return_value=None)
+
+
+async def _ensure_pricing(*model_ids: str):
+    from gateway.models import ModelPricing
+
+    for model_id in model_ids:
+        await ModelPricing.objects.aupdate_or_create(
+            model_id=model_id,
+            defaults={"display_name": model_id, "is_active": True},
+        )
 
 
 class _FakeStreamResponse:
@@ -138,6 +147,7 @@ class _SequencedStreamClient:
 async def provider_openai(transactional_db):
     """A single enabled OpenAI-format provider supporting 'test-model'."""
     from gateway.models import Provider
+    await _ensure_pricing("test-model")
     return await Provider.objects.acreate(
         name="Test OpenAI",
         base_url="https://openai.test/v1/chat/completions",
@@ -153,6 +163,7 @@ async def provider_openai(transactional_db):
 async def provider_anthropic(transactional_db):
     """A single enabled Anthropic-format provider supporting 'claude-test'."""
     from gateway.models import Provider
+    await _ensure_pricing("claude-test")
     return await Provider.objects.acreate(
         name="Test Anthropic",
         base_url="https://anthropic.test/v1/messages",
@@ -239,6 +250,7 @@ async def test_unavailable_model_does_not_fallback_to_unrelated_provider(transac
     """If a model only exists on an unhealthy provider, do not route to unrelated healthy providers."""
     from gateway.models import Provider, ProviderHealth
 
+    await _ensure_pricing("kimi-k2.5")
     unrelated = await Provider.objects.acreate(
         name="Healthy Unrelated",
         base_url="https://healthy.test/v1/messages",
@@ -326,8 +338,9 @@ async def test_all_providers_fail_returns_503(provider_openai):
 async def test_5xx_failover_to_second_provider(transactional_db):
     """Dead provider 5xx -> alive second provider succeeds -> 200."""
     from gateway.models import Provider
-    from gateway import proxy
 
+
+    await _ensure_pricing("test-model")
     await Provider.objects.acreate(
         name="Dead Provider",
         base_url="https://dead.test/v1/chat/completions",
@@ -356,7 +369,6 @@ async def test_5xx_failover_to_second_provider(transactional_db):
             return 500, {"error": "server error"}
         return 200, openai_chat_response()
 
-    from gateway.services.gateway_config import GatewayConfigService
     orig_get = GatewayConfigService.get
 
     def _mock_get(key, default=None):
@@ -621,8 +633,8 @@ async def test_anthropic_direct_passthrough(provider_anthropic):
 @pytest.mark.django_db(transaction=True)
 async def test_billing_enqueue_failure_falls_back_to_sync_persistence(provider_openai, api_key_user):
     """If task enqueue fails, billing/logging should still be persisted synchronously."""
-    from gateway.proxy import _record_and_bill
     from gateway.models import ApiKey, RequestLog
+    from gateway.proxy import _record_and_bill
 
     raw_token, api_key_obj = api_key_user
     api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
@@ -656,8 +668,8 @@ async def test_billing_enqueue_failure_falls_back_to_sync_persistence(provider_o
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_persists_trace_id_in_session_id(provider_openai, api_key_user):
-    from gateway.proxy import _record_and_bill
     from gateway.models import ApiKey, RequestLog
+    from gateway.proxy import _record_and_bill
 
     class _TaskFailure:
         async def aenqueue(self, **kwargs):
@@ -689,8 +701,8 @@ async def test_record_and_bill_persists_trace_id_in_session_id(provider_openai, 
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_key_user):
-    from gateway.proxy import _record_and_bill
     from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
 
     class _TaskFailure:
@@ -698,13 +710,15 @@ async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_k
             raise RuntimeError("queue unavailable")
 
     _, api_key_obj = api_key_user
-    await ModelPricing.objects.acreate(
+    await ModelPricing.objects.aupdate_or_create(
         model_id="test-model",
-        input_cost_per_million=Decimal("2.000000"),
-        output_cost_per_million=Decimal("8.000000"),
-        cache_read_cost_per_million=Decimal("0.500000"),
-        cache_creation_cost_per_million=Decimal("1.500000"),
-        is_active=True,
+        defaults={
+            "input_cost_per_million": Decimal("2.000000"),
+            "output_cost_per_million": Decimal("8.000000"),
+            "cache_read_cost_per_million": Decimal("0.500000"),
+            "cache_creation_cost_per_million": Decimal("1.500000"),
+            "is_active": True,
+        },
     )
     CostService._loaded = False
 
@@ -748,8 +762,8 @@ async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_k
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_uses_request_quota_before_credits(provider_openai, api_key_user):
-    from gateway.proxy import _record_and_bill
     from gateway.models import ApiKey, ModelPricing, RequestLog, UserRequestQuota
+    from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
 
     class _TaskFailure:
@@ -808,8 +822,8 @@ async def test_record_and_bill_uses_request_quota_before_credits(provider_openai
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_does_not_overdraw_credit_balance(provider_openai, api_key_user):
-    from gateway.proxy import _record_and_bill
     from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
 
     class _TaskFailure:
@@ -854,8 +868,8 @@ async def test_record_and_bill_does_not_overdraw_credit_balance(provider_openai,
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_does_not_charge_failed_requests(provider_openai, api_key_user):
-    from gateway.proxy import _record_and_bill
     from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
 
     class _TaskFailure:
@@ -900,8 +914,8 @@ async def test_record_and_bill_does_not_charge_failed_requests(provider_openai, 
 
 @pytest.mark.django_db(transaction=True)
 async def test_openai_streaming_records_output_and_costs(provider_openai, api_key_user):
-    from gateway.proxy import _stream_with_failover
     from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.proxy import _stream_with_failover
     from gateway.services.cost import CostService
 
     class _TaskFailure:
@@ -909,12 +923,14 @@ async def test_openai_streaming_records_output_and_costs(provider_openai, api_ke
             raise RuntimeError("queue unavailable")
 
     _, api_key_obj = api_key_user
-    await ModelPricing.objects.acreate(
+    await ModelPricing.objects.aupdate_or_create(
         model_id="test-model",
-        input_cost_per_million=Decimal("1.000000"),
-        output_cost_per_million=Decimal("2.000000"),
-        cache_read_cost_per_million=Decimal("0.250000"),
-        is_active=True,
+        defaults={
+            "input_cost_per_million": Decimal("1.000000"),
+            "output_cost_per_million": Decimal("2.000000"),
+            "cache_read_cost_per_million": Decimal("0.250000"),
+            "is_active": True,
+        },
     )
     CostService._loaded = False
     api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
@@ -959,8 +975,8 @@ async def test_openai_streaming_records_output_and_costs(provider_openai, api_ke
 
 @pytest.mark.django_db(transaction=True)
 async def test_stream_interruption_records_failed_status(provider_openai, api_key_user):
-    from gateway.proxy import _stream_with_failover
     from gateway.models import ApiKey
+    from gateway.proxy import _stream_with_failover
 
     _, api_key_obj = api_key_user
     api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
@@ -1033,8 +1049,8 @@ def test_estimated_input_cost_blocks_obvious_insufficient_balance(db):
 
 @pytest.mark.django_db(transaction=True)
 async def test_stream_preflight_insufficient_quota_retries_next_key(provider_openai, transactional_db):
-    from gateway.proxy import _stream_with_failover
     from gateway.models import ProviderKey
+    from gateway.proxy import _stream_with_failover
 
     await ProviderKey.objects.acreate(
         provider=provider_openai,
@@ -1090,8 +1106,8 @@ async def test_stream_preflight_insufficient_quota_retries_next_key(provider_ope
 
 @pytest.mark.django_db(transaction=True)
 async def test_stream_preflight_404_retries_next_key(provider_openai, transactional_db):
-    from gateway.proxy import _stream_with_failover
     from gateway.models import ProviderKey
+    from gateway.proxy import _stream_with_failover
 
     await ProviderKey.objects.acreate(
         provider=provider_openai,
@@ -1182,6 +1198,7 @@ async def test_anthropic_client_openai_upstream_bridge(transactional_db):
     """
     from gateway.models import Provider
 
+    await _ensure_pricing("claude-bridge")
     await Provider.objects.acreate(
         name="Bridge OpenAI Provider",
         base_url="https://openai-upstream.test/v1/chat/completions",
@@ -1301,7 +1318,7 @@ async def test_dual_url_openai_client_bridges_via_anthropic_url(transactional_db
     assert effective_protocol == "anthropic"
     assert "ant3.test" in url
     # Bridge is needed: client=openai, upstream=anthropic
-    assert "openai" != effective_protocol
+    assert effective_protocol != "openai"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1325,4 +1342,4 @@ async def test_dual_url_anthropic_client_bridges_via_openai_url(transactional_db
     assert effective_protocol == "openai"
     assert "oai4.test" in url
     # Bridge is needed: client=anthropic, upstream=openai
-    assert "anthropic" != effective_protocol
+    assert effective_protocol != "anthropic"

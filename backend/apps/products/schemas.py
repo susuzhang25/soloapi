@@ -1,6 +1,5 @@
-from ninja import Schema
-
 from gateway.api.schemas import ProviderRef
+from ninja import Schema
 
 
 class ModelPricingOut(Schema):
@@ -23,7 +22,7 @@ class ModelPricingOut(Schema):
     supports_vision: bool = False
     supports_function_calling: bool = False
     supports_json_mode: bool = False
-    is_active: bool = True
+    is_active: bool = False
     updated_at: int = 0
     providers: list[ProviderRef] = []
 
@@ -48,6 +47,15 @@ class ModelPricingUpdateIn(Schema):
     supports_function_calling: bool | None = None
     supports_json_mode: bool | None = None
     is_active: bool | None = None
+
+
+class ModelPricingBatchStatusIn(Schema):
+    model_ids: list[str]
+    is_active: bool
+
+
+class BatchStatusResult(Schema):
+    updated: int
 
 
 class SyncResult(Schema):

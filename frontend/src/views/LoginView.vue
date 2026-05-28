@@ -80,7 +80,7 @@ async function handleSubmit() {
     const data = await response.json()
     localStorage.setItem('soloapi.admin.token', data.token)
     if (data.role === 'admin') {
-      router.replace('/admin/providers')
+      router.replace('/admin/model-gateway/providers')
     } else {
       router.replace('/user/keys')
     }
