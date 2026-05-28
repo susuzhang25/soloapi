@@ -36,6 +36,7 @@ import {
   listRequestLogs,
   type RequestLogRecord,
 } from '@/lib/request-log-api'
+import { displayProviderName } from '@/lib/provider-display'
 import { formatRoutedModel } from '@/lib/request-log-display'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -337,7 +338,7 @@ onMounted(fetchLogs)
                   </TableCell>
                   <TableCell class="align-top text-sm">
                     <Badge variant="secondary" class="text-xs">
-                      {{ log.provider_name || log.provider_id || '—' }}
+                      {{ displayProviderName(log.provider_name, log.provider_id) || '—' }}
                     </Badge>
                   </TableCell>
                   <TableCell class="align-top text-sm">

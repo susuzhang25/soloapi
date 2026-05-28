@@ -50,6 +50,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { displayProviderName } from '@/lib/provider-display'
 import {
   addProviderKey,
   createDefaultProviderForm,
@@ -170,6 +171,7 @@ const filteredProviders = computed(() => {
 
     const haystack = [
       provider.name,
+      displayProviderName(provider.name, provider.id),
       provider.provider_type,
       provider.base_url,
       provider.default_model,
@@ -445,7 +447,7 @@ async function handleToggle(provider: ProviderRecord, nextValue: boolean) {
   try {
     await toggleProvider(connection.value, provider.id, nextValue)
     provider.is_enabled = nextValue
-    setFeedback('success', t('providers.statusUpdated', { name: provider.name, status: nextValue ? t('common.enabled') : t('common.disabled') }))
+    setFeedback('success', t('providers.statusUpdated', { name: displayProviderName(provider.name, provider.id), status: nextValue ? t('common.enabled') : t('common.disabled') }))
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('providers.statusFailed'))
   } finally {
@@ -466,7 +468,7 @@ async function confirmDeleteProvider() {
   try {
     await deleteProvider(connection.value, provider.id)
     providers.value = providers.value.filter((item) => item.id !== provider.id)
-    setFeedback('success', t('providers.deleted', { name: provider.name }))
+    setFeedback('success', t('providers.deleted', { name: displayProviderName(provider.name, provider.id) }))
     deleteProviderTarget.value = null
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : t('providers.deleteFailed'))
@@ -593,7 +595,7 @@ onUnmounted(stopHealthPolling)
                 <TableRow v-for="provider in filteredProviders" :key="provider.id">
                   <TableCell class="min-w-[200px] align-top">
                     <div class="space-y-1">
-                      <div class="font-medium">{{ provider.name }}</div>
+                      <div class="font-medium">{{ displayProviderName(provider.name, provider.id) }}</div>
                     </div>
                   </TableCell>
                   <TableCell class="min-w-[180px] align-top">
@@ -1045,7 +1047,7 @@ onUnmounted(stopHealthPolling)
     <ConfirmDialog
       :open="!!deleteProviderTarget"
       :title="t('providers.deleteConfirmTitle')"
-      :description="t('providers.deleteConfirm', { name: deleteProviderTarget?.name })"
+      :description="t('providers.deleteConfirm', { name: displayProviderName(deleteProviderTarget?.name, deleteProviderTarget?.id) })"
       :confirm-label="t('common.delete')"
       :cancel-label="t('common.cancel')"
       variant="destructive"

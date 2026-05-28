@@ -48,6 +48,7 @@ import {
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { listModelPricing, type ModelPricingRecord } from '@/lib/model-pricing-api'
+import { displayProviderName } from '@/lib/provider-display'
 import { listProviders, type ProviderRecord } from '@/lib/provider-api'
 import {
   createVirtualModel,
@@ -650,7 +651,7 @@ onMounted(() => refreshData())
                   <div class="mt-1 flex flex-wrap gap-1">
                     <Badge variant="secondary" class="text-[10px]">权重 {{ candidate.weight }}</Badge>
                     <Badge variant="secondary" class="text-[10px]">评分 {{ candidate.quality_score }}</Badge>
-                    <Badge v-if="candidate.provider_name" variant="secondary" class="text-[10px]">{{ candidate.provider_name }}</Badge>
+                    <Badge v-if="candidate.provider_name" variant="secondary" class="text-[10px]">{{ displayProviderName(candidate.provider_name, candidate.provider_id) }}</Badge>
                     <Badge v-if="candidate.min_context_length" variant="secondary" class="text-[10px]">{{ candidate.min_context_length }} ctx</Badge>
                   </div>
                 </div>
@@ -825,7 +826,7 @@ onMounted(() => refreshData())
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__auto__">自动选择</SelectItem>
-                  <SelectItem v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</SelectItem>
+                  <SelectItem v-for="provider in providers" :key="provider.id" :value="provider.id">{{ displayProviderName(provider.name, provider.id) }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { displayProviderName } from '@/lib/provider-display'
 import { listUserModels, listMyKeys, type UserModelRecord, type UserApiKey } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -43,7 +44,7 @@ const filteredModels = computed(() => {
   return allModels.value.filter(
     (m) =>
       m.model_id.toLowerCase().includes(keyword) ||
-      m.providers.some((p) => p.name.toLowerCase().includes(keyword)),
+      m.providers.some((p) => displayProviderName(p.name, p.id).toLowerCase().includes(keyword)),
   )
 })
 
@@ -167,7 +168,7 @@ onMounted(fetchModels)
                 <TableCell class="align-top">
                   <div class="flex flex-wrap gap-1">
                     <Badge v-for="prov in item.providers" :key="prov.id" variant="secondary" class="text-[10px]">
-                      {{ prov.name }}
+                      {{ displayProviderName(prov.name, prov.id) }}
                     </Badge>
                     <span v-if="!item.providers?.length" class="text-xs text-muted-foreground">—</span>
                   </div>

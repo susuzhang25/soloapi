@@ -51,6 +51,7 @@ import {
   type ModelPricingRecord,
   type ModelPricingUpdateValues,
 } from '@/lib/model-pricing-api'
+import { displayProviderName } from '@/lib/provider-display'
 import { listMyKeys, type UserApiKey } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -136,7 +137,7 @@ const filteredPricing = computed(() => {
     (p) =>
       p.model_id.toLowerCase().includes(keyword) ||
       p.display_name.toLowerCase().includes(keyword) ||
-      p.providers.some((provider) => provider.name.toLowerCase().includes(keyword))
+      p.providers.some((provider) => displayProviderName(provider.name, provider.id).toLowerCase().includes(keyword))
   )
 })
 
@@ -431,7 +432,7 @@ onMounted(fetchPricing)
                   <TableCell class="align-top">
                     <div class="flex flex-wrap gap-1">
                       <Badge v-for="prov in item.providers" :key="prov.id" variant="secondary" class="text-[10px]">
-                        {{ prov.name }}
+                        {{ displayProviderName(prov.name, prov.id) }}
                       </Badge>
                       <span v-if="!item.providers?.length" class="text-xs text-muted-foreground">—</span>
                     </div>

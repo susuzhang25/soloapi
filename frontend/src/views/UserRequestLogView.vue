@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { displayProviderName } from '@/lib/provider-display'
 import { formatRoutedModel } from '@/lib/request-log-display'
 import { listMyLogs, getUserDashboard, type UserRequestLog, type UserDashboardStats } from '@/lib/user-api'
 
@@ -220,7 +221,7 @@ onMounted(() => {
                 {{ formatTime(log.created_at) }}
               </TableCell>
               <TableCell class="align-top text-sm">
-                <Badge variant="secondary" class="text-xs">{{ log.provider_name || log.provider_id || '—' }}</Badge>
+                <Badge variant="secondary" class="text-xs">{{ displayProviderName(log.provider_name, log.provider_id) || '—' }}</Badge>
               </TableCell>
               <TableCell class="align-top text-sm">
                 <Badge variant="secondary" class="text-xs">{{ log.api_key_name || '—' }}</Badge>
