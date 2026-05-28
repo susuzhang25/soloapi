@@ -3,8 +3,11 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
-from gateway.models import ApiKey, CreditPackage, CreditRechargeOrder, RequestLog, Transaction, User, UserRequestQuota
-from gateway.services.credit import PackageGrantService
+from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
+from apps.billing.services import PackageGrantService
+from apps.users.models import User
+from apps.wallet.models import Transaction
+from gateway.models import ApiKey, RequestLog
 from gateway.tasks import process_record_and_bill
 
 

@@ -10,7 +10,8 @@ from tests.conftest import openai_chat_response
 
 @pytest.mark.django_db
 def test_auto_virtual_model_prefers_lower_latency():
-    from gateway.models import ModelPricing, Provider, ProviderModelHealth, VirtualModel, VirtualModelCandidate
+    from apps.products.models import ModelPricing
+    from gateway.models import Provider, ProviderModelHealth, VirtualModel, VirtualModelCandidate
     from gateway.services.model_router import ModelRouterService
 
     slow = Provider.objects.create(
@@ -67,7 +68,8 @@ def test_auto_virtual_model_prefers_lower_latency():
 
 @pytest.mark.django_db(transaction=True)
 async def test_random_virtual_model_routes_openai_request(api_key_user):
-    from gateway.models import ApiKey, ModelPricing, Provider, VirtualModel, VirtualModelCandidate
+    from apps.products.models import ModelPricing
+    from gateway.models import ApiKey, Provider, VirtualModel, VirtualModelCandidate
 
     raw_token, _api_key = api_key_user
     api_key = await ApiKey.objects.select_related("user").aget(pk=_api_key.pk)
@@ -141,7 +143,8 @@ async def test_random_virtual_model_routes_openai_request(api_key_user):
 
 @pytest.mark.django_db(transaction=True)
 async def test_disabled_virtual_model_pricing_blocks_user_request(api_key_user):
-    from gateway.models import ApiKey, ModelPricing, Provider, VirtualModel, VirtualModelCandidate
+    from apps.products.models import ModelPricing
+    from gateway.models import ApiKey, Provider, VirtualModel, VirtualModelCandidate
 
     raw_token, _api_key = api_key_user
     api_key = await ApiKey.objects.select_related("user").aget(pk=_api_key.pk)

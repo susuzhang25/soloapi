@@ -16,6 +16,7 @@ from django.test import AsyncClient
 from gateway.services.gateway_config import GatewayConfigService
 
 from tests.conftest import anthropic_response, openai_chat_response
+from tests.helpers.proxy import auth_ok, ensure_pricing, no_billing, post_mock
 
 
 class _DetailedResult:
@@ -27,55 +28,6 @@ class _DetailedResult:
     def __iter__(self):
         yield self.status_code
         yield self.data
-
-
-# ── Shared helpers ─────────────────────────────────────────────────────────────
-
-def _fake_api_key():
-    """Build a minimal mock ApiKey + User."""
-    user = MagicMock()
-    user.id = ""
-    user.balance = Decimal("100.00")
-    key = MagicMock()
-    key.id = "fake-key-id"
-    key.pk = None
-    key.user = user
-    key.daily_limit_usd = None
-    key.rate_limit_per_minute = 0
-    return key
-
-
-def _auth_ok(fake_key=None):
-    """Patch _authenticate to return a valid key (bypasses DB lookup)."""
-    if fake_key is None:
-        fake_key = _fake_api_key()
-
-    def _mock_auth(request):
-        return fake_key, None
-
-    return patch("gateway.proxy._authenticate", side_effect=_mock_auth)
-
-
-def _post_mock(response_dict, status=200):
-    """Return an async callable that returns (status, response_dict)."""
-    async def _mock(url, headers, body, timeout):
-        return status, response_dict
-    return _mock
-
-
-def _no_billing():
-    """Suppress background billing thread during tests."""
-    return patch("gateway.proxy._record_and_bill", return_value=None)
-
-
-async def _ensure_pricing(*model_ids: str):
-    from gateway.models import ModelPricing
-
-    for model_id in model_ids:
-        await ModelPricing.objects.aupdate_or_create(
-            model_id=model_id,
-            defaults={"display_name": model_id, "is_active": True},
-        )
 
 
 class _FakeStreamResponse:
@@ -147,7 +99,7 @@ class _SequencedStreamClient:
 async def provider_openai(transactional_db):
     """A single enabled OpenAI-format provider supporting 'test-model'."""
     from gateway.models import Provider
-    await _ensure_pricing("test-model")
+    await ensure_pricing("test-model")
     return await Provider.objects.acreate(
         name="Test OpenAI",
         base_url="https://openai.test/v1/chat/completions",
@@ -163,7 +115,7 @@ async def provider_openai(transactional_db):
 async def provider_anthropic(transactional_db):
     """A single enabled Anthropic-format provider supporting 'claude-test'."""
     from gateway.models import Provider
-    await _ensure_pricing("claude-test")
+    await ensure_pricing("claude-test")
     return await Provider.objects.acreate(
         name="Test Anthropic",
         base_url="https://anthropic.test/v1/messages",
@@ -181,7 +133,7 @@ async def provider_anthropic(transactional_db):
 async def test_openai_success(provider_openai):
     """Happy path: OpenAI client -> OpenAI upstream -> 200 with content."""
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_post_mock(openai_chat_response())), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=post_mock(openai_chat_response())), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -203,7 +155,7 @@ async def test_openai_accepts_workbuddy_custom_local_model(provider_openai):
         upstream_bodies.append(body)
         return 200, openai_chat_response()
 
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_capture_post), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_capture_post), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "custom-local:test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -218,7 +170,7 @@ async def test_openai_accepts_workbuddy_custom_local_model(provider_openai):
 @pytest.mark.django_db(transaction=True)
 async def test_openai_success_propagates_trace_id(provider_openai):
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_post_mock(openai_chat_response())), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=post_mock(openai_chat_response())), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -235,7 +187,7 @@ async def test_openai_success_propagates_trace_id(provider_openai):
 async def test_missing_model_returns_404():
     """Request for a model with no provider -> 404."""
     client = AsyncClient()
-    with _auth_ok():
+    with auth_ok():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "no-such-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -250,7 +202,7 @@ async def test_unavailable_model_does_not_fallback_to_unrelated_provider(transac
     """If a model only exists on an unhealthy provider, do not route to unrelated healthy providers."""
     from gateway.models import Provider, ProviderHealth
 
-    await _ensure_pricing("kimi-k2.5")
+    await ensure_pricing("kimi-k2.5")
     unrelated = await Provider.objects.acreate(
         name="Healthy Unrelated",
         base_url="https://healthy.test/v1/messages",
@@ -290,7 +242,7 @@ async def test_unavailable_model_does_not_fallback_to_unrelated_provider(transac
         return 200, anthropic_response(model="other-model")
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_should_not_run), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_should_not_run), no_billing():
         resp = await client.post(
             "/v1/messages",
             data=json.dumps({
@@ -324,7 +276,7 @@ async def test_invalid_key_returns_401(provider_openai):
 async def test_all_providers_fail_returns_503(provider_openai):
     """All providers return 5xx -> 503."""
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_post_mock({"error": "err"}, 500)), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=post_mock({"error": "err"}, 500)), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -340,7 +292,7 @@ async def test_5xx_failover_to_second_provider(transactional_db):
     from gateway.models import Provider
 
 
-    await _ensure_pricing("test-model")
+    await ensure_pricing("test-model")
     await Provider.objects.acreate(
         name="Dead Provider",
         base_url="https://dead.test/v1/chat/completions",
@@ -379,9 +331,9 @@ async def test_5xx_failover_to_second_provider(transactional_db):
     client = AsyncClient()
     with (
         patch.object(GatewayConfigService, "get", side_effect=_mock_get),
-        _auth_ok(),
+        auth_ok(),
         patch("gateway.proxy._post_json", side_effect=_mixed),
-        _no_billing(),
+        no_billing(),
     ):
         resp = await client.post(
             "/v1/chat/completions",
@@ -421,7 +373,7 @@ async def test_401_retries_next_key(provider_openai, transactional_db):
         return 200, openai_chat_response()
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -460,7 +412,7 @@ async def test_500_retries_next_key_before_marking_provider_failed(provider_open
         return 200, openai_chat_response()
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -504,7 +456,7 @@ async def test_404_retries_next_key_before_marking_provider_failed(provider_open
         provider_failures.append((provider_id, error))
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -552,7 +504,7 @@ async def test_5xx_insufficient_quota_retries_next_key_without_provider_failure(
         provider_failures.append((provider_id, error))
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -595,7 +547,7 @@ async def test_429_respects_retry_after(provider_openai):
     def _capture_cooldown(key, seconds=60):
         cooldowns.append(seconds)
 
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_rate_limit_then_success), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_rate_limit_then_success), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), no_billing():
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -612,7 +564,7 @@ async def test_anthropic_direct_passthrough(provider_anthropic):
     """Anthropic client -> Anthropic upstream: response passes through as-is."""
     client = AsyncClient()
     upstream_resp = anthropic_response(model="claude-test")
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_post_mock(upstream_resp)), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=post_mock(upstream_resp)), no_billing():
         resp = await client.post(
             "/v1/messages",
             data=json.dumps({
@@ -701,9 +653,11 @@ async def test_record_and_bill_persists_trace_id_in_session_id(provider_openai, 
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_key_user):
-    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.models import ApiKey, RequestLog
     from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
+
+    from apps.products.models import ModelPricing
 
     class _TaskFailure:
         async def aenqueue(self, **kwargs):
@@ -762,9 +716,12 @@ async def test_record_and_bill_includes_cache_token_costs(provider_openai, api_k
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_uses_request_quota_before_credits(provider_openai, api_key_user):
-    from gateway.models import ApiKey, ModelPricing, RequestLog, UserRequestQuota
+    from gateway.models import ApiKey, RequestLog
     from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
+
+    from apps.billing.models import UserRequestQuota
+    from apps.products.models import ModelPricing
 
     class _TaskFailure:
         async def aenqueue(self, **kwargs):
@@ -822,9 +779,11 @@ async def test_record_and_bill_uses_request_quota_before_credits(provider_openai
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_does_not_overdraw_credit_balance(provider_openai, api_key_user):
-    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.models import ApiKey, RequestLog
     from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
+
+    from apps.products.models import ModelPricing
 
     class _TaskFailure:
         async def aenqueue(self, **kwargs):
@@ -868,9 +827,11 @@ async def test_record_and_bill_does_not_overdraw_credit_balance(provider_openai,
 
 @pytest.mark.django_db(transaction=True)
 async def test_record_and_bill_does_not_charge_failed_requests(provider_openai, api_key_user):
-    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.models import ApiKey, RequestLog
     from gateway.proxy import _record_and_bill
     from gateway.services.cost import CostService
+
+    from apps.products.models import ModelPricing
 
     class _TaskFailure:
         async def aenqueue(self, **kwargs):
@@ -914,9 +875,11 @@ async def test_record_and_bill_does_not_charge_failed_requests(provider_openai, 
 
 @pytest.mark.django_db(transaction=True)
 async def test_openai_streaming_records_output_and_costs(provider_openai, api_key_user):
-    from gateway.models import ApiKey, ModelPricing, RequestLog
+    from gateway.models import ApiKey, RequestLog
     from gateway.proxy import _stream_with_failover
     from gateway.services.cost import CostService
+
+    from apps.products.models import ModelPricing
 
     class _TaskFailure:
         async def aenqueue(self, **kwargs):
@@ -1023,9 +986,10 @@ async def test_stream_interruption_records_failed_status(provider_openai, api_ke
 
 @pytest.mark.django_db(transaction=True)
 def test_estimated_input_cost_blocks_obvious_insufficient_balance(db):
-    from gateway.models import ModelPricing
     from gateway.proxy import _check_estimated_input_cost
     from gateway.services.cost import CostService
+
+    from apps.products.models import ModelPricing
 
     ModelPricing.objects.create(
         model_id="expensive-input-model",
@@ -1081,7 +1045,7 @@ async def test_stream_preflight_insufficient_quota_retries_next_key(provider_ope
     def _capture_provider_failure(provider_id, error=""):
         provider_failures.append((provider_id, error))
 
-    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
         chunks = []
         async for chunk in _stream_with_failover(
             providers=[provider_openai],
@@ -1134,7 +1098,7 @@ async def test_stream_preflight_404_retries_next_key(provider_openai, transactio
     def _capture_provider_failure(provider_id, error=""):
         provider_failures.append((provider_id, error))
 
-    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), _no_billing():
+    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
         chunks = []
         async for chunk in _stream_with_failover(
             providers=[provider_openai],
@@ -1198,7 +1162,7 @@ async def test_anthropic_client_openai_upstream_bridge(transactional_db):
     """
     from gateway.models import Provider
 
-    await _ensure_pricing("claude-bridge")
+    await ensure_pricing("claude-bridge")
     await Provider.objects.acreate(
         name="Bridge OpenAI Provider",
         base_url="https://openai-upstream.test/v1/chat/completions",
@@ -1216,7 +1180,7 @@ async def test_anthropic_client_openai_upstream_bridge(transactional_db):
         return 200, openai_chat_response(model="claude-bridge", content="bridged response")
 
     client = AsyncClient()
-    with _auth_ok(), patch("gateway.proxy._post_json", side_effect=_capture), _no_billing():
+    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_capture), no_billing():
         resp = await client.post(
             "/v1/messages",
             data=json.dumps({
