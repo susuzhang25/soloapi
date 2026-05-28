@@ -23,11 +23,16 @@ class PaymentSettings(models.Model):
     @classmethod
     def load_with_gateway_fallback(cls):
         obj = cls.load()
-        if obj.mbd_enabled or obj.mbd_app_id or obj.mbd_app_key:
-            return obj
         from gateway.models import GatewaySettings
 
         gateway_settings = GatewaySettings.load()
+        if obj.mbd_enabled or obj.mbd_app_id or obj.mbd_app_key:
+            if not obj.mbd_app_id:
+                obj.mbd_app_id = gateway_settings.mbd_app_id
+            if not obj.mbd_app_key and obj.mbd_app_id == gateway_settings.mbd_app_id:
+                obj.mbd_app_key = gateway_settings.mbd_app_key
+            return obj
+
         obj.mbd_enabled = gateway_settings.mbd_enabled
         obj.mbd_app_id = gateway_settings.mbd_app_id
         obj.mbd_app_key = gateway_settings.mbd_app_key

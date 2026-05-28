@@ -1,11 +1,10 @@
-from ninja import Router
-
-from apps.payment.models import PaymentSettings
 from gateway.api.deps import _require_admin
 from gateway.api.schemas import GatewaySettingsIn, GatewaySettingsOut
 from gateway.models import GatewaySettings
 from gateway.services.gateway_config import GatewayConfigService
+from ninja import Router
 
+from apps.payment.models import PaymentSettings
 
 router = Router(tags=["Admin"])
 
@@ -52,11 +51,20 @@ def get_gateway_settings(request):
 def update_gateway_settings(request, payload: GatewaySettingsIn):
     gs = GatewaySettings.load()
     ps = PaymentSettings.load()
+    effective_payment = PaymentSettings.load_with_gateway_fallback()
     data = payload.dict(exclude_unset=True)
     # Skip masked app_key — frontend sends "****xxxx" when unchanged
     app_key = data.get("mbd_app_key")
     if isinstance(app_key, str) and app_key.startswith("****"):
-        del data["mbd_app_key"]
+        requested_app_id = data.get("mbd_app_id")
+        if effective_payment.mbd_app_key and (
+            requested_app_id is None or requested_app_id == effective_payment.mbd_app_id
+        ):
+            data["mbd_app_key"] = effective_payment.mbd_app_key
+        elif requested_app_id is not None and requested_app_id != effective_payment.mbd_app_id:
+            data["mbd_app_key"] = ""
+        else:
+            del data["mbd_app_key"]
     payment_fields = {}
     for field in ("mbd_enabled", "mbd_app_id", "mbd_app_key"):
         if field in data:
@@ -77,5 +85,3 @@ def update_gateway_settings(request, payload: GatewaySettingsIn):
 # ═══════════════════════════════════════════════════════════════════════════════
 # ADMIN BACKUP / SETTINGS
 # ═══════════════════════════════════════════════════════════════════════════════
-
-

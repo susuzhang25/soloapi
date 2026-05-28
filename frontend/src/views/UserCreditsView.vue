@@ -2,7 +2,7 @@
 import { useStorage } from '@vueuse/core'
 import { CircleDollarSign, CircleX, LoaderCircle, PackageCheck, RefreshCw, ShoppingCart, TicketCheck, TrendingDown } from 'lucide-vue-next'
 import type { PayOrderResult } from '@/lib/user-api'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
@@ -33,14 +33,21 @@ const quotas = ref<UserRequestQuota[]>([])
 const packages = ref<CreditPackage[]>([])
 const orders = ref<RechargeOrder[]>([])
 const isLoading = ref(false)
-const isOrdering = ref(false)
+const purchasingPackageId = ref<string | null>(null)
 const orderActionId = ref<string | null>(null)
-const orderPackageTarget = ref<CreditPackage | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const payDialogOrder = ref<RechargeOrder | null>(null)
 const payDialogMethods = ref<string[]>([])
 const payDialogPayway = ref<string>('wx')
 const payDialogLoading = ref(false)
+const checkoutState = ref<{
+  status: 'creating' | 'opening' | 'waiting' | 'success' | 'error'
+  title: string
+  description: string
+  orderId?: string
+  orderNo?: string
+} | null>(null)
+let checkoutPollTimer: number | null = null
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -166,23 +173,143 @@ async function fetchRechargeData() {
   }
 }
 
-function openCreateOrderConfirm(pkg: CreditPackage) {
-  orderPackageTarget.value = pkg
+function upsertOrder(order: RechargeOrder) {
+  orders.value = [order, ...orders.value.filter(item => item.id !== order.id)]
 }
 
-async function confirmCreateOrder() {
-  if (!orderPackageTarget.value) return
-  isOrdering.value = true
+function clearCheckoutPoll() {
+  if (checkoutPollTimer !== null) {
+    window.clearInterval(checkoutPollTimer)
+    checkoutPollTimer = null
+  }
+}
+
+function writePaymentWindowMessage(target: Window, message: string) {
+  target.document.open()
+  target.document.write('<!doctype html><html><head><title>SoloAPI Payment</title><style>body{font-family:system-ui,sans-serif;margin:0;display:grid;min-height:100vh;place-items:center;background:#f8fafc;color:#0f172a}main{max-width:360px;padding:32px;text-align:center}p{color:#64748b}</style></head><body><main><h1>SoloAPI</h1><p></p></main></body></html>')
+  target.document.close()
+  const messageEl = target.document.querySelector('p')
+  if (messageEl) messageEl.textContent = message
+}
+
+function openPaymentResult(result: PayOrderResult, target: Window) {
+  if (result.pay_url) {
+    target.location.href = result.pay_url
+    return
+  }
+  if (result.pay_html) {
+    target.document.open()
+    target.document.write(result.pay_html)
+    target.document.close()
+    return
+  }
+  throw new Error(t('user.credits.noPaymentMethods'))
+}
+
+function startCheckoutPolling(orderId: string) {
+  clearCheckoutPoll()
+  let attempts = 0
+  checkoutPollTimer = window.setInterval(async () => {
+    attempts += 1
+    try {
+      const updatedOrders = await listMyRechargeOrders(connection.value)
+      orders.value = updatedOrders
+      const updated = updatedOrders.find(o => o.id === orderId)
+      if (!updated) return
+      if (updated.status === 'granted') {
+        checkoutState.value = {
+          status: 'success',
+          title: t('user.credits.paymentCompletedTitle'),
+          description: t('user.credits.paymentCompletedDescription', { order: updated.order_no }),
+          orderId: updated.id,
+          orderNo: updated.order_no,
+        }
+        clearCheckoutPoll()
+        fetchDashboard()
+        fetchQuotas()
+        return
+      }
+      if (updated.status === 'cancelled' || updated.status === 'expired') {
+        checkoutState.value = {
+          status: 'error',
+          title: orderStatusLabel(updated.status),
+          description: t('user.credits.orderCancelled', { order: updated.order_no }),
+          orderId: updated.id,
+          orderNo: updated.order_no,
+        }
+        clearCheckoutPoll()
+      }
+      if (attempts >= 60 && checkoutState.value?.status === 'waiting') {
+        checkoutState.value = {
+          ...checkoutState.value,
+          description: t('user.credits.paymentStillWaiting'),
+        }
+        clearCheckoutPoll()
+      }
+    } catch {
+      // Keep waiting; the user can still refresh manually.
+    }
+  }, 5000)
+}
+
+function preferredPayway(methods: string[]) {
+  if (methods.includes('wx')) return 'wx'
+  if (methods.includes('alipay')) return 'alipay'
+  return methods[0]
+}
+
+async function buyPackage(pkg: CreditPackage) {
+  if (purchasingPackageId.value) return
+  const amount = `${pkg.price_amount} ${pkg.price_currency}`
+  const paymentWindow = window.open('', '_blank')
+  if (!paymentWindow) {
+    setFeedback('error', t('user.credits.paymentPopupBlocked'))
+    return
+  }
+  writePaymentWindowMessage(paymentWindow, t('user.credits.paymentPreparing'))
+  purchasingPackageId.value = pkg.id
   feedback.value = null
+  checkoutState.value = {
+    status: 'creating',
+    title: t('user.credits.paymentCreatingOrder'),
+    description: t('user.credits.paymentCreatingDescription', { name: pkg.name, amount }),
+  }
   try {
-    const order = await createMyRechargeOrder(connection.value, orderPackageTarget.value.id)
-    orders.value = [order, ...orders.value]
-    setFeedback('success', t('user.credits.orderCreated', { order: order.order_no }))
-    orderPackageTarget.value = null
+    const methodResult = await listPaymentMethods(connection.value)
+    if (!methodResult.methods.length) {
+      throw new Error(t('user.credits.noPaymentMethods'))
+    }
+    const order = await createMyRechargeOrder(connection.value, pkg.id)
+    upsertOrder(order)
+    checkoutState.value = {
+      status: 'opening',
+      title: t('user.credits.paymentOpening'),
+      description: t('user.credits.payDialogDescription', { order: order.order_no, amount }),
+      orderId: order.id,
+      orderNo: order.order_no,
+    }
+    const result = await payMyRechargeOrder(connection.value, order.id, preferredPayway(methodResult.methods))
+    openPaymentResult(result, paymentWindow)
+    checkoutState.value = {
+      status: 'waiting',
+      title: t('user.credits.paymentWaitingTitle'),
+      description: t('user.credits.paymentWaitingDescription', { order: order.order_no }),
+      orderId: order.id,
+      orderNo: order.order_no,
+    }
+    setFeedback('success', t('user.credits.paymentPageOpened', { order: order.order_no }))
+    startCheckoutPolling(order.id)
   } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
+    paymentWindow.close()
+    const message = error instanceof Error ? error.message : String(error)
+    checkoutState.value = {
+      status: 'error',
+      title: t('user.credits.paymentFailedTitle'),
+      description: message,
+    }
+    setFeedback('error', message)
   } finally {
-    isOrdering.value = false
+    purchasingPackageId.value = null
   }
 }
 
@@ -215,6 +342,14 @@ async function openPayDialog(order: RechargeOrder) {
 async function confirmPayOrder() {
   if (!payDialogOrder.value) return
   const orderId = payDialogOrder.value.id
+  const orderNo = payDialogOrder.value.order_no
+  const amount = `${payDialogOrder.value.price_amount} ${payDialogOrder.value.price_currency}`
+  const paymentWindow = window.open('', '_blank')
+  if (!paymentWindow) {
+    setFeedback('error', t('user.credits.paymentPopupBlocked'))
+    return
+  }
+  writePaymentWindowMessage(paymentWindow, t('user.credits.paymentPreparing'))
   payDialogLoading.value = true
   feedback.value = null
   try {
@@ -223,32 +358,28 @@ async function confirmPayOrder() {
       payDialogOrder.value.id,
       payDialogPayway.value,
     )
-    if (result.pay_url) {
-      window.open(result.pay_url, '_blank')
-    } else if (result.pay_html) {
-      const w = window.open('', '_blank')
-      if (w) {
-        w.document.write(result.pay_html)
-        w.document.close()
-      }
-    } else {
-      throw new Error(t('user.credits.noPaymentMethods'))
-    }
+    openPaymentResult(result, paymentWindow)
     payDialogOrder.value = null
-    // Poll order status after a short delay
-    setTimeout(async () => {
-      try {
-        const updatedOrders = await listMyRechargeOrders(connection.value)
-        orders.value = updatedOrders
-        const updated = updatedOrders.find(o => o.id === orderId)
-        if (updated && updated.status === 'granted') {
-          setFeedback('success', t('user.credits.paymentSuccess'))
-          fetchDashboard()
-        }
-      } catch { /* ignore poll errors */ }
-    }, 5000)
+    checkoutState.value = {
+      status: 'waiting',
+      title: t('user.credits.paymentWaitingTitle'),
+      description: t('user.credits.paymentWaitingDescription', { order: orderNo }),
+      orderId,
+      orderNo,
+    }
+    setFeedback('success', t('user.credits.paymentPageOpened', { order: orderNo }))
+    startCheckoutPolling(orderId)
   } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
+    paymentWindow.close()
+    const message = error instanceof Error ? error.message : String(error)
+    checkoutState.value = {
+      status: 'error',
+      title: t('user.credits.paymentFailedTitle'),
+      description: message || amount,
+      orderId,
+      orderNo,
+    }
+    setFeedback('error', message)
   } finally {
     payDialogLoading.value = false
   }
@@ -262,6 +393,7 @@ function refresh() {
 }
 
 onMounted(refresh)
+onUnmounted(clearCheckoutPoll)
 </script>
 
 <template>
@@ -286,6 +418,35 @@ onMounted(refresh)
       ]"
     >
       <span>{{ feedback.message }}</span>
+    </div>
+
+    <div
+      v-if="checkoutState"
+      :class="[
+        'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm',
+        checkoutState.status === 'success'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          : checkoutState.status === 'error'
+            ? 'border-rose-200 bg-rose-50 text-rose-800'
+            : 'border-blue-200 bg-blue-50 text-blue-800',
+      ]"
+    >
+      <div class="flex min-w-0 items-start gap-3">
+        <LoaderCircle
+          v-if="checkoutState.status === 'creating' || checkoutState.status === 'opening' || checkoutState.status === 'waiting'"
+          class="mt-0.5 size-4 shrink-0 animate-spin"
+        />
+        <TicketCheck v-else-if="checkoutState.status === 'success'" class="mt-0.5 size-4 shrink-0" />
+        <CircleX v-else class="mt-0.5 size-4 shrink-0" />
+        <div class="min-w-0">
+          <div class="font-medium">{{ checkoutState.title }}</div>
+          <div class="mt-0.5 text-xs opacity-80">{{ checkoutState.description }}</div>
+        </div>
+      </div>
+      <Button variant="outline" size="sm" class="shrink-0" @click="refresh">
+        <RefreshCw class="mr-2 size-4" />
+        {{ t('common.refresh') }}
+      </Button>
     </div>
 
     <!-- Stats Cards -->
@@ -380,11 +541,12 @@ onMounted(refresh)
                   variant="outline"
                   size="sm"
                   class="mt-2.5 h-7 text-xs"
-                  :disabled="isOrdering"
-                  @click="openCreateOrderConfirm(pkg)"
+                  :disabled="!!purchasingPackageId"
+                  @click="buyPackage(pkg)"
                 >
-                  <ShoppingCart class="mr-1.5 size-3" />
-                  {{ t('user.credits.createOrder') }}
+                  <LoaderCircle v-if="purchasingPackageId === pkg.id" class="mr-1.5 size-3 animate-spin" />
+                  <ShoppingCart v-else class="mr-1.5 size-3" />
+                  {{ t('user.credits.buyNow') }}
                 </Button>
               </div>
             </div>
@@ -437,7 +599,7 @@ onMounted(refresh)
                       @click="openPayDialog(order)"
                     >
                       <ShoppingCart class="mr-1.5 size-3" />
-                      {{ t('user.credits.payNow') }}
+                      {{ t('user.credits.continuePay') }}
                     </Button>
                     <Button
                       variant="outline"
@@ -534,17 +696,6 @@ onMounted(refresh)
         </div>
       </CardContent>
     </Card>
-
-    <ConfirmDialog
-      :open="!!orderPackageTarget"
-      :title="t('user.credits.createOrderConfirmTitle')"
-      :description="t('user.credits.createOrderConfirmDescription', { name: orderPackageTarget?.name, amount: orderPackageTarget ? `${orderPackageTarget.price_amount} ${orderPackageTarget.price_currency}` : '' })"
-      :confirm-label="t('user.credits.createOrder')"
-      :cancel-label="t('common.cancel')"
-      :loading="isOrdering"
-      @confirm="confirmCreateOrder"
-      @cancel="orderPackageTarget = null"
-    />
 
     <!-- Pay Dialog -->
     <ConfirmDialog

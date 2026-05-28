@@ -26,10 +26,19 @@ def get_payment_settings(request):
 @_require_admin
 def update_payment_settings(request, payload: PaymentSettingsIn):
     settings = PaymentSettings.load()
+    effective_settings = PaymentSettings.load_with_gateway_fallback()
     data = payload.dict(exclude_unset=True)
     app_key = data.get("mbd_app_key")
     if isinstance(app_key, str) and app_key.startswith("****"):
-        del data["mbd_app_key"]
+        requested_app_id = data.get("mbd_app_id")
+        if effective_settings.mbd_app_key and (
+            requested_app_id is None or requested_app_id == effective_settings.mbd_app_id
+        ):
+            data["mbd_app_key"] = effective_settings.mbd_app_key
+        elif requested_app_id is not None and requested_app_id != effective_settings.mbd_app_id:
+            data["mbd_app_key"] = ""
+        else:
+            del data["mbd_app_key"]
     for key, value in data.items():
         setattr(settings, key, value)
     settings.save()
