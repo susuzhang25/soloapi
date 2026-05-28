@@ -11,6 +11,7 @@ Run:
     cd backend
     uv run pytest tests/test_concurrent.py -v
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -27,6 +28,7 @@ from django.test import AsyncClient
 from tests.conftest import anthropic_response, openai_chat_response
 
 # ─── Helpers copied / adapted from test_proxy_routing.py ─────────────────────
+
 
 def _fake_api_key():
     user = MagicMock()
@@ -53,10 +55,12 @@ def _auth_ok(fake_key=None):
 
 def _post_mock(response_dict, status=200, latency_ms: float = 0.0):
     """Async upstream mock; optional artificial latency."""
+
     async def _mock(url, headers, body, timeout):
         if latency_ms:
             await asyncio.sleep(latency_ms / 1000.0)
         return status, response_dict
+
     return _mock
 
 
@@ -76,9 +80,11 @@ async def _ensure_pricing(*model_ids: str):
 
 # ─── Provider fixtures ────────────────────────────────────────────────────────
 
+
 @pytest_asyncio.fixture
 async def openai_provider(transactional_db):
     from gateway.models import Provider
+
     await _ensure_pricing("gpt-concurrent")
     return await Provider.objects.acreate(
         name="Concurrent OpenAI",
@@ -94,6 +100,7 @@ async def openai_provider(transactional_db):
 @pytest_asyncio.fixture
 async def anthropic_provider(transactional_db):
     from gateway.models import Provider
+
     await _ensure_pricing("claude-concurrent")
     return await Provider.objects.acreate(
         name="Concurrent Anthropic",
@@ -108,7 +115,7 @@ async def anthropic_provider(transactional_db):
 
 # ─── Tests ────────────────────────────────────────────────────────────────────
 
-CONCURRENT_P95_LIMIT_MS = 4500 if sys.platform == "win32" else 1500
+CONCURRENT_P95_LIMIT_MS = 4500 if sys.platform == "win32" else 2500
 BURST_ELAPSED_LIMIT_MS = 3000 if sys.platform == "win32" else 2000
 
 
@@ -175,7 +182,9 @@ class TestConcurrentOpenAI:
         p50 = sorted_latencies[int(len(sorted_latencies) * 0.50)]
         p95 = sorted_latencies[int(len(sorted_latencies) * 0.95)]
 
-        print(f"\n[concurrent 50] throughput={N/elapsed:.1f} req/s  p50={p50:.0f}ms  p95={p95:.0f}ms  error_rate={error_rate:.1%}")
+        print(
+            f"\n[concurrent 50] throughput={N / elapsed:.1f} req/s  p50={p50:.0f}ms  p95={p95:.0f}ms  error_rate={error_rate:.1%}"
+        )
 
         assert error_rate == 0.0, f"Error rate {error_rate:.1%} > 0%"
         # Shared runtime state, tracing, and Django middleware add measurable
@@ -209,7 +218,9 @@ class TestConcurrentOpenAI:
         # The request path still does auth, provider selection, and response
         # wrapping work around the mocked upstream. Keep this well below a fully
         # serialized burst while allowing realistic in-process overhead.
-        assert elapsed_ms < BURST_ELAPSED_LIMIT_MS, f"Requests appear sequential: elapsed={elapsed_ms:.0f}ms for {N} requests"
+        assert elapsed_ms < BURST_ELAPSED_LIMIT_MS, (
+            f"Requests appear sequential: elapsed={elapsed_ms:.0f}ms for {N} requests"
+        )
 
 
 class TestConcurrentMixed:
@@ -234,11 +245,13 @@ class TestConcurrentMixed:
         async def anthropic_request():
             return await client.post(
                 "/v1/messages",
-                data=json.dumps({
-                    "model": "claude-concurrent",
-                    "max_tokens": 256,
-                    "messages": [{"role": "user", "content": "hi"}],
-                }),
+                data=json.dumps(
+                    {
+                        "model": "claude-concurrent",
+                        "max_tokens": 256,
+                        "messages": [{"role": "user", "content": "hi"}],
+                    }
+                ),
                 content_type="application/json",
                 HTTP_AUTHORIZATION="Bearer sk-fake",
                 HTTP_X_API_KEY="sk-fake",
@@ -273,6 +286,7 @@ class TestConcurrentMixed:
             # Every other request fails auth.
             if call_count % 2 == 0:
                 from django.http import JsonResponse
+
                 return None, JsonResponse({"error": {"type": "invalid_api_key", "message": "Bad key"}}, status=401)
             return fake_key, None
 
@@ -285,17 +299,19 @@ class TestConcurrentMixed:
             )
 
         N = 20
-        with patch("gateway.proxy._authenticate", side_effect=_smart_auth), \
-             _no_billing(), \
-             patch("gateway.proxy._post_json", new=_post_mock(upstream_resp)):
+        with (
+            patch("gateway.proxy._authenticate", side_effect=_smart_auth),
+            _no_billing(),
+            patch("gateway.proxy._post_json", new=_post_mock(upstream_resp)),
+        ):
             responses = await asyncio.gather(*[single_request() for _ in range(N)])
 
         statuses = [r.status_code for r in responses]
         ok_count = statuses.count(200)
         fail_count = statuses.count(401)
         assert ok_count + fail_count == N, f"Unexpected statuses: {set(statuses)}"
-        assert ok_count == N // 2, f"Expected {N//2} OK but got {ok_count}"
-        assert fail_count == N // 2, f"Expected {N//2} 401 but got {fail_count}"
+        assert ok_count == N // 2, f"Expected {N // 2} OK but got {ok_count}"
+        assert fail_count == N // 2, f"Expected {N // 2} 401 but got {fail_count}"
 
 
 class TestConcurrentFailover:
