@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from gateway.api.deps import _require_auth
 from ninja import Router
 from ninja.errors import HttpError
