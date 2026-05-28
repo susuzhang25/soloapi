@@ -12,7 +12,10 @@ APP_PORT="${APP_PORT:-20040}"
 APP_USER="${APP_USER:-$(id -un)}"
 APP_GROUP="${APP_GROUP:-$(id -gn)}"
 UV_BIN="${UV_BIN:-$(command -v uv || true)}"
+STAGING_RUNTIME="${STAGING_RUNTIME:-auto}"
 BACKUP_DIR="$DEPLOY_DIR/backups"
+RUN_DIR="$DEPLOY_DIR/run"
+LOG_DIR="$DEPLOY_DIR/logs"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 
 if [ -z "$UV_BIN" ]; then
@@ -34,7 +37,23 @@ need_cmd() {
 need_cmd git
 need_cmd npm
 need_cmd curl
-need_cmd sudo
+
+as_root() {
+  if command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  elif [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  else
+    echo "ERROR: sudo not found and current user is not root."
+    exit 1
+  fi
+}
+
+systemd_available() {
+  [ "$STAGING_RUNTIME" != "container" ] \
+    && command -v systemctl >/dev/null 2>&1 \
+    && [ -d /run/systemd/system ]
+}
 
 # --- China-friendly mirrors ---
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
@@ -46,14 +65,15 @@ echo "Repo       : $REPO_URL"
 echo "Branch     : $BRANCH"
 echo "Port       : $APP_PORT"
 echo "User/Group : $APP_USER:$APP_GROUP"
+echo "Runtime    : $STAGING_RUNTIME"
 echo "npm mirror : $NPM_REGISTRY"
 echo "PyPI mirror: $UV_INDEX"
 echo
 
 if [ ! -d "$DEPLOY_DIR/.git" ]; then
   echo "1. Clone repository"
-  sudo mkdir -p "$DEPLOY_DIR"
-  sudo chown "$APP_USER:$APP_GROUP" "$DEPLOY_DIR"
+  as_root mkdir -p "$DEPLOY_DIR"
+  as_root chown "$APP_USER:$APP_GROUP" "$DEPLOY_DIR"
   git clone --branch "$BRANCH" "$REPO_URL" "$DEPLOY_DIR"
 else
   echo "1. Repository already exists"
@@ -68,6 +88,7 @@ if ! git diff --quiet 2>/dev/null; then
 fi
 
 mkdir -p "$BACKUP_DIR"
+mkdir -p "$RUN_DIR" "$LOG_DIR"
 
 if [ -d "$DEPLOY_DIR/backend" ]; then
   echo "3. Backup database before migration"
@@ -117,8 +138,71 @@ echo "10. Collect static files"
 cd "$DEPLOY_DIR/backend"
 "$UV_BIN" run python manage.py collectstatic --noinput
 
-echo "11. Install systemd services"
-sudo tee /etc/systemd/system/soloapi-staging.service > /dev/null <<SVC
+start_proc() {
+  local name="$1"
+  shift
+  local pid_file="$RUN_DIR/$name.pid"
+  local log_file="$LOG_DIR/$name.log"
+
+  if [ -f "$pid_file" ]; then
+    local old_pid
+    old_pid="$(cat "$pid_file" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" >/dev/null 2>&1; then
+      kill "$old_pid" >/dev/null 2>&1 || true
+      sleep 2
+      kill -9 "$old_pid" >/dev/null 2>&1 || true
+    fi
+    rm -f "$pid_file"
+  fi
+
+  nohup "$@" > "$log_file" 2>&1 &
+  echo "$!" > "$pid_file"
+  echo "Started $name (pid $(cat "$pid_file"), log $log_file)"
+}
+
+stop_container_services() {
+  for name in soloapi-staging soloapi-staging-worker soloapi-staging-probe; do
+    local pid_file="$RUN_DIR/$name.pid"
+    if [ -f "$pid_file" ]; then
+      local pid
+      pid="$(cat "$pid_file" 2>/dev/null || true)"
+      if [ -n "$pid" ] && kill -0 "$pid" >/dev/null 2>&1; then
+        kill "$pid" >/dev/null 2>&1 || true
+      fi
+      rm -f "$pid_file"
+    fi
+  done
+  sleep 2
+}
+
+start_container_services() {
+  cd "$DEPLOY_DIR/backend"
+  stop_container_services
+  start_proc soloapi-staging "$UV_BIN" run uvicorn soloapi.asgi:application --host 0.0.0.0 --port "$APP_PORT" --workers 2
+  start_proc soloapi-staging-worker "$UV_BIN" run python manage.py run_redis_tasks --continuous
+  start_proc soloapi-staging-probe "$UV_BIN" run python manage.py probe_providers --interval 60
+}
+
+container_service_status() {
+  for name in soloapi-staging soloapi-staging-worker soloapi-staging-probe; do
+    local pid_file="$RUN_DIR/$name.pid"
+    if [ -f "$pid_file" ]; then
+      local pid
+      pid="$(cat "$pid_file" 2>/dev/null || true)"
+      if [ -n "$pid" ] && kill -0 "$pid" >/dev/null 2>&1; then
+        echo "$name running (pid $pid)"
+      else
+        echo "$name stopped"
+      fi
+    else
+      echo "$name not started"
+    fi
+  done
+}
+
+if systemd_available; then
+  echo "11. Install systemd services"
+  as_root tee /etc/systemd/system/soloapi-staging.service > /dev/null <<SVC
 [Unit]
 Description=SoloAPI Staging Backend
 After=network.target
@@ -138,7 +222,7 @@ RestartSec=3
 WantedBy=multi-user.target
 SVC
 
-sudo tee /etc/systemd/system/soloapi-staging-worker.service > /dev/null <<SVC
+  as_root tee /etc/systemd/system/soloapi-staging-worker.service > /dev/null <<SVC
 [Unit]
 Description=SoloAPI Staging Task Worker
 After=network.target
@@ -156,7 +240,7 @@ RestartSec=3
 WantedBy=multi-user.target
 SVC
 
-sudo tee /etc/systemd/system/soloapi-staging-probe.service > /dev/null <<SVC
+  as_root tee /etc/systemd/system/soloapi-staging-probe.service > /dev/null <<SVC
 [Unit]
 Description=SoloAPI Staging Provider Health Probe
 After=network.target soloapi-staging.service
@@ -174,18 +258,23 @@ RestartSec=3
 WantedBy=multi-user.target
 SVC
 
-echo "12. Restart services"
-sudo systemctl daemon-reload
-sudo systemctl enable soloapi-staging soloapi-staging-worker soloapi-staging-probe
-sudo systemctl stop soloapi-staging soloapi-staging-worker soloapi-staging-probe || true
-sudo systemctl kill soloapi-staging --kill-who=all --signal=SIGKILL || true
-sudo systemctl reset-failed soloapi-staging soloapi-staging-worker soloapi-staging-probe || true
+  echo "12. Restart systemd services"
+  as_root systemctl daemon-reload
+  as_root systemctl enable soloapi-staging soloapi-staging-worker soloapi-staging-probe
+  as_root systemctl stop soloapi-staging soloapi-staging-worker soloapi-staging-probe || true
+  as_root systemctl kill soloapi-staging --kill-who=all --signal=SIGKILL || true
+  as_root systemctl reset-failed soloapi-staging soloapi-staging-worker soloapi-staging-probe || true
 
-if command -v fuser >/dev/null 2>&1; then
-  fuser -k "$APP_PORT/tcp" || true
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -k "$APP_PORT/tcp" || true
+  fi
+
+  as_root systemctl start soloapi-staging soloapi-staging-worker soloapi-staging-probe
+else
+  echo "11. Runtime is container/no-systemd; using pid files under $RUN_DIR"
+  echo "12. Restart container processes"
+  start_container_services
 fi
-
-sudo systemctl start soloapi-staging soloapi-staging-worker soloapi-staging-probe
 
 echo "13. Health check"
 HEALTH_OK=false
@@ -200,21 +289,34 @@ done
 
 if [ "$HEALTH_OK" = false ]; then
   echo "ERROR: health check failed"
-  sudo systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe --no-pager || true
-  journalctl -u soloapi-staging -n 100 --no-pager || true
+  if systemd_available; then
+    as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe --no-pager || true
+    journalctl -u soloapi-staging -n 100 --no-pager || true
+  else
+    container_service_status || true
+    tail -n 100 "$LOG_DIR/soloapi-staging.log" || true
+  fi
   if [ -n "$PREV_COMMIT" ]; then
     echo "Rolling back to previous commit: $PREV_COMMIT"
     cd "$DEPLOY_DIR"
     git reset --hard "$PREV_COMMIT"
     cd "$DEPLOY_DIR/backend"
     "$UV_BIN" run python manage.py migrate
-    sudo systemctl restart soloapi-staging soloapi-staging-worker soloapi-staging-probe
+    if systemd_available; then
+      as_root systemctl restart soloapi-staging soloapi-staging-worker soloapi-staging-probe
+    else
+      start_container_services
+    fi
   fi
   exit 1
 fi
 
 echo "14. Service status"
-sudo systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe --no-pager
+if systemd_available; then
+  as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe --no-pager
+else
+  container_service_status
+fi
 
 echo
 echo "SoloAPI staging is running at http://localhost:$APP_PORT"
