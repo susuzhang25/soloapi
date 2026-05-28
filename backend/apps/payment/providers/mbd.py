@@ -181,7 +181,9 @@ class MbdPayProvider(BasePaymentProvider):
     def verify_webhook(self, data: dict) -> bool:
         sign_value = data.get("sign", "")
         if not sign_value:
-            return False
+            # MBD's charge_succeeded webhook body is unsigned in the official docs.
+            # The callback endpoint authenticates these requests with the MBD IP allowlist.
+            return True
         params = {k: v for k, v in data.items() if k != "sign"}
         expected = self.sign(params, self.app_key)
         return hmac.compare_digest(expected, str(sign_value))

@@ -292,11 +292,12 @@ def test_mbd_provider_rejects_unsupported_payway():
         )
 
 
-def test_mbd_provider_rejects_unsigned_webhook():
+def test_mbd_provider_accepts_unsigned_webhook_and_validates_signed_payloads():
     provider = MbdPayProvider(app_id="app", app_key="secret")
 
-    assert provider.verify_webhook({"out_trade_no": "CR100", "amount": 1990}) is False
+    assert provider.verify_webhook({"out_trade_no": "CR100", "amount": 1990}) is True
     assert provider.verify_webhook(signed_mbd_payload({"out_trade_no": "CR100", "amount": 1990})) is True
+    assert provider.verify_webhook({"out_trade_no": "CR100", "amount": 1990, "sign": "bad"}) is False
 
 
 def test_credit_package_validation_rejects_zero_price():
@@ -442,7 +443,7 @@ def test_mbd_callback_rejects_disallowed_source_ip():
 
 @pytest.mark.django_db(transaction=True)
 @override_settings(MBD_WEBHOOK_ALLOWED_IPS=["49.233.5.148"])
-def test_mbd_callback_rejects_missing_signature_from_allowed_ip():
+def test_mbd_callback_accepts_unsigned_payment_from_allowed_ip():
     settings = PaymentSettings.load()
     settings.mbd_enabled = True
     settings.mbd_app_id = "app"
@@ -475,11 +476,13 @@ def test_mbd_callback_rejects_missing_signature_from_allowed_ip():
         REMOTE_ADDR="49.233.5.148",
     )
 
-    assert response.status_code == 400
+    assert response.status_code == 200
     order.refresh_from_db()
     user.refresh_from_db()
-    assert order.status == "pending"
-    assert user.balance == Decimal("0.000000")
+    assert order.status == "granted"
+    assert order.payment_provider == "mbd"
+    assert order.payment_trade_no == "mbd-charge-unsigned"
+    assert user.balance == Decimal("100.000000")
 
 
 @pytest.mark.django_db(transaction=True)

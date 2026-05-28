@@ -238,7 +238,7 @@ def mbd_payment_callback(request):
         PaymentService.handle_webhook(data)
         return JsonResponse({"status": "ok"})
     except ValueError as exc:
-        logger.warning("MBD webhook error: %s", exc)
+        logger.warning("MBD webhook error for out_trade_no=%s: %s", data.get("out_trade_no", ""), exc)
         return JsonResponse({"status": "error", "message": str(exc)}, status=400)
     except Exception:
         logger.exception("MBD webhook processing error")
