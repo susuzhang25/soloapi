@@ -213,6 +213,7 @@ jobs:
             export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
             export DEPLOY_DIR="/opt/soloapi-staging"
+            export REPO_URL="https://ghfast.top/https://github.com/JiugeLi/soloapi.git"
             export BRANCH="dev"
             export APP_PORT="20040"
             export APP_USER="root"

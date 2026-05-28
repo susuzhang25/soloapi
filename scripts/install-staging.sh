@@ -103,7 +103,8 @@ PREV_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
 echo "PREV_COMMIT=$PREV_COMMIT" > "$BACKUP_DIR/prev_commit_$TIMESTAMP.txt"
 
 echo "4. Pull latest code"
-git fetch origin "$BRANCH"
+git remote set-url origin "$REPO_URL"
+git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch origin "$BRANCH"
 git reset --hard "origin/$BRANCH"
 
 echo "5. Install backend dependencies"
