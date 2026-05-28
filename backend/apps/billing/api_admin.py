@@ -1,3 +1,4 @@
+from gateway.api.deps import _require_admin
 from ninja import Router
 from ninja.errors import HttpError
 
@@ -9,8 +10,6 @@ from apps.billing.api_common import (
 from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.billing.schemas import CreditPackageIn, CreditPackageOut, RechargeOrderMarkPaidIn, RechargeOrderOut
 from apps.billing.services import PackageGrantService
-from gateway.api.deps import _require_admin
-
 
 router = Router(tags=["Admin"])
 
@@ -55,7 +54,10 @@ def update_credit_package(request, package_id: str, payload: CreditPackageIn):
         raise HttpError(404, "Package not found")
     try:
         values = validate_credit_package_payload(payload)
-        has_pending_orders = CreditRechargeOrder.objects.filter(package=package, status="pending").exists()
+        has_unfinished_payment_orders = CreditRechargeOrder.objects.filter(
+            package=package,
+            status__in=["pending", "paid"],
+        ).exists()
         immutable_fields_changed = any(
             [
                 package.package_type != values["package_type"],
@@ -67,8 +69,10 @@ def update_credit_package(request, package_id: str, payload: CreditPackageIn):
                 package.valid_days != payload.valid_days,
             ]
         )
-        if has_pending_orders and immutable_fields_changed:
-            raise ValueError("Package has pending orders; disable it or wait for orders to finish before changing price or benefits")
+        if has_unfinished_payment_orders and immutable_fields_changed:
+            raise ValueError(
+                "Package has unfinished payment orders; disable it or wait for orders to finish before changing price or benefits"
+            )
         package.name = payload.name
         package.description = payload.description
         package.package_type = values["package_type"]

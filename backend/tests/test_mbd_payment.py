@@ -1,9 +1,12 @@
+import json
 from decimal import Decimal
 
 import pytest
 from django.test import Client, override_settings
 
+from apps.billing.api_common import validate_credit_package_payload
 from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.schemas import CreditPackageIn
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
 from apps.payment.providers.base import CheckoutResult
@@ -21,6 +24,12 @@ class FakeResponse:
 
     def json(self):
         return self._data
+
+
+def signed_mbd_payload(data: dict, app_key: str = "secret") -> dict:
+    signed = dict(data)
+    signed["sign"] = MbdPayProvider.sign(signed, app_key)
+    return signed
 
 
 def test_mbd_provider_posts_json_and_parses_checkout(monkeypatch):
@@ -283,8 +292,27 @@ def test_mbd_provider_rejects_unsupported_payway():
         )
 
 
+def test_mbd_provider_rejects_unsigned_webhook():
+    provider = MbdPayProvider(app_id="app", app_key="secret")
+
+    assert provider.verify_webhook({"out_trade_no": "CR100", "amount": 1990}) is False
+    assert provider.verify_webhook(signed_mbd_payload({"out_trade_no": "CR100", "amount": 1990})) is True
+
+
+def test_credit_package_validation_rejects_zero_price():
+    payload = CreditPackageIn(
+        name="Free Credits",
+        package_type="credit",
+        price_amount="0",
+        credit_amount="100",
+    )
+
+    with pytest.raises(ValueError, match="price_amount must be positive"):
+        validate_credit_package_payload(payload)
+
+
 @pytest.mark.django_db(transaction=True)
-def test_mbd_webhook_grants_matching_unsigned_payment():
+def test_mbd_webhook_grants_matching_signed_payment():
     settings = PaymentSettings.load()
     settings.mbd_enabled = True
     settings.mbd_app_id = "app"
@@ -301,13 +329,15 @@ def test_mbd_webhook_grants_matching_unsigned_payment():
     order = PackageGrantService.create_order(user=user, package=package)
 
     PaymentService.handle_webhook(
-        {
-            "description": "Starter",
-            "out_trade_no": order.order_no,
-            "amount": 1990,
-            "charge_id": "mbd-charge-1",
-            "payway": 1,
-        }
+        signed_mbd_payload(
+            {
+                "description": "Starter",
+                "out_trade_no": order.order_no,
+                "amount": 1990,
+                "charge_id": "mbd-charge-1",
+                "payway": 1,
+            }
+        )
     )
 
     order.refresh_from_db()
@@ -337,17 +367,163 @@ def test_mbd_webhook_rejects_amount_mismatch():
 
     with pytest.raises(ValueError, match="Payment amount does not match"):
         PaymentService.handle_webhook(
-            {
-                "description": "Starter",
-                "out_trade_no": order.order_no,
-                "amount": 1,
-                "charge_id": "mbd-charge-2",
-                "payway": 1,
-            }
+            signed_mbd_payload(
+                {
+                    "description": "Starter",
+                    "out_trade_no": order.order_no,
+                    "amount": 1,
+                    "charge_id": "mbd-charge-2",
+                    "payway": 1,
+                }
+            )
         )
 
     order.refresh_from_db()
     assert CreditRechargeOrder.objects.get(pk=order.pk).status == "pending"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mbd_webhook_rejects_non_integer_amount():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="mbd-string-amount-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+
+    with pytest.raises(ValueError, match="Invalid payment amount"):
+        PaymentService.handle_webhook(
+            signed_mbd_payload(
+                {
+                    "description": "Starter",
+                    "out_trade_no": order.order_no,
+                    "amount": "1990",
+                    "charge_id": "mbd-charge-string-amount",
+                    "payway": 1,
+                }
+            )
+        )
+
+    order.refresh_from_db()
+    assert order.status == "pending"
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(MBD_WEBHOOK_ALLOWED_IPS=["49.233.5.148"])
+def test_mbd_callback_rejects_disallowed_source_ip():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    payload = {
+        "type": "charge_succeeded",
+        "data": signed_mbd_payload({"out_trade_no": "CR100", "amount": 1990, "charge_id": "mbd-charge-ip"}),
+    }
+
+    response = Client().post(
+        "/api/mbd/callback",
+        data=json.dumps(payload),
+        content_type="application/json",
+        REMOTE_ADDR="203.0.113.10",
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(MBD_WEBHOOK_ALLOWED_IPS=["49.233.5.148"])
+def test_mbd_callback_rejects_missing_signature_from_allowed_ip():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="mbd-callback-unsigned-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    payload = {
+        "type": "charge_succeeded",
+        "data": {
+            "description": "Starter",
+            "out_trade_no": order.order_no,
+            "amount": 1990,
+            "charge_id": "mbd-charge-unsigned",
+            "payway": 1,
+        },
+    }
+
+    response = Client().post(
+        "/api/mbd/callback",
+        data=json.dumps(payload),
+        content_type="application/json",
+        REMOTE_ADDR="49.233.5.148",
+    )
+
+    assert response.status_code == 400
+    order.refresh_from_db()
+    user.refresh_from_db()
+    assert order.status == "pending"
+    assert user.balance == Decimal("0.000000")
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(MBD_WEBHOOK_ALLOWED_IPS=["49.233.5.148"])
+def test_mbd_callback_accepts_signed_payment_from_allowed_ip():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="mbd-callback-signed-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    payload = {
+        "type": "charge_succeeded",
+        "data": signed_mbd_payload(
+            {
+                "description": "Starter",
+                "out_trade_no": order.order_no,
+                "amount": 1990,
+                "charge_id": "mbd-charge-signed",
+                "payway": 1,
+            }
+        ),
+    }
+
+    response = Client().post(
+        "/api/mbd/callback",
+        data=json.dumps(payload),
+        content_type="application/json",
+        REMOTE_ADDR="49.233.5.148",
+    )
+
+    assert response.status_code == 200
+    order.refresh_from_db()
+    user.refresh_from_db()
+    assert order.status == "granted"
+    assert user.balance == Decimal("100.000000")
 
 
 @pytest.mark.django_db(transaction=True)
@@ -428,13 +604,15 @@ def test_mbd_webhook_finds_order_by_metadata_out_trade_no():
     order.save(update_fields=["metadata", "updated_at"])
 
     PaymentService.handle_webhook(
-        {
-            "description": "Starter",
-            "out_trade_no": order.id.hex,
-            "amount": 1990,
-            "charge_id": "mbd-charge-metadata",
-            "payway": 1,
-        }
+        signed_mbd_payload(
+            {
+                "description": "Starter",
+                "out_trade_no": order.id.hex,
+                "amount": 1990,
+                "charge_id": "mbd-charge-metadata",
+                "payway": 1,
+            }
+        )
     )
 
     order.refresh_from_db()

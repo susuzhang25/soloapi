@@ -3,9 +3,9 @@ from __future__ import annotations
 import logging
 import secrets
 import uuid
-from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
+from django.db import transaction as db_transaction
 
 from apps.billing.models import CreditRechargeOrder
 from apps.billing.services import PackageGrantService
@@ -73,17 +73,34 @@ class PaymentService:
         return bool(expected and token and secrets.compare_digest(expected, token))
 
     @classmethod
-    def _find_order_by_mbd_out_trade_no(cls, out_trade_no: str) -> CreditRechargeOrder | None:
-        order = CreditRechargeOrder.objects.filter(order_no=out_trade_no).first()
+    def _find_order_by_mbd_out_trade_no(
+        cls,
+        out_trade_no: str,
+        *,
+        for_update: bool = False,
+    ) -> CreditRechargeOrder | None:
+        orders = CreditRechargeOrder.objects
+        if for_update:
+            orders = orders.select_for_update()
+
+        order = orders.filter(order_no=out_trade_no).first()
         if order:
             return order
-        order = CreditRechargeOrder.objects.filter(metadata__mbd_out_trade_no=out_trade_no).first()
+        order = orders.filter(metadata__mbd_out_trade_no=out_trade_no).first()
         if order:
             return order
         try:
-            return CreditRechargeOrder.objects.filter(pk=uuid.UUID(out_trade_no)).first()
+            return orders.filter(pk=uuid.UUID(out_trade_no)).first()
         except (TypeError, ValueError, AttributeError):
             return None
+
+    @staticmethod
+    def _parse_webhook_amount_total(amount_total) -> int:
+        if isinstance(amount_total, bool) or not isinstance(amount_total, int):
+            raise ValueError("Invalid payment amount in webhook data")
+        if amount_total <= 0:
+            raise ValueError("Invalid payment amount in webhook data")
+        return amount_total
 
     @classmethod
     def create_checkout(
@@ -121,23 +138,21 @@ class PaymentService:
         order_no = parsed["order_no"]
         if not order_no:
             raise ValueError("Missing order_no in webhook data")
-        order = cls._find_order_by_mbd_out_trade_no(order_no)
-        if not order:
-            raise ValueError(f"Order not found: {order_no}")
-        if order.status in ("granted", "paid"):
-            return parsed  # idempotent
-        expected_amount = MbdPayProvider.amount_to_cents(order.price_amount)
-        try:
-            paid_amount = int(Decimal(str(parsed["amount_total"])))
-        except (KeyError, InvalidOperation, ValueError):
-            raise ValueError("Invalid payment amount in webhook data")
-        if paid_amount != expected_amount:
-            raise ValueError("Payment amount does not match order amount")
-        PackageGrantService.mark_paid(
-            order_id=str(order.id),
-            payment_provider=parsed["provider"],
-            payment_trade_no=parsed["trade_no"],
-        )
+        paid_amount = cls._parse_webhook_amount_total(parsed.get("amount_total"))
+        with db_transaction.atomic():
+            order = cls._find_order_by_mbd_out_trade_no(order_no, for_update=True)
+            if not order:
+                raise ValueError(f"Order not found: {order_no}")
+            if order.status in ("granted", "paid"):
+                return parsed  # idempotent
+            expected_amount = MbdPayProvider.amount_to_cents(order.price_amount)
+            if paid_amount != expected_amount:
+                raise ValueError("Payment amount does not match order amount")
+            PackageGrantService.mark_paid(
+                order_id=str(order.id),
+                payment_provider=parsed["provider"],
+                payment_trade_no=parsed["trade_no"],
+            )
         return parsed
 
     @classmethod

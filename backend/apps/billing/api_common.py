@@ -69,8 +69,8 @@ def validate_credit_package_payload(payload: CreditPackageIn) -> dict:
         credit_amount = Decimal(payload.credit_amount)
     except (InvalidOperation, ValueError) as exc:
         raise ValueError("Invalid decimal amount") from exc
-    if price_amount < 0:
-        raise ValueError("price_amount must be non-negative")
+    if price_amount <= 0:
+        raise ValueError("price_amount must be positive")
     if credit_amount < 0:
         raise ValueError("credit_amount must be non-negative")
     if payload.request_count < 0:

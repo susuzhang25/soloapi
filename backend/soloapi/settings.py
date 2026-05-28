@@ -97,6 +97,17 @@ DEBUG = _env_bool("DEBUG", True)
 
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "*").split(",")
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+MBD_WEBHOOK_ALLOWED_IPS = [
+    ip.strip() for ip in os.getenv("MBD_WEBHOOK_ALLOWED_IPS", "49.233.5.148,140.143.158.124").split(",") if ip.strip()
+]
+MBD_WEBHOOK_TRUSTED_PROXY_IPS = [
+    ip.strip()
+    for ip in os.getenv(
+        "MBD_WEBHOOK_TRUSTED_PROXY_IPS",
+        "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+    ).split(",")
+    if ip.strip()
+]
 
 HTTPX_MAX_CONNECTIONS = _env_int("HTTPX_MAX_CONNECTIONS", 200)
 HTTPX_MAX_KEEPALIVE_CONNECTIONS = _env_int("HTTPX_MAX_KEEPALIVE_CONNECTIONS", 100)

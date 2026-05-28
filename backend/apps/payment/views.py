@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import logging
 from html import escape
@@ -8,6 +9,7 @@ from urllib.parse import urlencode
 
 import qrcode
 import qrcode.image.svg
+from django.conf import settings
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
@@ -16,6 +18,40 @@ from apps.billing.models import CreditRechargeOrder
 from apps.payment.services import PaymentService
 
 logger = logging.getLogger(__name__)
+
+
+def _ip_matches(ip: str, allowed_ranges: list[str]) -> bool:
+    if "*" in allowed_ranges:
+        return True
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+
+    for item in allowed_ranges:
+        try:
+            if "/" in item:
+                if address in ipaddress.ip_network(item, strict=False):
+                    return True
+            elif address == ipaddress.ip_address(item):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _client_ip(request) -> str:
+    remote_addr = request.META.get("REMOTE_ADDR", "")
+    trusted_proxies = getattr(settings, "MBD_WEBHOOK_TRUSTED_PROXY_IPS", [])
+    forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    if forwarded_for and _ip_matches(remote_addr, trusted_proxies):
+        return forwarded_for.split(",", 1)[0].strip()
+    return remote_addr
+
+
+def _mbd_webhook_ip_allowed(request) -> bool:
+    allowed_ips = getattr(settings, "MBD_WEBHOOK_ALLOWED_IPS", [])
+    return _ip_matches(_client_ip(request), allowed_ips)
 
 
 def _qr_svg(url: str) -> str:
@@ -183,6 +219,12 @@ def _render_qr_cashier(
 @csrf_exempt
 @require_POST
 def mbd_payment_callback(request):
+    if not _mbd_webhook_ip_allowed(request):
+        logger.warning("Rejected MBD webhook from unauthorized IP: %s", _client_ip(request))
+        return HttpResponseForbidden("Forbidden")
+    if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
+        return JsonResponse({"status": "error", "message": "content type must be application/json"}, status=415)
+
     try:
         payload = json.loads(request.body)
     except json.JSONDecodeError:
