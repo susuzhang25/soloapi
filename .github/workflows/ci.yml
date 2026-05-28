@@ -219,5 +219,17 @@ jobs:
             export APP_USER="root"
             export APP_GROUP="root"
             export STAGING_RUNTIME="container"
+            export DEBUG="false"
+            export DATABASE_URL="${{ secrets.STAGING_DATABASE_URL }}"
+            export REDIS_URL="${{ secrets.STAGING_REDIS_URL }}"
+            export DJANGO_SECRET_KEY="${{ secrets.STAGING_DJANGO_SECRET_KEY }}"
+
+            if [ -z "$DATABASE_URL" ]; then
+              export DATABASE_URL="postgresql://soloapi:changeme@172.17.0.1:25432/soloapi_staging"
+            fi
+
+            if [ -z "$REDIS_URL" ]; then
+              export REDIS_URL="redis://:changeme@172.17.0.1:26379/1"
+            fi
 
             curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/JiugeLi/soloapi/dev/scripts/install-staging.sh | bash

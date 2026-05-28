@@ -123,6 +123,34 @@ if [ ! -f "$DEPLOY_DIR/.env" ]; then
   fi
 fi
 
+upsert_env_file() {
+  local key="$1"
+  local value="${!key:-}"
+  local tmp_file
+
+  if [ -z "$value" ]; then
+    return 0
+  fi
+
+  tmp_file="$(mktemp)"
+  if grep -q "^${key}=" "$DEPLOY_DIR/.env"; then
+    awk -v key="$key" -v value="$value" '
+      BEGIN { prefix = key "=" }
+      index($0, prefix) == 1 { $0 = prefix value }
+      { print }
+    ' "$DEPLOY_DIR/.env" > "$tmp_file"
+    mv "$tmp_file" "$DEPLOY_DIR/.env"
+  else
+    rm -f "$tmp_file"
+    printf '%s=%s\n' "$key" "$value" >> "$DEPLOY_DIR/.env"
+  fi
+}
+
+upsert_env_file DJANGO_SECRET_KEY
+upsert_env_file DEBUG
+upsert_env_file DATABASE_URL
+upsert_env_file REDIS_URL
+
 echo "7. Run migrations"
 "$UV_BIN" run python manage.py migrate
 
