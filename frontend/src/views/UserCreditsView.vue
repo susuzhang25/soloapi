@@ -1,6 +1,19 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { CircleDollarSign, CircleX, LoaderCircle, PackageCheck, RefreshCw, ShoppingCart, TicketCheck, TrendingDown } from 'lucide-vue-next'
+import {
+  ArrowUpDown,
+  CheckCircle2,
+  CircleDollarSign,
+  CircleX,
+  Clock3,
+  Layers3,
+  LoaderCircle,
+  PackageCheck,
+  RefreshCw,
+  ShoppingCart,
+  TicketCheck,
+  TrendingDown,
+} from 'lucide-vue-next'
 import type { PayOrderResult } from '@/lib/user-api'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -8,6 +21,13 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   cancelMyRechargeOrder,
@@ -49,6 +69,12 @@ const checkoutState = ref<{
 } | null>(null)
 let checkoutPollTimer: number | null = null
 
+type PackageSort = 'recommended' | 'price_asc' | 'requests_desc' | 'duration_asc' | 'scope_all'
+type QuotaSort = 'consume_order' | 'expires_asc' | 'remaining_desc' | 'scope'
+
+const packageSort = ref<PackageSort>('recommended')
+const quotaSort = ref<QuotaSort>('consume_order')
+
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
   token: adminToken.value.trim(),
@@ -56,15 +82,35 @@ const connection = computed(() => ({
 
 const activeQuotaCount = computed(() => quotas.value.filter(q => q.status === 'active').length)
 
-const packageGroups = computed(() => {
-  const groups: { type: string; label: string; items: CreditPackage[] }[] = []
-  const creditPkgs = packages.value.filter(p => p.package_type === 'credit')
-  const quotaPkgs = packages.value.filter(p => p.package_type === 'request_quota')
-  const mixedPkgs = packages.value.filter(p => p.package_type === 'mixed')
-  if (creditPkgs.length) groups.push({ type: 'credit', label: t('user.credits.packageTypes.credit'), items: creditPkgs })
-  if (quotaPkgs.length) groups.push({ type: 'request_quota', label: t('user.credits.packageTypes.request_quota'), items: quotaPkgs })
-  if (mixedPkgs.length) groups.push({ type: 'mixed', label: t('user.credits.packageTypes.mixed'), items: mixedPkgs })
-  return groups
+const sortedPackages = computed(() => {
+  const items = [...packages.value]
+  return items.sort((a, b) => {
+    if (packageSort.value === 'price_asc') return packagePrice(a) - packagePrice(b)
+    if (packageSort.value === 'requests_desc') return b.request_count - a.request_count
+    if (packageSort.value === 'duration_asc') return packageDurationDays(a) - packageDurationDays(b)
+    if (packageSort.value === 'scope_all') {
+      const scopeDelta = Number(!isAllModelScope(a.model_scope)) - Number(!isAllModelScope(b.model_scope))
+      if (scopeDelta !== 0) return scopeDelta
+    }
+    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
+    return packagePrice(a) - packagePrice(b)
+  })
+})
+
+const sortedQuotas = computed(() => {
+  const items = [...quotas.value]
+  return items.sort((a, b) => {
+    if (quotaSort.value === 'remaining_desc') return b.remaining_count - a.remaining_count
+    if (quotaSort.value === 'scope') {
+      const scopeDelta = scopeDisplayName(a.model_scope).localeCompare(scopeDisplayName(b.model_scope))
+      if (scopeDelta !== 0) return scopeDelta
+    }
+    if (quotaSort.value === 'consume_order' && a.status !== b.status) {
+      if (a.status === 'active') return -1
+      if (b.status === 'active') return 1
+    }
+    return quotaExpiryValue(a) - quotaExpiryValue(b)
+  })
 })
 
 function formatCredits(credits: number): string {
@@ -75,8 +121,86 @@ function formatCredits(credits: number): string {
 }
 
 function formatTime(ts: number | null): string {
-  if (!ts) return '—'
+  if (!ts) return '-'
   return new Date(ts * 1000).toLocaleString(locale.value)
+}
+
+function packagePrice(pkg: CreditPackage): number {
+  return Number(pkg.price_amount || 0)
+}
+
+function packageDurationDays(pkg: Pick<CreditPackage, 'valid_days'>): number {
+  return pkg.valid_days ?? 999999
+}
+
+function normalizedScope(scope: string | null | undefined): string {
+  const value = (scope || '*').trim()
+  return value || '*'
+}
+
+function scopeModels(scope: string | null | undefined): string[] {
+  const value = normalizedScope(scope)
+  if (value === '*') return []
+  return value.split(/[,，\n]+/).map(item => item.trim()).filter(Boolean)
+}
+
+function isAllModelScope(scope: string | null | undefined): boolean {
+  return normalizedScope(scope) === '*'
+}
+
+function scopeTitle(scope: string | null | undefined): string {
+  if (isAllModelScope(scope)) return t('user.credits.allModels')
+  const models = scopeModels(scope)
+  if (models.length <= 1) return t('user.credits.singleModel')
+  return t('user.credits.specificModels', { count: models.length })
+}
+
+function scopeDetail(scope: string | null | undefined): string {
+  const models = scopeModels(scope)
+  if (!models.length) return t('user.credits.allModelsDescription')
+  const visibleModels = models.slice(0, 3).join(' / ')
+  if (models.length > 3) return `${visibleModels} +${models.length - 3}`
+  return visibleModels
+}
+
+function validityLabel(days: number | null | undefined): string {
+  if (!days) return t('user.credits.noExpiry')
+  if (days === 1) return t('user.credits.dayPass')
+  return t('user.credits.daysUnit', { count: days })
+}
+
+function packageDescription(pkg: CreditPackage): string {
+  if (pkg.description?.trim()) return pkg.description.trim()
+  if (pkg.package_type === 'credit') return t('user.credits.creditPackageHint')
+  if (isAllModelScope(pkg.model_scope)) return t('user.credits.allModelQuotaHint')
+  return t('user.credits.specificModelQuotaHint')
+}
+
+function packageMetricValue(value: string | number | null | undefined): string {
+  const numeric = Number(value || 0)
+  if (numeric <= 0) return '-'
+  return formatCredits(numeric)
+}
+
+function packageFeatureRows(pkg: CreditPackage): Array<{ label: string; value: string }> {
+  return [
+    { label: t('common.credits'), value: packageMetricValue(pkg.credit_amount) },
+    { label: t('user.credits.requests'), value: pkg.request_count > 0 ? pkg.request_count.toLocaleString() : '-' },
+    { label: t('user.credits.modelScope'), value: scopeTitle(pkg.model_scope) },
+    { label: t('user.credits.validity'), value: validityLabel(pkg.valid_days) },
+  ]
+}
+
+function packageHighlights(pkg: CreditPackage): string[] {
+  const items: string[] = []
+  if (pkg.request_count > 0) items.push(t('user.credits.quotaAppliesTo', { scope: scopeTitle(pkg.model_scope) }))
+  if (Number(pkg.credit_amount || 0) > 0) items.push(t('user.credits.creditAppliesToAllBilling'))
+  items.push(t('user.credits.validUntil', { duration: validityLabel(pkg.valid_days) }))
+  return items
+}
+
+function quotaExpiryValue(q: UserRequestQuota): number {
+  return q.expires_at ?? Number.MAX_SAFE_INTEGER
 }
 
 function usagePercent(q: UserRequestQuota): number {
@@ -137,7 +261,7 @@ function quotaPackageName(q: { notes: string | null }): string {
 }
 
 function scopeDisplayName(scope: string): string {
-  if (scope === '*' || scope === '') return t('user.dashboard.allModels')
+  if (isAllModelScope(scope)) return t('user.credits.allModels')
   return scope
 }
 
@@ -503,57 +627,116 @@ onUnmounted(clearCheckoutPoll)
     </template>
 
     <!-- Packages -->
-    <Card class="border-border/60 shadow-sm">
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2 text-base font-medium">
-          <PackageCheck class="size-4" />
-          {{ t('user.credits.rechargePackages') }}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div v-if="!packages.length" class="py-10 text-center text-sm text-muted-foreground">
-          {{ t('user.credits.noActivePackages') }}
+    <section class="space-y-3">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 text-base font-semibold text-slate-900">
+            <PackageCheck class="size-4" />
+            {{ t('user.credits.rechargePackages') }}
+          </div>
+          <p class="mt-1 max-w-2xl text-sm text-muted-foreground">
+            {{ t('user.credits.packageSectionDescription') }}
+          </p>
         </div>
-        <template v-else>
-          <div v-for="group in packageGroups" :key="group.type" class="mb-5 last:mb-0">
-            <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {{ group.label }}
-            </div>
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              <div
-                v-for="pkg in group.items"
-                :key="pkg.id"
-                class="group relative rounded-lg border border-border/70 p-3 transition-colors hover:border-violet-200 hover:bg-violet-50/30"
-              >
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm font-medium">{{ pkg.name }}</div>
-                    <div class="mt-0.5 text-xs text-muted-foreground">{{ packageBenefits(pkg) }}</div>
-                  </div>
-                  <div class="shrink-0 text-right font-mono text-xs font-semibold text-violet-700">
-                    {{ pkg.price_amount }} {{ pkg.price_currency }}
-                  </div>
-                </div>
-                <div v-if="pkg.request_count > 0" class="mt-1.5 text-[11px] text-muted-foreground">
-                  {{ scopeDisplayName(pkg.model_scope || '*') }} · {{ pkg.valid_days ? t('user.credits.daysUnit', { count: pkg.valid_days }) : t('user.credits.noExpiry') }}
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  class="mt-2.5 h-7 text-xs"
-                  :disabled="!!purchasingPackageId"
-                  @click="buyPackage(pkg)"
+        <div class="flex items-center gap-2">
+          <span class="hidden text-xs text-muted-foreground sm:inline">{{ t('user.credits.packageSortLabel') }}</span>
+          <Select v-model="packageSort">
+            <SelectTrigger class="h-9 w-[172px] bg-white">
+              <ArrowUpDown class="mr-2 size-3.5 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="recommended">{{ t('user.credits.sortRecommended') }}</SelectItem>
+              <SelectItem value="price_asc">{{ t('user.credits.sortPriceAsc') }}</SelectItem>
+              <SelectItem value="requests_desc">{{ t('user.credits.sortRequestsDesc') }}</SelectItem>
+              <SelectItem value="duration_asc">{{ t('user.credits.sortDurationAsc') }}</SelectItem>
+              <SelectItem value="scope_all">{{ t('user.credits.sortAllModelsFirst') }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div v-if="!packages.length" class="rounded-lg border border-dashed border-slate-200 bg-white py-12 text-center text-sm text-muted-foreground">
+        {{ t('user.credits.noActivePackages') }}
+      </div>
+      <div v-else class="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+        <article
+          v-for="pkg in sortedPackages"
+          :key="pkg.id"
+          class="flex min-h-[380px] flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-colors hover:border-slate-300"
+        >
+          <div class="flex items-start justify-between gap-4">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
+                  {{ t(`user.credits.packageTypes.${pkg.package_type}`) }}
+                </span>
+                <span
+                  :class="[
+                    'rounded px-2 py-1 text-[11px] font-medium',
+                    isAllModelScope(pkg.model_scope)
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-amber-100 text-amber-700',
+                  ]"
                 >
-                  <LoaderCircle v-if="purchasingPackageId === pkg.id" class="mr-1.5 size-3 animate-spin" />
-                  <ShoppingCart v-else class="mr-1.5 size-3" />
-                  {{ t('user.credits.buyNow') }}
-                </Button>
+                  {{ scopeTitle(pkg.model_scope) }}
+                </span>
+                <span v-if="pkg.valid_days === 1" class="rounded bg-blue-100 px-2 py-1 text-[11px] font-medium text-blue-700">
+                  {{ t('user.credits.dayPass') }}
+                </span>
+              </div>
+              <h2 class="mt-4 break-words text-lg font-semibold text-slate-950">{{ pkg.name }}</h2>
+              <p class="mt-2 min-h-[44px] text-sm leading-6 text-slate-500">
+                {{ packageDescription(pkg) }}
+              </p>
+            </div>
+            <div class="shrink-0 text-right">
+              <div class="text-2xl font-semibold tracking-tight text-slate-950">{{ pkg.price_amount }}</div>
+              <div class="mt-0.5 text-xs font-medium uppercase text-slate-400">{{ pkg.price_currency }}</div>
+            </div>
+          </div>
+
+          <div class="mt-5 grid grid-cols-2 gap-2">
+            <div
+              v-for="item in packageFeatureRows(pkg)"
+              :key="item.label"
+              class="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+            >
+              <div class="text-[11px] text-slate-400">{{ item.label }}</div>
+              <div class="mt-1 truncate text-sm font-semibold text-slate-800">{{ item.value }}</div>
+            </div>
+          </div>
+
+          <div class="mt-5 rounded-lg border border-slate-100 bg-white px-3 py-3">
+            <div class="flex items-start gap-2">
+              <Layers3 class="mt-0.5 size-4 shrink-0 text-slate-500" />
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-slate-700">{{ t('user.credits.modelScope') }}</div>
+                <div class="mt-1 break-words text-xs leading-5 text-slate-500">{{ scopeDetail(pkg.model_scope) }}</div>
               </div>
             </div>
           </div>
-        </template>
-      </CardContent>
-    </Card>
+
+          <ul class="mt-4 space-y-2 text-sm text-slate-600">
+            <li v-for="item in packageHighlights(pkg)" :key="item" class="flex items-start gap-2">
+              <CheckCircle2 class="mt-0.5 size-4 shrink-0 text-emerald-600" />
+              <span class="leading-5">{{ item }}</span>
+            </li>
+          </ul>
+
+          <Button
+            size="sm"
+            class="mt-auto h-10 bg-slate-950 text-white hover:bg-slate-800"
+            :disabled="!!purchasingPackageId"
+            @click="buyPackage(pkg)"
+          >
+            <LoaderCircle v-if="purchasingPackageId === pkg.id" class="mr-2 size-4 animate-spin" />
+            <ShoppingCart v-else class="mr-2 size-4" />
+            {{ t('user.credits.buyNow') }}
+          </Button>
+        </article>
+      </div>
+    </section>
 
     <!-- Orders -->
     <Card class="border-border/60 shadow-sm">
@@ -628,7 +811,29 @@ onUnmounted(clearCheckoutPoll)
     <!-- Quotas Table -->
     <Card class="border-border/60 shadow-sm">
       <CardHeader>
-        <CardTitle class="text-base font-medium">{{ t('user.credits.quotasCardTitle') }}</CardTitle>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle class="flex items-center gap-2 text-base font-medium">
+              <Clock3 class="size-4" />
+              {{ t('user.credits.quotasCardTitle') }}
+            </CardTitle>
+            <p class="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">
+              {{ t('user.credits.quotaUsageHint') }}
+            </p>
+          </div>
+          <Select v-model="quotaSort">
+            <SelectTrigger class="h-9 w-[172px] bg-white">
+              <ArrowUpDown class="mr-2 size-3.5 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="consume_order">{{ t('user.credits.sortConsumeOrder') }}</SelectItem>
+              <SelectItem value="expires_asc">{{ t('user.credits.sortExpiresAsc') }}</SelectItem>
+              <SelectItem value="remaining_desc">{{ t('user.credits.sortRemainingDesc') }}</SelectItem>
+              <SelectItem value="scope">{{ t('user.credits.sortScope') }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       </CardHeader>
       <CardContent>
         <div class="w-full overflow-auto">
@@ -646,7 +851,7 @@ onUnmounted(clearCheckoutPoll)
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow v-for="q in quotas" :key="q.id">
+              <TableRow v-for="q in sortedQuotas" :key="q.id">
                 <TableCell>
                   <div v-if="quotaPackageName(q)" class="font-medium text-slate-900">{{ quotaPackageName(q) }}</div>
                   <div :class="['text-sm', q.model_scope === '*' ? 'text-slate-400' : 'font-mono']">{{ scopeDisplayName(q.model_scope) }}</div>

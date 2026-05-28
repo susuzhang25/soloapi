@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
 import {
+  Activity,
   ArrowRight,
-  BarChart3,
   BookOpen,
+  CheckCircle2,
+  Clock3,
   KeyRound,
   LoaderCircle,
   RefreshCw,
@@ -63,9 +65,24 @@ function formatNumber(v: number): string {
   return v.toLocaleString()
 }
 
-function quotaPercent(q: UserRequestQuota): number {
-  if (q.total_count <= 0) return 100
+function formatTime(ts: number | null): string {
+  if (!ts) return t('user.credits.noExpiry')
+  return new Date(ts * 1000).toLocaleString()
+}
+
+function successRate(): number {
+  if (!stats.value?.today.requests) return 100
+  return Math.round((stats.value.today.success / stats.value.today.requests) * 100)
+}
+
+function quotaUsedPercent(q: UserRequestQuota): number {
+  if (q.total_count <= 0) return 0
   return Math.round((q.used_count / q.total_count) * 100)
+}
+
+function quotaRemainingPercent(q: UserRequestQuota): number {
+  if (q.total_count <= 0) return 0
+  return Math.round((q.remaining_count / q.total_count) * 100)
 }
 
 function quotaColor(q: UserRequestQuota): string {
@@ -99,7 +116,16 @@ function scopeDisplayName(scope: string): string {
   return scope
 }
 
-const activeQuotas = computed(() => quotas.value.filter(q => q.status === 'active'))
+function quotaExpiryValue(q: UserRequestQuota): number {
+  return q.expires_at ?? Number.MAX_SAFE_INTEGER
+}
+
+const activeQuotas = computed(() => (
+  quotas.value
+    .filter(q => q.status === 'active')
+    .sort((a, b) => quotaExpiryValue(a) - quotaExpiryValue(b))
+))
+const nextQuota = computed(() => activeQuotas.value[0] || null)
 
 onMounted(fetchDashboard)
 </script>
@@ -122,114 +148,157 @@ onMounted(fetchDashboard)
     </div>
 
     <template v-if="stats">
-      <!-- Stats Cards -->
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-3">
-            <div class="rounded-lg bg-emerald-100 p-2"><Wallet class="size-4 text-emerald-600" /></div>
+      <section class="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
+        <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+          <div class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p class="text-xs text-slate-500">{{ t('user.dashboard.balance') }}</p>
-              <p class="text-xl font-bold text-emerald-600">{{ formatCredits(Number(stats.balance)) }}</p>
+              <div class="flex items-center gap-2 text-sm font-medium text-slate-500">
+                <Wallet class="size-4 text-emerald-600" />
+                {{ t('user.dashboard.overviewTitle') }}
+              </div>
+              <div class="mt-3 text-4xl font-semibold tracking-tight text-slate-950">{{ formatCredits(Number(stats.balance)) }}</div>
+              <div class="mt-1 text-sm text-slate-500">{{ t('user.dashboard.balance') }}</div>
+            </div>
+            <Button size="sm" class="bg-slate-950 text-white hover:bg-slate-800" @click="router.push('/user/credits')">
+              {{ t('user.credits.buyNow') }}
+              <ArrowRight class="ml-2 size-4" />
+            </Button>
+          </div>
+
+          <div class="mt-6 grid gap-3 sm:grid-cols-3">
+            <div class="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+              <div class="text-xs text-slate-500">{{ t('user.dashboard.todaySpend') }}</div>
+              <div class="mt-1 text-lg font-semibold text-rose-600">{{ formatCredits(stats.today.charged_credits) }}</div>
+            </div>
+            <div class="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+              <div class="text-xs text-slate-500">{{ t('user.dashboard.totalSpend') }}</div>
+              <div class="mt-1 text-lg font-semibold text-slate-900">{{ formatCredits(stats.total.charged_credits) }}</div>
+            </div>
+            <div class="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+              <div class="text-xs text-slate-500">{{ t('user.dashboard.activeKeys') }}</div>
+              <div class="mt-1 text-lg font-semibold text-slate-900">{{ formatNumber(stats.active_api_keys) }}</div>
             </div>
           </div>
         </div>
 
-        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-3">
-            <div class="rounded-lg bg-violet-100 p-2"><KeyRound class="size-4 text-violet-600" /></div>
+        <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+          <div class="flex items-center gap-2 text-sm font-medium text-slate-500">
+            <Activity class="size-4 text-blue-600" />
+            {{ t('user.dashboard.usageToday') }}
+          </div>
+          <div class="mt-4 grid grid-cols-2 gap-3">
             <div>
-              <p class="text-xs text-slate-500">{{ t('user.dashboard.activeKeys') }}</p>
-              <p class="text-xl font-bold text-slate-900">{{ formatNumber(stats.active_api_keys) }}</p>
+              <div class="text-2xl font-semibold text-slate-950">{{ formatNumber(stats.today.requests) }}</div>
+              <div class="text-xs text-slate-500">{{ t('user.dashboard.todayRequests') }}</div>
+            </div>
+            <div>
+              <div class="text-2xl font-semibold text-slate-950">{{ successRate() }}%</div>
+              <div class="text-xs text-slate-500">{{ t('user.dashboard.successRate') }}</div>
+            </div>
+          </div>
+          <div class="mt-4 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
+            <div class="flex items-center justify-between text-xs text-slate-500">
+              <span>{{ t('user.dashboard.requestSuccess') }}</span>
+              <span>{{ stats.today.success }} / {{ stats.today.errors }}</span>
+            </div>
+            <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
+              <div class="h-full rounded-full bg-emerald-500" :style="{ width: `${successRate()}%` }" />
+            </div>
+          </div>
+          <div class="mt-4 text-xs leading-5 text-slate-500">
+            {{ t('common.input') }} {{ formatTokens(stats.today.input_tokens) }} · {{ t('common.output') }} {{ formatTokens(stats.today.output_tokens) }}
+          </div>
+        </div>
+      </section>
+
+      <section class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Clock3 class="size-4 text-slate-500" />
+              {{ t('user.dashboard.quotaQueue') }}
+            </h2>
+            <p class="mt-1 max-w-2xl text-xs leading-5 text-slate-500">{{ t('user.dashboard.quotaQueueDescription') }}</p>
+          </div>
+          <Button variant="outline" size="sm" @click="router.push('/user/credits')">
+            {{ t('user.dashboard.viewBilling') }}
+            <ArrowRight class="ml-2 size-3.5" />
+          </Button>
+        </div>
+
+        <div v-if="nextQuota" class="mt-4 rounded-lg border border-emerald-100 bg-emerald-50 px-4 py-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 text-sm font-medium text-emerald-800">
+                <CheckCircle2 class="size-4" />
+                {{ t('user.dashboard.nextQuota') }}
+              </div>
+              <div class="mt-1 truncate text-sm text-emerald-700">
+                {{ quotaPackageName(nextQuota) || scopeDisplayName(nextQuota.model_scope) }}
+              </div>
+            </div>
+            <div class="text-right text-xs text-emerald-700">
+              <div>{{ scopeDisplayName(nextQuota.model_scope) }}</div>
+              <div class="mt-0.5">{{ t('user.credits.expiresAt') }}: {{ formatTime(nextQuota.expires_at) }}</div>
             </div>
           </div>
         </div>
 
-        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-3">
-            <div class="rounded-lg bg-blue-100 p-2"><BarChart3 class="size-4 text-blue-600" /></div>
-            <div>
-              <p class="text-xs text-slate-500">{{ t('user.dashboard.todayRequests') }}</p>
-              <p class="text-xl font-bold text-slate-900">{{ formatNumber(stats.today.requests) }}</p>
-            </div>
-          </div>
-          <p class="mt-2 text-[11px]">
-            <span class="text-emerald-600">{{ stats.today.success }}</span>
-            <span class="text-slate-300"> / </span>
-            <span :class="stats.today.errors > 0 ? 'text-rose-600' : 'text-slate-400'">{{ stats.today.errors }}</span>
-          </p>
-        </div>
-
-        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div class="flex items-center gap-3">
-            <div class="rounded-lg bg-indigo-100 p-2"><BarChart3 class="size-4 text-indigo-600" /></div>
-            <div>
-              <p class="text-xs text-slate-500">{{ t('user.dashboard.todayTokens') }}</p>
-              <p class="text-xl font-bold text-slate-900">{{ formatTokens(stats.today.input_tokens + stats.today.output_tokens) }}</p>
-            </div>
-          </div>
-          <p class="mt-2 text-[11px] text-slate-400">
-            {{ t('common.input') }}: {{ formatTokens(stats.today.input_tokens) }} / {{ t('common.output') }}: {{ formatTokens(stats.today.output_tokens) }}
-          </p>
-        </div>
-      </div>
-
-      <!-- Request Quotas -->
-      <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 class="text-sm font-medium text-slate-900">{{ t('user.dashboard.myQuotas') }}</h2>
-
-        <div v-if="activeQuotas.length > 0" class="mt-4 space-y-3">
+        <div v-if="activeQuotas.length > 0" class="mt-4 divide-y divide-slate-100">
           <div
             v-for="q in activeQuotas"
             :key="q.id"
-            class="flex items-center gap-3 rounded-lg border border-slate-100 px-3 py-2.5"
+            class="grid gap-3 py-3 md:grid-cols-[minmax(0,1fr)_170px_140px]"
           >
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center justify-between text-[13px]">
-                <div class="flex items-center gap-2">
-                  <span v-if="quotaPackageName(q)" class="font-medium text-slate-700">{{ quotaPackageName(q) }}</span>
-                  <span v-else class="font-medium text-slate-700">{{ scopeDisplayName(q.model_scope) }}</span>
-                  <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">{{ scopeDisplayName(q.model_scope) }}</span>
-                </div>
-                <span class="text-slate-400">{{ q.used_count }} / {{ q.total_count }}</span>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="truncate text-sm font-medium text-slate-800">{{ quotaPackageName(q) || scopeDisplayName(q.model_scope) }}</span>
+                <span class="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">{{ scopeDisplayName(q.model_scope) }}</span>
               </div>
-              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
                 <div
                   :class="['h-full rounded-full transition-all', quotaColor(q)]"
-                  :style="{ width: `${quotaPercent(q)}%` }"
+                  :style="{ width: `${quotaUsedPercent(q)}%` }"
                 />
               </div>
-              <div class="mt-1 flex items-center justify-between text-[11px]">
-                <span :class="q.status === 'depleted' ? 'text-rose-500' : 'text-slate-400'">{{ t(quotaStatusKey(q.status)) }}</span>
-                <span class="text-slate-400">{{ t('user.credits.remainingCount') }}: {{ q.remaining_count }}</span>
+              <div class="mt-1 text-[11px] text-slate-400">
+                {{ t(quotaStatusKey(q.status)) }} · {{ t('user.credits.usedCount') }} {{ q.used_count }} / {{ q.total_count }}
               </div>
+            </div>
+            <div class="text-sm text-slate-600">
+              <div class="text-xs text-slate-400">{{ t('user.credits.remainingCount') }}</div>
+              <div class="mt-1 font-semibold text-slate-900">{{ q.remaining_count }} <span class="text-xs font-normal text-slate-400">({{ quotaRemainingPercent(q) }}%)</span></div>
+            </div>
+            <div class="text-sm text-slate-600">
+              <div class="text-xs text-slate-400">{{ t('user.credits.expiresAt') }}</div>
+              <div class="mt-1 text-xs leading-5 text-slate-600">{{ formatTime(q.expires_at) }}</div>
             </div>
           </div>
         </div>
 
-        <p v-else class="mt-3 text-sm text-slate-400">{{ t('user.dashboard.noQuotas') }}</p>
-      </div>
+        <p v-else class="mt-4 text-sm text-slate-400">{{ t('user.dashboard.noQuotas') }}</p>
+      </section>
 
-      <!-- Quick Links -->
-      <div>
+      <section>
         <h2 class="mb-3 text-sm font-medium text-slate-900">{{ t('user.dashboard.quickLinks') }}</h2>
-        <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
-          <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/user/keys')">
+        <div class="grid gap-3 md:grid-cols-3">
+          <button class="group flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900" @click="router.push('/user/keys')">
             <KeyRound class="size-4" />
             <span>{{ t('user.nav.keys') }}</span>
             <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
           </button>
-          <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/user/models')">
+          <button class="group flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900" @click="router.push('/user/models')">
             <BookOpen class="size-4" />
             <span>{{ t('user.nav.models') }}</span>
             <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
           </button>
-          <button class="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800" @click="router.push('/user/credits')">
+          <button class="group flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900" @click="router.push('/user/credits')">
             <Wallet class="size-4" />
             <span>{{ t('user.nav.credits') }}</span>
             <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
           </button>
         </div>
-      </div>
+      </section>
     </template>
   </div>
 </template>
