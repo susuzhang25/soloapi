@@ -224,6 +224,10 @@ jobs:
             export REDIS_URL="${{ secrets.STAGING_REDIS_URL }}"
             export DJANGO_SECRET_KEY="${{ secrets.STAGING_DJANGO_SECRET_KEY }}"
 
+            if [ -z "$DJANGO_SECRET_KEY" ]; then
+              export DJANGO_SECRET_KEY="django-insecure-staging-container-default-change-me"
+            fi
+
             if [ -z "$DATABASE_URL" ]; then
               export DATABASE_URL="postgresql://soloapi:changeme@172.17.0.1:25432/soloapi_staging"
             fi
