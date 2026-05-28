@@ -182,7 +182,33 @@ def test_mbd_checkout_renders_qr_cashier():
     assert "支付宝扫码支付" in body
     assert order.order_no in body
     assert "mobile=1" in body
+    assert "checkout-status" in body
+    assert "等待支付结果" in body
+    assert "soloapi-payment-complete" in body
     assert "<svg" in body
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mbd_checkout_status_reports_paid_order():
+    user = User.objects.create(username="checkout-status-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    token = PaymentService.ensure_checkout_token(order)
+    order.status = "granted"
+    order.save(update_fields=["status", "updated_at"])
+
+    response = Client().get(f"/api/mbd/checkout-status?order_id={order.id}&token={token}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["order_no"] == order.order_no
+    assert payload["status"] == "granted"
+    assert payload["paid"] is True
 
 
 @pytest.mark.django_db(transaction=True)

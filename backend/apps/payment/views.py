@@ -40,13 +40,15 @@ def _safe_return_url(request) -> str:
     return default_return_url
 
 
-def _load_checkout_order(order_id: str, token: str) -> CreditRechargeOrder | HttpResponse:
+def _load_checkout_order(
+    order_id: str, token: str, *, require_pending: bool = True
+) -> CreditRechargeOrder | HttpResponse:
     try:
         order = CreditRechargeOrder.objects.get(pk=order_id)
     except (CreditRechargeOrder.DoesNotExist, ValueError):
         return HttpResponseBadRequest("Invalid order")
 
-    if order.status != "pending":
+    if require_pending and order.status != "pending":
         return HttpResponseBadRequest("Order is not pending")
     if not PaymentService.checkout_token_matches(order, token):
         return HttpResponseForbidden("Invalid checkout token")
@@ -61,8 +63,25 @@ def _mobile_checkout_url(request, payway: str) -> str:
     return PaymentService.build_public_url(request, f"{request.path}?{params.urlencode()}")
 
 
-def _render_qr_cashier(order: CreditRechargeOrder, *, payway: str, mobile_url: str, return_url: str) -> str:
-    qr_svg = _qr_svg(mobile_url)
+def _checkout_status_url(order: CreditRechargeOrder, token: str) -> str:
+    return "/api/mbd/checkout-status?" + urlencode({"order_id": str(order.id), "token": token})
+
+
+def _qr_payment_url(payway: str, mobile_url: str) -> str:
+    if payway == "alipay":
+        return "alipays://platformapi/startapp?" + urlencode({"appId": "20000067", "url": mobile_url})
+    return mobile_url
+
+
+def _render_qr_cashier(
+    order: CreditRechargeOrder,
+    *,
+    payway: str,
+    mobile_url: str,
+    status_url: str,
+    return_url: str,
+) -> str:
+    qr_svg = _qr_svg(_qr_payment_url(payway, mobile_url))
     method_label = "支付宝" if payway == "alipay" else "微信"
     scan_label = "请用支付宝扫码支付" if payway == "alipay" else "请用微信扫码支付"
     escaped_order_no = escape(order.order_no)
@@ -72,6 +91,8 @@ def _render_qr_cashier(order: CreditRechargeOrder, *, payway: str, mobile_url: s
     escaped_scan_label = escape(scan_label)
     escaped_mobile_url = escape(mobile_url, quote=True)
     escaped_return_url = escape(return_url, quote=True)
+    status_url_json = json.dumps(status_url, ensure_ascii=False)
+    return_url_json = json.dumps(return_url, ensure_ascii=False)
     return f"""<!doctype html>
 <html>
 <head>
@@ -97,7 +118,7 @@ def _render_qr_cashier(order: CreditRechargeOrder, *, payway: str, mobile_url: s
     <h1>{escaped_method}扫码支付</h1>
     <p>{escaped_scan_label}</p>
     <div class="qr">{qr_svg}</div>
-    <p>手机支付完成后，原页面会自动更新订单状态。</p>
+    <p id="statusText">等待支付结果，支付完成后会自动返回。</p>
     <dl>
       <dt>订单号</dt><dd>{escaped_order_no}</dd>
       <dt>套餐</dt><dd>{escaped_package}</dd>
@@ -106,6 +127,55 @@ def _render_qr_cashier(order: CreditRechargeOrder, *, payway: str, mobile_url: s
     <a class="button" href="{escaped_mobile_url}">在本机继续支付</a>
     <a class="link" href="{escaped_return_url}">返回 SoloAPI</a>
   </main>
+  <script>
+    const statusUrl = {status_url_json};
+    const returnUrl = {return_url_json};
+    const statusText = document.getElementById('statusText');
+    let redirecting = false;
+
+    function setStatus(message) {{
+      if (statusText) statusText.textContent = message;
+    }}
+
+    function returnToSoloApi() {{
+      if (redirecting) return;
+      redirecting = true;
+      try {{
+        if (window.opener && !window.opener.closed) {{
+          window.opener.postMessage({{ type: 'soloapi-payment-complete' }}, '*');
+        }}
+      }} catch (error) {{}}
+      if (returnUrl) {{
+        window.location.href = returnUrl;
+      }} else {{
+        window.close();
+      }}
+    }}
+
+    async function pollOrderStatus() {{
+      if (redirecting) return;
+      try {{
+        const response = await fetch(statusUrl, {{ cache: 'no-store' }});
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.status === 'granted' || data.status === 'paid') {{
+          setStatus('支付成功，正在返回 SoloAPI...');
+          window.setTimeout(returnToSoloApi, 800);
+          return;
+        }}
+        if (data.status === 'cancelled' || data.status === 'expired' || data.status === 'refunded') {{
+          setStatus('订单已关闭，请返回 SoloAPI 重新下单。');
+          redirecting = true;
+        }}
+      }} catch (error) {{}}
+    }}
+
+    pollOrderStatus();
+    window.setInterval(pollOrderStatus, 2000);
+    document.addEventListener('visibilitychange', function () {{
+      if (!document.hidden) pollOrderStatus();
+    }});
+  </script>
 </body>
 </html>"""
 
@@ -150,8 +220,15 @@ def mbd_checkout(request):
     return_url = _safe_return_url(request)
     if request.GET.get("mobile") != "1":
         mobile_url = _mobile_checkout_url(request, payway)
+        status_url = _checkout_status_url(order, request.GET.get("token", ""))
         return HttpResponse(
-            _render_qr_cashier(order, payway=payway, mobile_url=mobile_url, return_url=return_url),
+            _render_qr_cashier(
+                order,
+                payway=payway,
+                mobile_url=mobile_url,
+                status_url=status_url,
+                return_url=return_url,
+            ),
             content_type="text/html; charset=utf-8",
         )
 
@@ -180,6 +257,27 @@ def mbd_checkout(request):
     if result.pay_url:
         return HttpResponseRedirect(result.pay_url)
     return HttpResponseBadRequest("MBD checkout did not return payment content")
+
+
+@require_GET
+def mbd_checkout_status(request):
+    loaded = _load_checkout_order(
+        request.GET.get("order_id", ""),
+        request.GET.get("token", ""),
+        require_pending=False,
+    )
+    if isinstance(loaded, HttpResponse):
+        return loaded
+
+    order = loaded
+    return JsonResponse(
+        {
+            "id": str(order.id),
+            "order_no": order.order_no,
+            "status": order.status,
+            "paid": order.status in {"paid", "granted"},
+        }
+    )
 
 
 @require_GET
