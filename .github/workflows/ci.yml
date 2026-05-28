@@ -23,6 +23,8 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
+  TCR_REGISTRY: ccr.ccs.tencentyun.com
+  TCR_IMAGE: ccr.ccs.tencentyun.com/jiugecode/soloapi
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "22"
 
@@ -128,7 +130,7 @@ jobs:
           ruff format --check gateway/ soloapi/
 
   ghcr-image:
-    name: Build & Push GHCR Image
+    name: Build & Push Container Images
     runs-on: ubuntu-latest
     needs: [test, hygiene]
     timeout-minutes: 20
@@ -162,6 +164,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Login to Tencent Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.TCR_REGISTRY }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -176,13 +186,26 @@ jobs:
             type=semver,pattern={{major}}
             type=sha
 
+      - name: Extract Tencent metadata
+        id: tcr_meta
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.TCR_IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=ref,event=branch
+            type=sha
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            ${{ steps.tcr_meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/amd64
           cache-from: type=gha
