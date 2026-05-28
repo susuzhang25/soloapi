@@ -291,7 +291,7 @@ def test_payment_service_create_checkout_uses_payment_settings_and_order(monkeyp
 
     monkeypatch.setattr(MbdPayProvider, "create_checkout", fake_create_checkout)
 
-    assert PaymentService.available_methods() == ["alipay", "wx"]
+    assert PaymentService.available_methods() == ["wx", "alipay"]
     result = PaymentService.create_checkout(order=order, payway="wx", return_url="https://example.com/return")
 
     assert result.pay_url == "https://pay.example/checkout"

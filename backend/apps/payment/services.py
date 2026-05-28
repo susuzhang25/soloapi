@@ -136,5 +136,5 @@ class PaymentService:
     @classmethod
     def available_methods(cls) -> list[str]:
         if cls.get_provider():
-            return ["alipay", "wx"]
+            return ["wx", "alipay"]
         return []
