@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
-from gateway.api.deps import _ts
+from gateway.services.quota import normalize_model_scope
+
 from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.billing.schemas import CreditPackageIn
-from gateway.services.quota import normalize_model_scope
+
+
+def _ts(dt) -> int | None:
+    if not dt:
+        return None
+    return int(dt.timestamp())
 
 
 def credit_package_to_dict(package: CreditPackage) -> dict:
