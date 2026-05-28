@@ -127,12 +127,20 @@ def _qr_payment_url(payway: str, mobile_url: str) -> str:
     return mobile_url
 
 
+def _wx_openid_url(target_url: str) -> str:
+    provider = PaymentService.get_provider()
+    app_id = provider.app_id if provider else ""
+    return "https://p.mbd.pub/openid?" + urlencode({"app_id": app_id, "target_url": target_url})
+
+
 def _cashier_qr_payload(request, *, payway: str, refresh_nonce: str = "") -> dict:
     mobile_url = _mobile_checkout_url(request, payway, refresh_nonce=refresh_nonce)
+    open_url = _wx_openid_url(mobile_url) if payway == "wx" else mobile_url
     return {
         "payway": payway,
-        "mobile_url": mobile_url,
-        "qr_svg": _qr_svg(_qr_payment_url(payway, mobile_url)),
+        "mobile_url": open_url,
+        "target_url": mobile_url,
+        "qr_svg": _qr_svg(_qr_payment_url(payway, open_url)),
         "expires_in": QR_EXPIRES_SECONDS,
     }
 
@@ -484,12 +492,8 @@ def mbd_checkout(request):
 
     openid = request.GET.get("openid", "")
     if payway == "wx" and not openid:
-        provider = PaymentService.get_provider()
-        if not provider:
-            return HttpResponseBadRequest("Payment not configured")
         target_url = _mobile_checkout_url(request, payway)
-        openid_url = "https://p.mbd.pub/openid?" + urlencode({"app_id": provider.app_id, "target_url": target_url})
-        return HttpResponseRedirect(openid_url)
+        return HttpResponseRedirect(_wx_openid_url(target_url))
 
     try:
         result = PaymentService.create_checkout(

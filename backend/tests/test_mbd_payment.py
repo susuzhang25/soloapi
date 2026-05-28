@@ -228,11 +228,14 @@ def test_mbd_checkout_qr_returns_selected_payway_qr():
     assert payload["payway"] == "wx"
     assert payload["expires_in"] == 60
     assert "<svg" in payload["qr_svg"]
-    assert "/api/mbd/checkout?" in payload["mobile_url"]
+    assert payload["mobile_url"].startswith("https://p.mbd.pub/openid?")
+    assert "app_id=app" in payload["mobile_url"]
+    assert "%2Fapi%2Fmbd%2Fcheckout%3F" in payload["mobile_url"]
+    assert "/api/mbd/checkout?" in payload["target_url"]
     assert "/api/mbd/checkout-qr" not in payload["mobile_url"]
-    assert "payway=wx" in payload["mobile_url"]
-    assert "mobile=1" in payload["mobile_url"]
-    assert "qr_refresh=abc" in payload["mobile_url"]
+    assert "payway%3Dwx" in payload["mobile_url"]
+    assert "mobile%3D1" in payload["mobile_url"]
+    assert "qr_refresh%3Dabc" in payload["mobile_url"]
 
 
 @pytest.mark.django_db(transaction=True)
