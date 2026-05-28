@@ -180,7 +180,7 @@ const packageForm = reactive({
   description: '',
   package_type: 'mixed' as CreditPackage['package_type'],
   price_amount: '',
-  price_currency: 'USD',
+  price_currency: 'CNY',
   credit_amount: '',
   request_count: '',
   model_scope: '*',
@@ -188,6 +188,11 @@ const packageForm = reactive({
   is_active: true,
   sort_order: '',
 })
+
+const currencyOptions = computed(() => [
+  { value: 'CNY', label: locale.value.startsWith('zh') ? 'CNY - 人民币' : 'CNY - Chinese yuan' },
+  { value: 'USD', label: locale.value.startsWith('zh') ? 'USD - 美元' : 'USD - US dollar' },
+])
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -270,9 +275,9 @@ function formatTime(ts: number | null | undefined): string {
   return new Date(ts * 1000).toLocaleString(locale.value)
 }
 
-function formatMoney(amount: string | number | null | undefined, currency = 'USD'): string {
+function formatMoney(amount: string | number | null | undefined, currency = 'CNY'): string {
   const n = Number(amount || 0)
-  return `${n.toFixed(2)} ${currency || 'USD'}`
+  return `${n.toFixed(2)} ${currency || 'CNY'}`
 }
 
 function packageBenefits(pkg: {
@@ -313,7 +318,7 @@ function resetPackageForm() {
   packageForm.description = ''
   packageForm.package_type = 'mixed'
   packageForm.price_amount = ''
-  packageForm.price_currency = 'USD'
+  packageForm.price_currency = 'CNY'
   packageForm.credit_amount = ''
   packageForm.request_count = ''
   packageForm.model_scope = '*'
@@ -336,7 +341,7 @@ function openEditPackageDialog(pkg: CreditPackage) {
   packageForm.description = pkg.description || ''
   packageForm.package_type = pkg.package_type
   packageForm.price_amount = pkg.price_amount
-  packageForm.price_currency = pkg.price_currency || 'USD'
+  packageForm.price_currency = pkg.price_currency || 'CNY'
   packageForm.credit_amount = pkg.credit_amount
   packageForm.request_count = String(pkg.request_count || 0)
   packageForm.model_scope = pkg.model_scope || '*'
@@ -366,7 +371,7 @@ function buildPackagePayload(): CreditPackagePayload {
     description: toText(packageForm.description).trim(),
     package_type: packageForm.package_type,
     price_amount: toText(packageForm.price_amount).trim() || '0',
-    price_currency: toText(packageForm.price_currency).trim() || 'USD',
+    price_currency: toText(packageForm.price_currency).trim() || 'CNY',
     credit_amount: toText(packageForm.credit_amount).trim() || '0',
     request_count: Number.isFinite(requestCount) ? Math.trunc(requestCount) : 0,
     model_scope: modelScope,
@@ -1112,7 +1117,16 @@ onMounted(refreshAll)
             </div>
             <div class="space-y-2">
               <Label for="package-currency">{{ t('business.currency') }}</Label>
-              <Input id="package-currency" v-model="packageForm.price_currency" placeholder="USD" />
+              <Select v-model="packageForm.price_currency">
+                <SelectTrigger id="package-currency">
+                  <SelectValue :placeholder="t('business.currency')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="currency in currencyOptions" :key="currency.value" :value="currency.value">
+                    {{ currency.label }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div class="space-y-2">
               <Label for="package-sort">{{ t('business.sortOrder') }}</Label>
