@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pytest
@@ -7,7 +8,6 @@ from django.test import Client
 
 from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.payment.models import PaymentSettings
-from apps.payment.providers.base import CheckoutResult
 from apps.users.models import User
 
 
@@ -50,7 +50,7 @@ def test_user_can_create_recharge_order_via_api():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_user_billing_api_lists_packages_orders_payment_methods_and_cancels(monkeypatch):
+def test_user_billing_api_lists_packages_orders_payment_methods_and_cancels():
     user = User.objects.create_user(username="billing-user-api", password="pw1234", balance=Decimal("0"))
     active_package = CreditPackage.objects.create(
         name="Visible",
@@ -94,20 +94,22 @@ def test_user_billing_api_lists_packages_orders_payment_methods_and_cancels(monk
     assert methods_response.status_code == 200
     assert methods_response.json()["methods"] == ["wx", "alipay"]
 
-    def fake_checkout(*, order, payway, return_url):
-        assert str(order.id) == order_id
-        assert payway == "wx"
-        assert return_url.endswith("/user/credits")
-        return CheckoutResult(pay_url="https://pay.example/checkout")
-
-    monkeypatch.setattr("apps.billing.api_user.PaymentService.create_checkout", fake_checkout)
     pay_response = authed.post(
         f"/api/user/recharge-orders/{order_id}/pay",
         data=json.dumps({"payway": "wx"}),
         content_type="application/json",
     )
     assert pay_response.status_code == 200
-    assert pay_response.json()["pay_url"] == "https://pay.example/checkout"
+    pay_body = pay_response.json()
+    pay_url = pay_body["pay_url"]
+    parsed_pay_url = urlparse(pay_url)
+    pay_params = parse_qs(parsed_pay_url.query)
+    assert pay_body["pay_html"] == ""
+    assert parsed_pay_url.path == "/api/mbd/checkout"
+    assert pay_params["order_id"] == [order_id]
+    assert pay_params["payway"] == ["wx"]
+    assert pay_params["return_url"] == ["http://testserver/user/credits"]
+    assert pay_params["token"][0]
 
     orders_response = authed.get("/api/user/recharge-orders")
     assert orders_response.status_code == 200
