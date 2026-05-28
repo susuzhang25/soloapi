@@ -108,7 +108,7 @@ git reset --hard "origin/$BRANCH"
 
 echo "5. Install backend dependencies"
 cd "$DEPLOY_DIR/backend"
-UV_INDEX_URL="$UV_INDEX" "$UV_BIN" sync --locked --all-extras
+UV_INDEX_URL="$UV_INDEX" "$UV_BIN" sync --frozen --all-extras
 
 echo "6. Prepare root .env"
 if [ ! -f "$DEPLOY_DIR/.env" ]; then

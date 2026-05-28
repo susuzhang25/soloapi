@@ -219,8 +219,4 @@ jobs:
             export APP_GROUP="root"
             export STAGING_RUNTIME="container"
 
-            if [ -f "$DEPLOY_DIR/scripts/install-staging.sh" ]; then
-              bash "$DEPLOY_DIR/scripts/install-staging.sh"
-            else
-              curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/JiugeLi/soloapi/dev/scripts/install-staging.sh | bash
-            fi
+            curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/JiugeLi/soloapi/dev/scripts/install-staging.sh | bash
