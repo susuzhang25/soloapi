@@ -188,13 +188,51 @@ def test_mbd_checkout_renders_qr_cashier():
 
     assert response.status_code == 200
     body = response.content.decode()
-    assert "支付宝扫码支付" in body
     assert order.order_no in body
+    assert "data-payway=\"alipay\"" in body
+    assert "data-payway=\"wx\"" in body
     assert "mobile=1" in body
+    assert "checkout-qr" in body
     assert "checkout-status" in body
-    assert "等待支付结果" in body
+    assert "countdownText" in body
+    assert "refreshBtn" in body
     assert "soloapi-payment-complete" in body
     assert "<svg" in body
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="http://soloapi.tech:20042")
+def test_mbd_checkout_qr_returns_selected_payway_qr():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="qr-refresh-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    token = PaymentService.ensure_checkout_token(order)
+
+    response = Client().get(
+        f"/api/mbd/checkout-qr?order_id={order.id}&token={token}&payway=wx&refresh=abc"
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["payway"] == "wx"
+    assert payload["expires_in"] == 60
+    assert "<svg" in payload["qr_svg"]
+    assert "/api/mbd/checkout?" in payload["mobile_url"]
+    assert "/api/mbd/checkout-qr" not in payload["mobile_url"]
+    assert "payway=wx" in payload["mobile_url"]
+    assert "mobile=1" in payload["mobile_url"]
+    assert "qr_refresh=abc" in payload["mobile_url"]
 
 
 @pytest.mark.django_db(transaction=True)
