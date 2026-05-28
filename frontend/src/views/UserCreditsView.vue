@@ -253,8 +253,8 @@ function startCheckoutPolling(orderId: string) {
 }
 
 function preferredPayway(methods: string[]) {
-  if (methods.includes('wx')) return 'wx'
   if (methods.includes('alipay')) return 'alipay'
+  if (methods.includes('wx')) return 'wx'
   return methods[0]
 }
 
@@ -333,7 +333,7 @@ async function openPayDialog(order: RechargeOrder) {
   try {
     const result = await listPaymentMethods(connection.value)
     payDialogMethods.value = result.methods
-    payDialogPayway.value = result.methods.includes('wx') ? 'wx' : (result.methods[0] || 'wx')
+    payDialogPayway.value = preferredPayway(result.methods) || 'wx'
   } catch {
     payDialogMethods.value = []
   }

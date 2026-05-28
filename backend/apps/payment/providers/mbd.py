@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 from decimal import Decimal
 
@@ -11,7 +12,7 @@ from .base import BasePaymentProvider, CheckoutResult
 
 logger = logging.getLogger(__name__)
 
-WX_PREPAY_URL = "https://newapi.mbd.pub/release/wx/prepay"
+WX_JSAPI_URL = "https://newapi.mbd.pub/release/wx"
 ALIPAY_URL = "https://newapi.mbd.pub/release/alipay/pay"
 
 
@@ -59,6 +60,71 @@ class MbdPayProvider(BasePaymentProvider):
             raise ValueError(f"MBD payment error: {message}")
         return data
 
+    @staticmethod
+    def _build_wx_jsapi_html(pay_params: dict, return_url: str = "") -> str:
+        payload = {
+            "appId": str(pay_params["appId"]),
+            "timeStamp": str(pay_params["timeStamp"]),
+            "nonceStr": str(pay_params["nonceStr"]),
+            "package": str(pay_params["package"]),
+            "signType": str(pay_params["signType"]),
+            "paySign": str(pay_params["paySign"]),
+        }
+        payload_json = json.dumps(payload, ensure_ascii=False)
+        return_url_json = json.dumps(return_url or "", ensure_ascii=False)
+        return f"""<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoloAPI WeChat Pay</title>
+  <style>
+    body{{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f8fafc;color:#0f172a}}
+    main{{width:min(360px,calc(100vw - 40px));text-align:center}}
+    button{{width:100%;border:0;border-radius:8px;background:#16a34a;color:white;font-size:16px;font-weight:600;padding:13px 16px}}
+    p{{color:#64748b;font-size:14px;line-height:1.6}}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SoloAPI Payment</h1>
+    <p id="message">Preparing WeChat payment...</p>
+    <button id="payBtn" type="button">Pay with WeChat</button>
+  </main>
+  <script>
+    const payParams = {payload_json};
+    const returnUrl = {return_url_json};
+    const messageEl = document.getElementById('message');
+    function setMessage(value) {{ messageEl.textContent = value; }}
+    function goBack() {{
+      if (returnUrl) window.location.href = returnUrl;
+      else window.close();
+    }}
+    function invokePay() {{
+      if (typeof WeixinJSBridge === 'undefined') {{
+        setMessage('Please open this page inside WeChat, then tap the payment button.');
+        return;
+      }}
+      WeixinJSBridge.invoke('getBrandWCPayRequest', payParams, function (res) {{
+        const msg = res && res.err_msg ? res.err_msg : '';
+        if (msg === 'get_brand_wcpay_request:ok') {{
+          setMessage('Payment submitted. Returning...');
+          goBack();
+          return;
+        }}
+        setMessage(msg || 'Payment was not completed. You can tap the button to try again.');
+      }});
+    }}
+    document.getElementById('payBtn').addEventListener('click', invokePay);
+    if (typeof WeixinJSBridge !== 'undefined') {{
+      invokePay();
+    }} else if (document.addEventListener) {{
+      document.addEventListener('WeixinJSBridgeReady', invokePay, false);
+    }}
+  </script>
+</body>
+</html>"""
+
     def create_checkout(
         self,
         *,
@@ -68,6 +134,7 @@ class MbdPayProvider(BasePaymentProvider):
         description: str,
         payway: str,
         return_url: str = "",
+        openid: str | None = None,
     ) -> CheckoutResult:
         if payway not in {"wx", "alipay"}:
             raise ValueError("Unsupported payment method")
@@ -81,6 +148,7 @@ class MbdPayProvider(BasePaymentProvider):
                 "amount_total": amount_total,
                 "out_trade_no": order_no,
                 "url": return_url,
+                "callback_url": return_url,
             }
             params["sign"] = self.sign(params, self.app_key)
             data = self._post_json(ALIPAY_URL, params)
@@ -90,21 +158,25 @@ class MbdPayProvider(BasePaymentProvider):
                 raise ValueError("MBD alipay response missing body")
             return CheckoutResult(pay_html=body)
 
-        # Default: WeChat H5
+        if not openid:
+            raise ValueError("WeChat JSAPI payment requires openid")
         params = {
-            "channel": "h5",
+            "openid": openid,
             "app_id": self.app_id,
             "description": description,
             "amount_total": amount_total,
             "out_trade_no": order_no,
+            "callback_url": return_url,
         }
         params["sign"] = self.sign(params, self.app_key)
-        data = self._post_json(WX_PREPAY_URL, params)
-        h5_url = data.get("h5_url", "")
-        if not h5_url:
-            logger.error("MBD wx prepay missing h5_url: %s", data)
-            raise ValueError("MBD wx prepay response missing h5_url")
-        return CheckoutResult(pay_url=h5_url)
+        data = self._post_json(WX_JSAPI_URL, params)
+        missing = [
+            key for key in ("appId", "timeStamp", "nonceStr", "package", "signType", "paySign") if not data.get(key)
+        ]
+        if missing:
+            logger.error("MBD wx jsapi response missing %s: %s", ",".join(missing), data)
+            raise ValueError("MBD wx jsapi response missing payment parameters")
+        return CheckoutResult(pay_html=self._build_wx_jsapi_html(data, return_url))
 
     def verify_webhook(self, data: dict) -> bool:
         sign_value = data.get("sign", "")

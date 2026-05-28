@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from gateway.api.deps import _require_auth
 from ninja import Router
 from ninja.errors import HttpError
@@ -54,9 +56,26 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
         raise HttpError(404, "Order not found")
     if order.status != "pending":
         raise HttpError(400, "Order is not pending")
-    return_url = request.build_absolute_uri("/user/credits")
+    return_url = PaymentService.build_public_url(request, "/user/credits")
     try:
-        result = PaymentService.create_checkout(order=order, payway=payload.payway, return_url=return_url)
+        if payload.payway == "wx" and not payload.openid:
+            if not PaymentService.get_provider():
+                raise ValueError("Payment not configured")
+            token = PaymentService.ensure_checkout_token(order)
+            path = "/api/mbd/wx-checkout?" + urlencode(
+                {
+                    "order_id": str(order.id),
+                    "token": token,
+                    "return_url": return_url,
+                }
+            )
+            return {"pay_url": PaymentService.build_public_url(request, path), "pay_html": ""}
+        result = PaymentService.create_checkout(
+            order=order,
+            payway=payload.payway,
+            return_url=return_url,
+            openid=payload.openid,
+        )
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     return {"pay_url": result.pay_url, "pay_html": result.pay_html}

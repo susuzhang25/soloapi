@@ -1,12 +1,13 @@
 from decimal import Decimal
 
 import pytest
+from django.test import Client, override_settings
 
 from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
 from apps.payment.providers.base import CheckoutResult
-from apps.payment.providers.mbd import ALIPAY_URL, WX_PREPAY_URL, MbdPayProvider
+from apps.payment.providers.mbd import ALIPAY_URL, WX_JSAPI_URL, MbdPayProvider
 from apps.payment.services import PaymentService
 from apps.users.models import User
 
@@ -27,8 +28,17 @@ def test_mbd_provider_posts_json_and_parses_checkout(monkeypatch):
 
     def fake_post(url, *, json, timeout):
         calls.append((url, json, timeout))
-        if url == WX_PREPAY_URL:
-            return FakeResponse({"h5_url": "https://wx.example/pay"})
+        if url == WX_JSAPI_URL:
+            return FakeResponse(
+                {
+                    "appId": "wx-app",
+                    "timeStamp": "1615441885",
+                    "nonceStr": "nonce",
+                    "package": "prepay_id=wx123",
+                    "signType": "RSA",
+                    "paySign": "pay-sign",
+                }
+            )
         return FakeResponse({"body": "<form>alipay</form>"})
 
     monkeypatch.setattr("apps.payment.providers.mbd.httpx.post", fake_post)
@@ -41,6 +51,7 @@ def test_mbd_provider_posts_json_and_parses_checkout(monkeypatch):
         description="Starter",
         payway="wx",
         return_url="https://example.com/user/credits",
+        openid="openid-1",
     )
     alipay = provider.create_checkout(
         order_no="CR101",
@@ -51,13 +62,98 @@ def test_mbd_provider_posts_json_and_parses_checkout(monkeypatch):
         return_url="https://example.com/user/credits",
     )
 
-    assert wx.pay_url == "https://wx.example/pay"
+    assert "WeixinJSBridge.invoke" in wx.pay_html
+    assert "prepay_id=wx123" in wx.pay_html
     assert alipay.pay_html == "<form>alipay</form>"
-    assert calls[0][0] == WX_PREPAY_URL
+    assert calls[0][0] == WX_JSAPI_URL
     assert calls[0][1]["amount_total"] == 1234
+    assert calls[0][1]["openid"] == "openid-1"
+    assert calls[0][1]["callback_url"] == "https://example.com/user/credits"
     assert calls[1][0] == ALIPAY_URL
     assert calls[1][1]["url"] == "https://example.com/user/credits"
+    assert calls[1][1]["callback_url"] == "https://example.com/user/credits"
     assert all("sign" in call[1] for call in calls)
+
+
+def test_mbd_provider_requires_openid_for_wx_jsapi():
+    provider = MbdPayProvider(app_id="app", app_key="secret")
+
+    with pytest.raises(ValueError, match="requires openid"):
+        provider.create_checkout(
+            order_no="CR100",
+            amount="12.34",
+            currency="CNY",
+            description="Starter",
+            payway="wx",
+            return_url="https://example.com/user/credits",
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="http://soloapi.tech:20042")
+def test_mbd_wx_checkout_redirects_to_openid_gateway():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="wx-openid-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    token = PaymentService.ensure_checkout_token(order)
+
+    response = Client().get(f"/api/mbd/wx-checkout?order_id={order.id}&token={token}")
+
+    assert response.status_code == 302
+    assert response["Location"].startswith("https://p.mbd.pub/openid?")
+    assert "app_id=app" in response["Location"]
+    assert "target_url=http%3A%2F%2Fsoloapi.tech%3A20042%2Fapi%2Fmbd%2Fwx-checkout" in response["Location"]
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="http://soloapi.tech:20042")
+def test_mbd_wx_checkout_renders_jsapi_html(monkeypatch):
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "secret"
+    settings.save()
+
+    user = User.objects.create(username="wx-jsapi-user", balance=Decimal("0"))
+    package = CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("19.90"),
+        credit_amount=Decimal("100"),
+    )
+    order = PackageGrantService.create_order(user=user, package=package)
+    token = PaymentService.ensure_checkout_token(order)
+    calls = []
+
+    def fake_create_checkout(cls, *, order, payway, return_url="", openid=None):
+        calls.append({"order": order.id, "payway": payway, "return_url": return_url, "openid": openid})
+        return CheckoutResult(pay_html="<html>wx jsapi</html>")
+
+    monkeypatch.setattr(PaymentService, "create_checkout", classmethod(fake_create_checkout))
+
+    response = Client().get(f"/api/mbd/wx-checkout?order_id={order.id}&token={token}&openid=openid-1")
+
+    assert response.status_code == 200
+    assert response.content == b"<html>wx jsapi</html>"
+    assert calls == [
+        {
+            "order": order.id,
+            "payway": "wx",
+            "return_url": "http://soloapi.tech:20042/user/credits",
+            "openid": "openid-1",
+        }
+    ]
 
 
 def test_mbd_provider_surfaces_code_message_errors(monkeypatch):
@@ -74,6 +170,7 @@ def test_mbd_provider_surfaces_code_message_errors(monkeypatch):
             currency="CNY",
             description="Starter",
             payway="wx",
+            openid="openid-1",
         )
 
 
@@ -176,7 +273,7 @@ def test_payment_service_create_checkout_uses_payment_settings_and_order(monkeyp
     order = PackageGrantService.create_order(user=user, package=package)
     calls = []
 
-    def fake_create_checkout(self, *, order_no, amount, currency, description, payway, return_url=""):
+    def fake_create_checkout(self, *, order_no, amount, currency, description, payway, return_url="", openid=None):
         calls.append(
             {
                 "app_id": self.app_id,
@@ -187,13 +284,14 @@ def test_payment_service_create_checkout_uses_payment_settings_and_order(monkeyp
                 "description": description,
                 "payway": payway,
                 "return_url": return_url,
+                "openid": openid,
             }
         )
         return CheckoutResult(pay_url="https://pay.example/checkout")
 
     monkeypatch.setattr(MbdPayProvider, "create_checkout", fake_create_checkout)
 
-    assert PaymentService.available_methods() == ["wx", "alipay"]
+    assert PaymentService.available_methods() == ["alipay", "wx"]
     result = PaymentService.create_checkout(order=order, payway="wx", return_url="https://example.com/return")
 
     assert result.pay_url == "https://pay.example/checkout"
@@ -209,6 +307,7 @@ def test_payment_service_create_checkout_uses_payment_settings_and_order(monkeyp
             "description": "Checkout Starter",
             "payway": "wx",
             "return_url": "https://example.com/return",
+            "openid": None,
         }
     ]
 

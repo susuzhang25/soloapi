@@ -3,6 +3,7 @@ from ninja import Schema
 
 class PayOrderIn(Schema):
     payway: str = "wx"
+    openid: str | None = None
 
 
 class PaymentSettingsOut(Schema):

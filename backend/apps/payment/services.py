@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import uuid
 from decimal import Decimal, InvalidOperation
+
+from django.conf import settings
 
 from apps.billing.models import CreditRechargeOrder
 from apps.billing.services import PackageGrantService
@@ -15,6 +18,14 @@ logger = logging.getLogger(__name__)
 
 class PaymentService:
     MBD_OUT_TRADE_NO_KEY = "mbd_out_trade_no"
+    MBD_CHECKOUT_TOKEN_KEY = "mbd_checkout_token"
+
+    @staticmethod
+    def build_public_url(request, path: str) -> str:
+        public_base_url = getattr(settings, "PUBLIC_BASE_URL", "").rstrip("/")
+        if public_base_url:
+            return f"{public_base_url}{path}"
+        return request.build_absolute_uri(path)
 
     @staticmethod
     def get_provider() -> MbdPayProvider | None:
@@ -37,6 +48,24 @@ class PaymentService:
         return out_trade_no
 
     @classmethod
+    def ensure_checkout_token(cls, order: CreditRechargeOrder) -> str:
+        metadata = dict(order.metadata or {})
+        token = str(metadata.get(cls.MBD_CHECKOUT_TOKEN_KEY) or "")
+        if token:
+            return token
+
+        token = secrets.token_urlsafe(32)
+        metadata[cls.MBD_CHECKOUT_TOKEN_KEY] = token
+        order.metadata = metadata
+        order.save(update_fields=["metadata", "updated_at"])
+        return token
+
+    @classmethod
+    def checkout_token_matches(cls, order: CreditRechargeOrder, token: str) -> bool:
+        expected = str((order.metadata or {}).get(cls.MBD_CHECKOUT_TOKEN_KEY) or "")
+        return bool(expected and token and secrets.compare_digest(expected, token))
+
+    @classmethod
     def _find_order_by_mbd_out_trade_no(cls, out_trade_no: str) -> CreditRechargeOrder | None:
         order = CreditRechargeOrder.objects.filter(order_no=out_trade_no).first()
         if order:
@@ -50,7 +79,14 @@ class PaymentService:
             return None
 
     @classmethod
-    def create_checkout(cls, *, order, payway: str, return_url: str = "") -> CheckoutResult:
+    def create_checkout(
+        cls,
+        *,
+        order,
+        payway: str,
+        return_url: str = "",
+        openid: str | None = None,
+    ) -> CheckoutResult:
         provider = cls.get_provider()
         if not provider:
             raise ValueError("Payment not configured")
@@ -64,6 +100,7 @@ class PaymentService:
             description=order.package_name,
             payway=payway,
             return_url=return_url,
+            openid=openid,
         )
 
     @classmethod
@@ -99,5 +136,5 @@ class PaymentService:
     @classmethod
     def available_methods(cls) -> list[str]:
         if cls.get_provider():
-            return ["wx", "alipay"]
+            return ["alipay", "wx"]
         return []

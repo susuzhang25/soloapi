@@ -148,6 +148,7 @@ upsert_env_file() {
 
 upsert_env_file DJANGO_SECRET_KEY
 upsert_env_file DEBUG
+upsert_env_file PUBLIC_BASE_URL
 upsert_env_file DATABASE_URL
 upsert_env_file REDIS_URL
 

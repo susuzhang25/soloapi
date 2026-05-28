@@ -12,7 +12,17 @@ class CheckoutResult:
 
 class BasePaymentProvider(ABC):
     @abstractmethod
-    def create_checkout(self, *, order_no, amount, currency, description, payway, return_url="") -> CheckoutResult: ...
+    def create_checkout(
+        self,
+        *,
+        order_no,
+        amount,
+        currency,
+        description,
+        payway,
+        return_url="",
+        openid=None,
+    ) -> CheckoutResult: ...
 
     @abstractmethod
     def verify_webhook(self, data: dict) -> bool: ...

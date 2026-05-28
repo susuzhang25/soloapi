@@ -222,7 +222,7 @@ jobs:
       - name: Deploy to staging container
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: ${{ secrets.STAGING_HOST }}
+          host: soloapi.tech
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
           port: ${{ secrets.STAGING_PORT }}
@@ -239,6 +239,7 @@ jobs:
             export REPO_URL="https://ghfast.top/https://github.com/JiugeLi/soloapi.git"
             export BRANCH="dev"
             export APP_PORT="20040"
+            export PUBLIC_BASE_URL="http://soloapi.tech:20042"
             export APP_USER="root"
             export APP_GROUP="root"
             export STAGING_RUNTIME="container"
