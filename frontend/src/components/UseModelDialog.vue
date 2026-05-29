@@ -43,6 +43,8 @@ const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const protocol = ref<Protocol>('openai')
 const selectedKeyId = ref<string>('')
 const copiedField = ref<string | null>(null)
+const copyError = ref<string | null>(null)
+const codeBlockEl = ref<HTMLElement | null>(null)
 
 watch(() => props.open, (v) => {
   if (v && props.keys.length) {
@@ -77,12 +79,34 @@ const anthropicBaseUrl = computed(() => apiBaseUrl.value)
 const codeLang = ref<'python' | 'nodejs'>('python')
 
 async function copy(text: string, field: string) {
-  await copyTextToClipboard(text)
-  copiedField.value = field
-  setTimeout(() => { copiedField.value = null }, 1500)
+  copyError.value = null
+  try {
+    await copyTextToClipboard(text)
+    copiedField.value = field
+    setTimeout(() => { copiedField.value = null }, 1500)
+  } catch (error) {
+    copiedField.value = null
+    if (field === 'code') {
+      selectCodeBlock()
+      copyError.value = '浏览器不允许自动复制，已选中代码，请按 Ctrl+C。'
+    } else {
+      copyError.value = error instanceof Error ? error.message : 'Copy failed'
+    }
+  }
 }
 
 const copied = (field: string) => copiedField.value === field
+
+function selectCodeBlock() {
+  const target = codeBlockEl.value
+  if (!target) return
+
+  const range = document.createRange()
+  range.selectNodeContents(target)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+}
 
 const pythonOpenai = computed(() => `from openai import OpenAI
 
@@ -266,7 +290,7 @@ const codeBlock = computed(() => {
           </div>
         </div>
         <div class="relative">
-          <pre class="overflow-x-auto rounded-lg bg-zinc-900 p-4 text-sm leading-relaxed text-zinc-100"><code>{{ codeBlock }}</code></pre>
+          <pre ref="codeBlockEl" class="overflow-x-auto rounded-lg bg-zinc-900 p-4 text-sm leading-relaxed text-zinc-100"><code>{{ codeBlock }}</code></pre>
           <Button
             variant="secondary"
             size="sm"
@@ -278,6 +302,7 @@ const codeBlock = computed(() => {
             {{ copied('code') ? t('common.copied') : t('common.copy') }}
           </Button>
         </div>
+        <p v-if="copyError" class="text-xs text-rose-600">{{ copyError }}</p>
       </div>
     </DialogContent>
   </Dialog>

@@ -98,7 +98,13 @@ async function handleDelete(keyId: string) {
 }
 
 async function copyToClipboard(text: string, keyId?: string) {
-  await copyTextToClipboard(text)
+  try {
+    await copyTextToClipboard(text)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : 'Failed to copy')
+    return
+  }
+
   if (keyId) {
     copiedKeyId.value = keyId
     setTimeout(() => { copiedKeyId.value = null }, 2000)
