@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { modelProviderRefs } from '@/lib/model-provider-display'
 import { displayProviderName } from '@/lib/provider-display'
 import { listUserModels, listMyKeys, type UserModelRecord, type UserApiKey } from '@/lib/user-api'
 
@@ -44,7 +45,7 @@ const filteredModels = computed(() => {
   return allModels.value.filter(
     (m) =>
       m.model_id.toLowerCase().includes(keyword) ||
-      m.providers.some((p) => displayProviderName(p.name, p.id).toLowerCase().includes(keyword)),
+      modelProviderRefs(m).some((p) => displayProviderName(p.name, p.id).toLowerCase().includes(keyword)),
   )
 })
 
@@ -167,10 +168,10 @@ onMounted(fetchModels)
                 </TableCell>
                 <TableCell class="align-top">
                   <div class="flex flex-wrap gap-1">
-                    <Badge v-for="prov in item.providers" :key="prov.id" variant="secondary" class="text-[10px]">
+                    <Badge v-for="prov in modelProviderRefs(item)" :key="prov.id" variant="secondary" class="text-[10px]">
                       {{ displayProviderName(prov.name, prov.id) }}
                     </Badge>
-                    <span v-if="!item.providers?.length" class="text-xs text-muted-foreground">—</span>
+                    <span v-if="!modelProviderRefs(item).length" class="text-xs text-muted-foreground">—</span>
                   </div>
                 </TableCell>
                 <TableCell class="align-top font-mono text-sm">{{ fmtCost(item.input_cost_per_million) }}</TableCell>

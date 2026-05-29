@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { Languages } from 'lucide-vue-next'
+import { Globe2 } from 'lucide-vue-next'
 import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -15,6 +15,7 @@ import type { SupportedLocale } from '@/i18n'
 
 const { locale, t } = useI18n()
 const storedLocale = useStorage<SupportedLocale>('soloapi.admin.locale', 'zh-CN')
+defineProps<{ compact?: boolean }>()
 
 watch(
   storedLocale,
@@ -28,9 +29,16 @@ watch(
 
 <template>
   <Select v-model="storedLocale">
-    <SelectTrigger class="h-9 w-[132px] border-sidebar-border bg-sidebar-accent/70 text-sidebar-foreground/80">
-      <Languages class="size-4" />
-      <SelectValue :placeholder="t('layout.language')" />
+    <SelectTrigger
+      :class="[
+        'h-9 border-sidebar-border bg-sidebar-accent/70 text-sidebar-foreground/80',
+        compact ? 'w-9 justify-center px-0' : 'w-[132px]',
+      ]"
+      :hide-icon="compact"
+      :title="t('layout.language')"
+    >
+      <Globe2 class="size-4" />
+      <SelectValue v-if="!compact" :placeholder="t('layout.language')" />
     </SelectTrigger>
     <SelectContent>
       <SelectItem value="zh-CN">{{ t('layout.chinese') }}</SelectItem>

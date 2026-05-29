@@ -51,6 +51,7 @@ import {
   type ModelPricingRecord,
   type ModelPricingUpdateValues,
 } from '@/lib/model-pricing-api'
+import { modelProviderRefs } from '@/lib/model-provider-display'
 import { displayProviderName } from '@/lib/provider-display'
 import { listMyKeys, type UserApiKey } from '@/lib/user-api'
 
@@ -137,7 +138,7 @@ const filteredPricing = computed(() => {
     (p) =>
       p.model_id.toLowerCase().includes(keyword) ||
       p.display_name.toLowerCase().includes(keyword) ||
-      p.providers.some((provider) => displayProviderName(provider.name, provider.id).toLowerCase().includes(keyword))
+      modelProviderRefs(p).some((provider) => displayProviderName(provider.name, provider.id).toLowerCase().includes(keyword))
   )
 })
 
@@ -431,10 +432,10 @@ onMounted(fetchPricing)
                   </TableCell>
                   <TableCell class="align-top">
                     <div class="flex flex-wrap gap-1">
-                      <Badge v-for="prov in item.providers" :key="prov.id" variant="secondary" class="text-[10px]">
+                      <Badge v-for="prov in modelProviderRefs(item)" :key="prov.id" variant="secondary" class="text-[10px]">
                         {{ displayProviderName(prov.name, prov.id) }}
                       </Badge>
-                      <span v-if="!item.providers?.length" class="text-xs text-muted-foreground">—</span>
+                      <span v-if="!modelProviderRefs(item).length" class="text-xs text-muted-foreground">—</span>
                     </div>
                   </TableCell>
                   <TableCell class="align-top font-mono text-sm">

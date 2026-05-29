@@ -6,20 +6,20 @@ from decimal import Decimal
 
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
-from ninja.errors import HttpError
-
 from gateway.api import api
-from gateway.api.deps import _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
+from gateway.api.deps import _append_soloapi_provider_refs, _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
 from gateway.api.schemas import (
     ChangePasswordIn,
     UserApiKeyOut,
     UserModelOut,
 )
-from apps.billing.models import UserRequestQuota
-from apps.products.models import ModelPricing
-from apps.billing.schemas import RequestQuotaOut
-from gateway.models import ApiKey, ModelMapping, RequestLog
+from gateway.models import ApiKey, ModelMapping, RequestLog, VirtualModel
 from gateway.services.quota import expire_stale_quotas
+from ninja.errors import HttpError
+
+from apps.billing.models import UserRequestQuota
+from apps.billing.schemas import RequestQuotaOut
+from apps.products.models import ModelPricing
 
 
 def _usage_period_stats(logs):
@@ -121,11 +121,19 @@ def delete_my_key(request, key_id: str):
 @api.get("/user/models", response=list[UserModelOut], tags=["User"])
 @_require_auth
 def list_user_models(request):
-    pricing = ModelPricing.objects.filter(is_active=True)
+    pricing = list(ModelPricing.objects.filter(is_active=True))
     mappings = ModelMapping.objects.select_related("provider").filter(is_active=True)
     provider_map: dict[str, list[dict]] = {}
     for m in mappings:
         provider_map.setdefault(m.platform_model, []).append({"id": str(m.provider.id), "name": m.provider.name})
+    virtual_model_ids = set(
+        VirtualModel.objects.filter(
+            model_id__in=[mp.model_id for mp in pricing],
+            is_active=True,
+            expose_to_users=True,
+        ).values_list("model_id", flat=True)
+    )
+    _append_soloapi_provider_refs(provider_map, virtual_model_ids)
     return [_pricing_to_dict(mp, provider_map.get(mp.model_id)) for mp in pricing]
 
 

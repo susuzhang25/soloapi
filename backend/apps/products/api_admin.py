@@ -1,7 +1,7 @@
 from decimal import Decimal
 
-from gateway.api.deps import _pricing_to_dict, _require_admin
-from gateway.models import ModelMapping, Provider
+from gateway.api.deps import _append_soloapi_provider_refs, _pricing_to_dict, _require_admin
+from gateway.models import ModelMapping, Provider, VirtualModel
 from ninja import Router
 from ninja.errors import HttpError
 
@@ -25,7 +25,15 @@ def list_model_pricing(request, provider_id: str = ""):
     if provider_id:
         model_ids = {mapping.platform_model for mapping in mappings if str(mapping.provider_id) == provider_id}
         pricing = pricing.filter(model_id__in=model_ids)
-    return [_pricing_to_dict(mp, provider_map.get(mp.model_id)) for mp in pricing]
+    pricing_rows = list(pricing)
+    if not provider_id:
+        virtual_model_ids = set(
+            VirtualModel.objects.filter(model_id__in=[mp.model_id for mp in pricing_rows]).values_list(
+                "model_id", flat=True
+            )
+        )
+        _append_soloapi_provider_refs(provider_map, virtual_model_ids)
+    return [_pricing_to_dict(mp, provider_map.get(mp.model_id)) for mp in pricing_rows]
 
 
 @router.post("/admin/model-pricing/sync", response=SyncResult)

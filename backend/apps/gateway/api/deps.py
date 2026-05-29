@@ -347,6 +347,17 @@ def _pricing_to_dict(mp: ModelPricing, providers: list[ProviderRef] | None = Non
     }
 
 
+SOLOAPI_PROVIDER_REF = {"id": "__soloapi__", "name": "SoloAPI"}
+
+
+def _append_soloapi_provider_refs(provider_map: dict[str, list[dict]], model_ids: set[str]) -> None:
+    """Mark virtual router models as provided by SoloAPI in model list responses."""
+    for model_id in model_ids:
+        providers = provider_map.setdefault(model_id, [])
+        if not any(provider.get("id") == SOLOAPI_PROVIDER_REF["id"] for provider in providers):
+            providers.append(dict(SOLOAPI_PROVIDER_REF))
+
+
 def _sync_model_artifacts(provider, supported_models, custom_mappings=None):
     """Synchronize provider model mappings and pricing artifacts."""
     mappings_to_create = {}

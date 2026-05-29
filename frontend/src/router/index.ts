@@ -69,6 +69,7 @@ const router = createRouter({
         { path: '/user/models', name: 'user-models', component: UserModelListView },
         { path: '/user/request-logs', name: 'user-logs', component: UserRequestLogView },
         { path: '/user/credits', name: 'user-credits', component: UserCreditsView },
+        { path: '/user/recharge-orders', name: 'user-recharge-orders', component: UserCreditsView },
         { path: '/user/account', name: 'user-account', component: AccountView },
       ],
     },

@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 from django.test import Client
+from gateway.models import ApiKey, GatewaySettings, RequestLog, VirtualModel
 
 from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.billing.services import PackageGrantService
@@ -10,7 +11,6 @@ from apps.payment.models import PaymentSettings
 from apps.products.models import ModelPricing
 from apps.users.models import User
 from apps.wallet.models import Transaction
-from gateway.models import ApiKey, GatewaySettings, RequestLog
 
 
 def _login_token(client: Client, *, username: str, password: str) -> str:
@@ -139,6 +139,36 @@ def test_admin_model_pricing_update_uses_products_domain(admin_token):
     assert pricing.input_cost_per_million == Decimal("1.25")
     assert pricing.request_quota_supported is False
     assert pricing.is_active is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_virtual_model_pricing_lists_soloapi_provider_for_admin_and_user(admin_token):
+    user = User.objects.create_user(username="model-list-user", password="pw1234", role="user")
+    ModelPricing.objects.create(model_id="auto", display_name="Auto", is_active=True)
+    ModelPricing.objects.create(model_id="random", display_name="Random", is_active=True)
+    VirtualModel.objects.create(model_id="auto", display_name="Auto", mode="auto", is_active=True, expose_to_users=True)
+    VirtualModel.objects.create(
+        model_id="random",
+        display_name="Random",
+        mode="random",
+        is_active=True,
+        expose_to_users=True,
+    )
+
+    admin_client = Client(HTTP_AUTHORIZATION=f"Bearer {admin_token}")
+    admin_response = admin_client.get("/api/admin/model-pricing")
+    assert admin_response.status_code == 200
+    admin_models = {item["model_id"]: item for item in admin_response.json()}
+    assert admin_models["auto"]["providers"] == [{"id": "__soloapi__", "name": "SoloAPI"}]
+    assert admin_models["random"]["providers"] == [{"id": "__soloapi__", "name": "SoloAPI"}]
+
+    user_token = _login_token(Client(), username=user.username, password="pw1234")
+    user_client = Client(HTTP_AUTHORIZATION=f"Bearer {user_token}")
+    user_response = user_client.get("/api/user/models")
+    assert user_response.status_code == 200
+    user_models = {item["model_id"]: item for item in user_response.json()}
+    assert user_models["auto"]["providers"] == [{"id": "__soloapi__", "name": "SoloAPI"}]
+    assert user_models["random"]["providers"] == [{"id": "__soloapi__", "name": "SoloAPI"}]
 
 
 @pytest.mark.django_db(transaction=True)

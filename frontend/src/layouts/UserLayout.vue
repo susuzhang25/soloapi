@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, BookOpen, KeyRound, LogOut, ScrollText, User, Wallet, Zap } from 'lucide-vue-next'
+import { BarChart3, BookOpen, KeyRound, LogOut, PackageCheck, ReceiptText, ScrollText, User, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -44,9 +44,10 @@ const navItems: NavItem[] = [
   },
   {
     labelKey: 'user.nav.billingGroup',
-    icon: Wallet,
+    icon: PackageCheck,
     children: [
-      { labelKey: 'user.nav.credits', icon: Wallet, to: '/user/credits' },
+      { labelKey: 'user.nav.credits', icon: PackageCheck, to: '/user/credits' },
+      { labelKey: 'user.nav.rechargeOrders', icon: ReceiptText, to: '/user/recharge-orders' },
       { labelKey: 'user.nav.consumption', icon: ScrollText, to: '/user/request-logs' },
     ],
   },
@@ -126,22 +127,25 @@ function isItemActive(item: NavItem) {
       </nav>
 
       <!-- Bottom -->
-      <div class="space-y-1 border-t border-slate-200 px-3 py-3">
+      <div class="border-t border-slate-200 px-3 py-3">
         <RouterLink
           to="/user/credits"
-          class="flex items-center justify-center gap-2 rounded-lg bg-violet-500 px-3 py-2 text-[13px] font-medium text-white transition-colors hover:bg-violet-600"
+          class="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 text-[13px] font-semibold text-white shadow-sm transition-colors hover:bg-slate-800"
+          :title="t('layout.recharge')"
         >
           <Zap class="size-[16px] shrink-0" />
           <span>{{ t('layout.recharge') }}</span>
         </RouterLink>
-        <LanguageSwitcher />
-        <button
-          class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600"
-          @click="handleLogout"
-        >
-          <LogOut class="size-[18px] shrink-0" />
-          <span>{{ t('layout.logout') }}</span>
-        </button>
+        <div class="mt-2 grid grid-cols-[1fr_auto] gap-2">
+          <button
+            class="flex h-9 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-700"
+            @click="handleLogout"
+          >
+            <LogOut class="size-[16px] shrink-0" />
+            <span>{{ t('layout.logout') }}</span>
+          </button>
+          <LanguageSwitcher compact />
+        </div>
       </div>
     </aside>
 
