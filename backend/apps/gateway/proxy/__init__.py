@@ -51,6 +51,7 @@ from ._sse import (
     _extract_usage_from_sse,
     _normalize_sse_line,
     _rewrite_anthropic_sse_for_claude_code,
+    _rewrite_openai_sse_for_workbuddy,
     _sse_event_has_data,
 )
 from ._billing import (

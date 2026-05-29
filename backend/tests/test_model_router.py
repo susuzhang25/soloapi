@@ -10,9 +10,10 @@ from tests.conftest import openai_chat_response
 
 @pytest.mark.django_db
 def test_auto_virtual_model_prefers_lower_latency():
-    from apps.products.models import ModelPricing
     from gateway.models import Provider, ProviderModelHealth, VirtualModel, VirtualModelCandidate
     from gateway.services.model_router import ModelRouterService
+
+    from apps.products.models import ModelPricing
 
     slow = Provider.objects.create(
         name="Slow Provider",
@@ -68,8 +69,9 @@ def test_auto_virtual_model_prefers_lower_latency():
 
 @pytest.mark.django_db(transaction=True)
 async def test_random_virtual_model_routes_openai_request(api_key_user):
-    from apps.products.models import ModelPricing
     from gateway.models import ApiKey, Provider, VirtualModel, VirtualModelCandidate
+
+    from apps.products.models import ModelPricing
 
     raw_token, _api_key = api_key_user
     api_key = await ApiKey.objects.select_related("user").aget(pk=_api_key.pk)
@@ -142,9 +144,79 @@ async def test_random_virtual_model_routes_openai_request(api_key_user):
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_disabled_virtual_model_pricing_blocks_user_request(api_key_user):
-    from apps.products.models import ModelPricing
+async def test_virtual_model_routes_tools_when_pricing_capability_is_default_false(api_key_user):
     from gateway.models import ApiKey, Provider, VirtualModel, VirtualModelCandidate
+
+    from apps.products.models import ModelPricing
+
+    raw_token, _api_key = api_key_user
+    api_key = await ApiKey.objects.select_related("user").aget(pk=_api_key.pk)
+    await Provider.objects.acreate(
+        name="Provider A",
+        provider_type="openai_compatible",
+        base_url="https://a.test/v1/chat/completions",
+        api_key="sk-a",
+        supported_models=["model-a"],
+    )
+    await ModelPricing.objects.acreate(model_id="random", is_active=True)
+    await ModelPricing.objects.acreate(model_id="model-a", is_active=True, supports_function_calling=False)
+    virtual_model = await VirtualModel.objects.acreate(
+        model_id="random",
+        mode="random",
+        pricing_policy="alias",
+    )
+    await VirtualModelCandidate.objects.acreate(
+        virtual_model=virtual_model,
+        target_model="model-a",
+        weight=1,
+    )
+
+    upstream_bodies = []
+
+    async def _capture_post(url, headers, body, timeout):
+        upstream_bodies.append(body)
+        return 200, openai_chat_response(model=body["model"])
+
+    def _authenticate(_request):
+        return api_key, None
+
+    client = AsyncClient()
+    with (
+        patch("gateway.proxy._authenticate", side_effect=_authenticate),
+        patch("gateway.proxy._post_json", side_effect=_capture_post),
+    ):
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps(
+                {
+                    "model": "random",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "tools": [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "lookup",
+                                "description": "Lookup a value",
+                                "parameters": {"type": "object", "properties": {}},
+                            },
+                        }
+                    ],
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+
+    assert resp.status_code == 200
+    assert upstream_bodies[0]["model"] == "model-a"
+    assert upstream_bodies[0]["tools"]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_disabled_virtual_model_pricing_blocks_user_request(api_key_user):
+    from gateway.models import ApiKey, Provider, VirtualModel, VirtualModelCandidate
+
+    from apps.products.models import ModelPricing
 
     raw_token, _api_key = api_key_user
     api_key = await ApiKey.objects.select_related("user").aget(pk=_api_key.pk)

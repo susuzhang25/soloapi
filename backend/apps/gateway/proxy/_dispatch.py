@@ -33,6 +33,7 @@ from gateway.proxy._sse import (
     _extract_usage_from_sse,
     _normalize_sse_line,
     _rewrite_anthropic_sse_for_claude_code,
+    _rewrite_openai_sse_for_workbuddy,
     _sse_event_has_data,
 )
 from gateway.proxy._upstream import (
@@ -65,6 +66,7 @@ def _run_sync_background(func, *args, **kwargs) -> None:
 
     task.add_done_callback(_log_task_error)
 
+
 def _normalize_client_model(model: str) -> str:
     """Strip client-local prefixes that are not real upstream model IDs."""
     prefix = "custom-local:"
@@ -76,6 +78,7 @@ def _normalize_client_model(model: str) -> str:
 def _stream_error_chunk(error_type: str, message: str) -> bytes:
     payload = json.dumps({"error": {"type": error_type, "message": message}}, ensure_ascii=False)
     return f"data: {payload}\n\ndata: [DONE]\n\n".encode()
+
 
 async def _stream_with_failover(
     *,
@@ -101,6 +104,7 @@ async def _stream_with_failover(
     max_attempts: int,
     max_key_attempts: int,
     timeout: int,
+    suppress_final_error: bool = False,
 ) -> AsyncGenerator[bytes, None]:
     """Async generator: iterate providers + keys with pre-first-byte failover.
 
@@ -223,7 +227,9 @@ async def _stream_with_failover(
                                 yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), first_token_ms)
+                                    await sync_to_async(_pkg().HealthService.record_success)(
+                                        str(provider.id), first_token_ms
+                                    )
                                     await sync_to_async(_pkg().HealthService.record_model_success)(
                                         str(provider.id), model, first_token_ms
                                     )
@@ -246,7 +252,9 @@ async def _stream_with_failover(
                                 yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), first_token_ms)
+                                    await sync_to_async(_pkg().HealthService.record_success)(
+                                        str(provider.id), first_token_ms
+                                    )
                                     await sync_to_async(_pkg().HealthService.record_model_success)(
                                         str(provider.id), model, first_token_ms
                                     )
@@ -259,6 +267,7 @@ async def _stream_with_failover(
                                 and app_type == "claude-code"
                                 and _provider_looks_like_qianfan(provider, url)
                             )
+                            rewrite_openai_for_workbuddy = client_protocol == "openai" and app_type == "workbuddy"
                             rewrite_state: dict = {}
                             async for line in resp.aiter_lines():
                                 if line:
@@ -278,6 +287,12 @@ async def _stream_with_failover(
                                 if rewrite_anthropic_for_claude:
                                     event_lines = _rewrite_anthropic_sse_for_claude_code(event_lines, rewrite_state)
                                     if not event_lines:
+                                        event_lines = []
+                                        continue
+                                elif rewrite_openai_for_workbuddy:
+                                    event_lines = _rewrite_openai_sse_for_workbuddy(event_lines)
+                                    if not event_lines:
+                                        event_lines = []
                                         continue
 
                                 encoded = _encode_sse_event(event_lines)
@@ -285,7 +300,9 @@ async def _stream_with_failover(
                                 event_lines = []
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), first_token_ms)
+                                    await sync_to_async(_pkg().HealthService.record_success)(
+                                        str(provider.id), first_token_ms
+                                    )
                                     await sync_to_async(_pkg().HealthService.record_model_success)(
                                         str(provider.id), model, first_token_ms
                                     )
@@ -294,6 +311,8 @@ async def _stream_with_failover(
                             if event_lines and _sse_event_has_data(event_lines):
                                 if rewrite_anthropic_for_claude:
                                     event_lines = _rewrite_anthropic_sse_for_claude_code(event_lines, rewrite_state)
+                                elif rewrite_openai_for_workbuddy:
+                                    event_lines = _rewrite_openai_sse_for_workbuddy(event_lines)
                                 if event_lines:
                                     yield _encode_sse_event(event_lines)
                                     if not success_recorded:
@@ -320,7 +339,9 @@ async def _stream_with_failover(
                             latency = int((time.monotonic() - start) * 1000)
                             await sync_to_async(_pkg()._key_success)(key)
                             await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), latency)
-                            await sync_to_async(_pkg().HealthService.record_model_success)(str(provider.id), model, latency)
+                            await sync_to_async(_pkg().HealthService.record_model_success)(
+                                str(provider.id), model, latency
+                            )
                             success_recorded = True
                         if not stream_ok:
                             await sync_to_async(_pkg()._key_error)(key, stream_error)
@@ -397,6 +418,9 @@ async def _stream_with_failover(
 
         # All keys for this provider exhausted without success – CB already updated per error
 
+    if suppress_final_error:
+        return
+
     # All providers failed
     yield _stream_error_chunk("upstream_error", last_error)
     _emit_request_trace(
@@ -415,6 +439,102 @@ async def _stream_with_failover(
 
 
 # ── Core failover dispatcher ──────────────────────────────────────────────────
+
+
+async def _stream_route_attempts_with_failover(
+    *,
+    route_attempts: list,
+    request,
+    body: dict,
+    protocol: str,
+    api_key: ApiKey | None,
+    app_type: str,
+    user_agent: str,
+    request_id: str,
+    trace_id: str,
+    auth_ms: int,
+    request_started: float,
+    start: float,
+    client_ip: str,
+    max_attempts: int,
+    max_key_attempts: int,
+    timeout: int,
+) -> AsyncGenerator[bytes, None]:
+    last_error = "All virtual model candidates failed"
+    last_index = len(route_attempts) - 1
+
+    for index, route_decision in enumerate(route_attempts):
+        requested_model = route_decision.requested_model or body.get("model", "")
+        route_model = route_decision.route_model or requested_model
+        billing_model = route_decision.billing_model or route_model
+
+        select_started = time.monotonic()
+        providers = await sync_to_async(_select_providers, thread_sensitive=False)(
+            route_model,
+            route_decision.provider_id,
+        )
+        select_ms = int((time.monotonic() - select_started) * 1000)
+        if not providers:
+            last_error = f"No available provider for model: {requested_model}"
+            continue
+
+        availability_models = [route_model]
+        if route_decision.is_virtual:
+            availability_models.extend([requested_model, billing_model])
+        disabled_model = await sync_to_async(ModelAvailabilityService.first_disabled, thread_sensitive=False)(
+            availability_models
+        )
+        if disabled_model:
+            last_error = f"Model is disabled: {disabled_model}"
+            continue
+
+        balance_err = await sync_to_async(_pkg()._check_balance, thread_sensitive=False)(api_key, billing_model)
+        if balance_err:
+            yield _stream_error_chunk("billing_error", "Insufficient balance")
+            return
+
+        estimated_cost_err = await sync_to_async(_pkg()._check_estimated_input_cost, thread_sensitive=False)(
+            api_key,
+            billing_model,
+            body,
+        )
+        if estimated_cost_err:
+            yield _stream_error_chunk("billing_error", "Estimated input cost exceeds available balance")
+            return
+
+        yielded = False
+        async for chunk in _stream_with_failover(
+            providers=providers,
+            body=body,
+            model=route_model,
+            billing_model=billing_model,
+            requested_model=requested_model,
+            routing_mode=route_decision.routing_mode,
+            routing_metadata=route_decision.routing_metadata,
+            client_protocol=protocol,
+            api_key=api_key,
+            app_type=app_type,
+            user_agent=user_agent,
+            request_id=request_id,
+            request=request,
+            trace_id=trace_id,
+            auth_ms=auth_ms,
+            select_ms=select_ms,
+            request_started=request_started,
+            start=start,
+            client_ip=client_ip,
+            max_attempts=max_attempts,
+            max_key_attempts=max_key_attempts,
+            timeout=timeout,
+            suppress_final_error=index < last_index,
+        ):
+            yielded = True
+            yield chunk
+
+        if yielded:
+            return
+
+    yield _stream_error_chunk("upstream_error", last_error)
 
 
 async def _dispatch(
@@ -440,7 +560,7 @@ async def _dispatch(
     detected_app_type = _detect_client_app(request, app_type)
 
     try:
-        route_decision = await sync_to_async(ModelRouterService.resolve, thread_sensitive=False)(
+        route_attempts = await sync_to_async(ModelRouterService.resolve_attempts, thread_sensitive=False)(
             model,
             body=body,
             protocol=protocol,
@@ -450,6 +570,39 @@ async def _dispatch(
             JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
             request_id,
         )
+    route_decision = route_attempts[0]
+
+    max_attempts = GatewayConfigService.get("max_provider_attempts", 4)
+    max_key_attempts = GatewayConfigService.get("max_key_attempts_per_provider", 3)
+    timeout = GatewayConfigService.get("request_timeout", 120)
+    stream_timeout = GatewayConfigService.get("stream_timeout", 300)
+    start = time.monotonic()
+    client_ip = request.META.get("REMOTE_ADDR", "")
+
+    if is_stream and route_decision.is_virtual and len(route_attempts) > 1:
+        gen = _stream_route_attempts_with_failover(
+            route_attempts=route_attempts,
+            request=request,
+            body=body,
+            protocol=protocol,
+            api_key=api_key,
+            app_type=detected_app_type,
+            user_agent=user_agent,
+            request_id=request_id,
+            trace_id=trace_id,
+            auth_ms=auth_ms,
+            request_started=request_started,
+            start=start,
+            client_ip=client_ip,
+            max_attempts=max_attempts,
+            max_key_attempts=max_key_attempts,
+            timeout=stream_timeout,
+        )
+        response = StreamingHttpResponse(gen, content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        response["X-Request-Id"] = request_id
+        return response
 
     requested_model = route_decision.requested_model or model
     route_model = route_decision.route_model or model
@@ -460,7 +613,9 @@ async def _dispatch(
     providers = await sync_to_async(_select_providers, thread_sensitive=False)(route_model, route_decision.provider_id)
     select_ms = int((time.monotonic() - select_started) * 1000)
     if not providers:
-        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(route_model, route_decision.provider_id):
+        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(
+            route_model, route_decision.provider_id
+        ):
             return _attach_request_id(
                 JsonResponse(
                     {
@@ -500,16 +655,12 @@ async def _dispatch(
     if balance_err:
         return _attach_request_id(balance_err, request_id)
 
-    estimated_cost_err = await sync_to_async(_pkg()._check_estimated_input_cost, thread_sensitive=False)(api_key, billing_model, body)
+    estimated_cost_err = await sync_to_async(_pkg()._check_estimated_input_cost, thread_sensitive=False)(
+        api_key, billing_model, body
+    )
     if estimated_cost_err:
         return _attach_request_id(estimated_cost_err, request_id)
 
-    max_attempts = GatewayConfigService.get("max_provider_attempts", 4)
-    max_key_attempts = GatewayConfigService.get("max_key_attempts_per_provider", 3)
-    timeout = GatewayConfigService.get("request_timeout", 120)
-    stream_timeout = GatewayConfigService.get("stream_timeout", 300)
-    start = time.monotonic()
-    client_ip = request.META.get("REMOTE_ADDR", "")
     last_error = "All providers failed"
 
     # ── Streaming path: delegate entirely to failover generator ──────────────
@@ -631,7 +782,9 @@ async def _dispatch(
                 provider_succeeded = True
                 _run_sync_background(_pkg()._key_success, key)
                 _run_sync_background(_pkg().HealthService.record_success, str(provider.id), latency)
-                _run_sync_background(_pkg().HealthService.record_model_success, str(provider.id), route_model, upstream_ms)
+                _run_sync_background(
+                    _pkg().HealthService.record_model_success, str(provider.id), route_model, upstream_ms
+                )
 
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = extract_usage_tokens(
                     resp_data, effective_protocol
@@ -681,12 +834,16 @@ async def _dispatch(
 
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
-                logger.warning("Upstream timeout (non-stream): provider=%s url=%s model=%s", provider.name, url, route_model)
+                logger.warning(
+                    "Upstream timeout (non-stream): provider=%s url=%s model=%s", provider.name, url, route_model
+                )
                 await sync_to_async(_pkg()._key_cooldown)(key, GatewayConfigService.get("cooldown_timeout", 60))
                 await sync_to_async(_pkg()._key_error)(key, "timeout")
                 if key_attempt + 1 >= max_key_attempts:
                     await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), "timeout")
-                    await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), route_model, "timeout")
+                    await sync_to_async(_pkg().HealthService.record_model_failure)(
+                        str(provider.id), route_model, "timeout"
+                    )
                     break
                 continue
             except Exception as exc:
@@ -701,7 +858,9 @@ async def _dispatch(
                 await sync_to_async(_pkg()._key_error)(key, last_error)
                 if key_attempt + 1 >= max_key_attempts:
                     await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), last_error)
-                    await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), route_model, last_error)
+                    await sync_to_async(_pkg().HealthService.record_model_failure)(
+                        str(provider.id), route_model, last_error
+                    )
                     break
                 continue
 

@@ -1,47 +1,9 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import logging
-import random
-import sys
-import time
-import uuid
-from collections.abc import AsyncGenerator
-from dataclasses import dataclass
-from datetime import UTC, timedelta
-from decimal import Decimal
 
-import httpx
-from asgiref.sync import sync_to_async
-from django.conf import settings
-from django.db.models import Sum
-from django.http import JsonResponse, StreamingHttpResponse
-from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET
+from gateway.services.error_utils import extract_usage_tokens
 
-from gateway.adapters.anthropic_adapter import AnthropicAdapter
-from gateway.adapters.openai_adapter import OpenAIAdapter
-from apps.billing.calculators import CostService
-from apps.wallet.cache import AccountStateService
-from gateway.models import ApiKey, Provider, ProviderKey, ProviderModelHealth, RequestLog
-from gateway.services.auth_state import AuthStateService
-from gateway.services.error_utils import (
-    classify_upstream_error,
-    extract_usage_tokens,
-)
-from gateway.services.gateway_config import GatewayConfigService
-from gateway.services.health import HealthService
-from gateway.services.http_client import get_async_client
-from gateway.services.key_pool import KeyPool
-from gateway.services.model_mapping import ModelMappingService
-from gateway.services.provider_state import ProviderStateManager
-from gateway.services.quota import has_usable_request_quota
-from gateway.services.quota_state import QuotaStateService
-
-GATEWAY = settings.GATEWAY_SETTINGS
-logger = logging.getLogger(__name__)
 
 def _extract_usage_from_sse(lines: list[str], protocol: str) -> tuple[int, int, int, int]:
     """Best-effort extraction of usage tokens from SSE lines."""
@@ -70,6 +32,7 @@ def _extract_usage_from_sse(lines: list[str], protocol: str) -> tuple[int, int, 
 
     return input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
 
+
 def _normalize_sse_line(line: str) -> str:
     """Normalize SSE field formatting while preserving the event payload."""
     if line.startswith("event:") and not line.startswith("event: "):
@@ -87,6 +50,51 @@ def _encode_sse_event(lines: list[str]) -> bytes:
 def _sse_event_has_data(lines: list[str]) -> bool:
     """Claude Code expects named SSE events to include a data field."""
     return any(line.startswith("data:") for line in lines)
+
+
+def _rewrite_openai_sse_for_workbuddy(lines: list[str]) -> list[str] | None:
+    """Keep reasoning-model chunks inside WorkBuddy's stricter OpenAI parser."""
+    data_pos = next((i for i, line in enumerate(lines) if line.startswith("data:")), None)
+    if data_pos is None:
+        return lines
+
+    payload = lines[data_pos][5:].strip()
+    if not payload or payload == "[DONE]":
+        return lines
+
+    try:
+        obj = json.loads(payload)
+    except json.JSONDecodeError:
+        return lines
+
+    choices = obj.get("choices")
+    if not isinstance(choices, list):
+        return lines
+
+    keep_event = False
+    for choice in choices:
+        if not isinstance(choice, dict):
+            keep_event = True
+            continue
+
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            keep_event = True
+            continue
+
+        delta.pop("reasoning_content", None)
+        if delta.get("content") is None:
+            delta.pop("content", None)
+
+        if delta or choice.get("finish_reason") is not None:
+            keep_event = True
+
+    if not keep_event:
+        return None
+
+    rewritten = list(lines)
+    rewritten[data_pos] = f"data: {json.dumps(obj, ensure_ascii=False)}"
+    return rewritten
 
 
 def _rewrite_anthropic_sse_for_claude_code(

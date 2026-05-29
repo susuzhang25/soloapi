@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
+from gateway.services.gateway_config import GatewayConfigService
 
 from gateway import proxy
-from gateway.services.gateway_config import GatewayConfigService
 
 
 def _provider(name: str, weight: int, sort_index: int = 0):
@@ -184,14 +184,16 @@ def test_anthropic_provider_type_prefers_messages_endpoint_for_base_url():
 def test_anthropic_headers_forward_client_identity_hints():
     provider = SimpleNamespace(api_key="provider-key", api_key_header="Authorization")
     key = SimpleNamespace(api_key="pool-key")
-    request = SimpleNamespace(headers={
-        "Authorization": "Bearer platform-key",
-        "Host": "api.example.invalid",
-        "anthropic-version": "2023-06-01",
-        "anthropic-beta": "fine-grained-tool-streaming-2025-05-14",
-        "User-Agent": "claude-code/1.0 test",
-        "X-Stainless-Lang": "js",
-    })
+    request = SimpleNamespace(
+        headers={
+            "Authorization": "Bearer platform-key",
+            "Host": "api.example.invalid",
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "fine-grained-tool-streaming-2025-05-14",
+            "User-Agent": "claude-code/1.0 test",
+            "X-Stainless-Lang": "js",
+        }
+    )
 
     headers = proxy._build_headers(provider, key, "anthropic", request)
 
@@ -221,44 +223,78 @@ def test_normalize_sse_line_adds_space_after_field_separator():
 
 
 def test_encode_sse_event_keeps_event_and_data_in_same_block():
-    event = proxy._encode_sse_event(
-        ["event: message_start", 'data: {"type":"message_start"}']
-    )
+    event = proxy._encode_sse_event(["event: message_start", 'data: {"type":"message_start"}'])
 
     assert event == b'event: message_start\ndata: {"type":"message_start"}\n\n'
 
 
 def test_sse_event_has_data_detects_payload_field():
     assert proxy._sse_event_has_data(["event: message_start"]) is False
-    assert proxy._sse_event_has_data(
-        ["event: message_start", 'data: {"type":"message_start"}']
-    ) is True
+    assert proxy._sse_event_has_data(["event: message_start", 'data: {"type":"message_start"}']) is True
+
+
+def test_detect_client_app_identifies_workbuddy():
+    request = SimpleNamespace(headers={"User-Agent": "WorkBuddy/4.24.1 CLI/2.97.2"})
+
+    assert proxy._detect_client_app(request, "codex") == "workbuddy"
+
+
+def test_rewrite_openai_sse_for_workbuddy_drops_reasoning_only_chunks():
+    assert (
+        proxy._rewrite_openai_sse_for_workbuddy(
+            [
+                'data: {"choices":[{"index":0,"delta":{"reasoning_content":"hidden"},"finish_reason":null}]}',
+            ]
+        )
+        is None
+    )
+
+
+def test_rewrite_openai_sse_for_workbuddy_removes_null_content_and_reasoning():
+    rewritten = proxy._rewrite_openai_sse_for_workbuddy(
+        [
+            'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":""},"finish_reason":null}]}',
+        ]
+    )
+
+    payload = json.loads(rewritten[0][5:].strip())
+    delta = payload["choices"][0]["delta"]
+    assert delta == {"role": "assistant"}
 
 
 def test_rewrite_anthropic_sse_for_claude_code_drops_thinking_and_reindexes():
     state = {}
 
-    assert proxy._rewrite_anthropic_sse_for_claude_code(
-        [
-            "event: message_start",
-            'data: {"type":"message_start","message":{"content":[]}}',
-        ],
-        state,
-    ) is not None
-    assert proxy._rewrite_anthropic_sse_for_claude_code(
-        [
-            "event: content_block_start",
-            'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}',
-        ],
-        state,
-    ) is None
-    assert proxy._rewrite_anthropic_sse_for_claude_code(
-        [
-            "event: content_block_delta",
-            'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hidden"}}',
-        ],
-        state,
-    ) is None
+    assert (
+        proxy._rewrite_anthropic_sse_for_claude_code(
+            [
+                "event: message_start",
+                'data: {"type":"message_start","message":{"content":[]}}',
+            ],
+            state,
+        )
+        is not None
+    )
+    assert (
+        proxy._rewrite_anthropic_sse_for_claude_code(
+            [
+                "event: content_block_start",
+                'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}',
+            ],
+            state,
+        )
+        is None
+    )
+    assert (
+        proxy._rewrite_anthropic_sse_for_claude_code(
+            [
+                "event: content_block_delta",
+                'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hidden"}}',
+            ],
+            state,
+        )
+        is None
+    )
 
     text_start = proxy._rewrite_anthropic_sse_for_claude_code(
         [
@@ -390,8 +426,8 @@ def test_anthropic_normalize_request_converts_input_text_blocks():
 def test_extract_usage_from_sse_accepts_compact_data_field():
     lines = ['data:{"usage":{"input_tokens":3,"output_tokens":5}}']
 
-    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = (
-        proxy._extract_usage_from_sse(lines, "openai")
+    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = proxy._extract_usage_from_sse(
+        lines, "openai"
     )
 
     assert input_tokens == 3

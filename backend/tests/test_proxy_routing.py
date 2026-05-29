@@ -1,8 +1,9 @@
-﻿"""Integration tests for gateway proxy routing.
+"""Integration tests for gateway proxy routing.
 
 Uses unittest.mock to stub _post_json, _authenticate, and _record_and_bill
 so tests are fast and focus on routing / protocol-bridge logic.
 """
+
 import json
 import time
 import uuid
@@ -58,9 +59,7 @@ class _InterruptedStreamResponse(_FakeStreamResponse):
     async def aiter_lines(self):
         for line in self._lines:
             yield line
-        raise httpx.RemoteProtocolError(
-            "peer closed connection without sending complete message body"
-        )
+        raise httpx.RemoteProtocolError("peer closed connection without sending complete message body")
 
 
 class _FakeStreamClient:
@@ -87,18 +86,22 @@ class _InterruptedStreamClient(_FakeStreamClient):
 class _SequencedStreamClient:
     def __init__(self, responses):
         self._responses = list(responses)
+        self.calls = []
 
     def stream(self, method, url, json, headers):
+        self.calls.append({"method": method, "url": url, "body": json, "headers": headers})
         lines, status_code, error_body, response_headers = self._responses.pop(0)
         return _FakeStreamResponse(lines, status_code, error_body, response_headers)
 
 
 # ── Provider fixtures ─────────────────────────────────────────────────────────
 
+
 @pytest_asyncio.fixture
 async def provider_openai(transactional_db):
     """A single enabled OpenAI-format provider supporting 'test-model'."""
     from gateway.models import Provider
+
     await ensure_pricing("test-model")
     return await Provider.objects.acreate(
         name="Test OpenAI",
@@ -115,6 +118,7 @@ async def provider_openai(transactional_db):
 async def provider_anthropic(transactional_db):
     """A single enabled Anthropic-format provider supporting 'claude-test'."""
     from gateway.models import Provider
+
     await ensure_pricing("claude-test")
     return await Provider.objects.acreate(
         name="Test Anthropic",
@@ -128,6 +132,7 @@ async def provider_anthropic(transactional_db):
 
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db(transaction=True)
 async def test_openai_success(provider_openai):
@@ -245,11 +250,13 @@ async def test_unavailable_model_does_not_fallback_to_unrelated_provider(transac
     with auth_ok(), patch("gateway.proxy._post_json", side_effect=_should_not_run), no_billing():
         resp = await client.post(
             "/v1/messages",
-            data=json.dumps({
-                "model": "kimi-k2.5",
-                "max_tokens": 100,
-                "messages": [{"role": "user", "content": "Hello"}],
-            }),
+            data=json.dumps(
+                {
+                    "model": "kimi-k2.5",
+                    "max_tokens": 100,
+                    "messages": [{"role": "user", "content": "Hello"}],
+                }
+            ),
             content_type="application/json",
             HTTP_AUTHORIZATION="Bearer sk-test",
             HTTP_X_API_KEY="sk-test",
@@ -290,7 +297,6 @@ async def test_all_providers_fail_returns_503(provider_openai):
 async def test_5xx_failover_to_second_provider(transactional_db):
     """Dead provider 5xx -> alive second provider succeeds -> 200."""
     from gateway.models import Provider
-
 
     await ensure_pricing("test-model")
     await Provider.objects.acreate(
@@ -456,7 +462,12 @@ async def test_404_retries_next_key_before_marking_provider_failed(provider_open
         provider_failures.append((provider_id, error))
 
     client = AsyncClient()
-    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
+    with (
+        auth_ok(),
+        patch("gateway.proxy._post_json", side_effect=_retry_mock),
+        patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure),
+        no_billing(),
+    ):
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -504,7 +515,13 @@ async def test_5xx_insufficient_quota_retries_next_key_without_provider_failure(
         provider_failures.append((provider_id, error))
 
     client = AsyncClient()
-    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_retry_mock), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
+    with (
+        auth_ok(),
+        patch("gateway.proxy._post_json", side_effect=_retry_mock),
+        patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown),
+        patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure),
+        no_billing(),
+    ):
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -547,7 +564,12 @@ async def test_429_respects_retry_after(provider_openai):
     def _capture_cooldown(key, seconds=60):
         cooldowns.append(seconds)
 
-    with auth_ok(), patch("gateway.proxy._post_json", side_effect=_rate_limit_then_success), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), no_billing():
+    with (
+        auth_ok(),
+        patch("gateway.proxy._post_json", side_effect=_rate_limit_then_success),
+        patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown),
+        no_billing(),
+    ):
         resp = await client.post(
             "/v1/chat/completions",
             data=json.dumps({"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}),
@@ -567,11 +589,13 @@ async def test_anthropic_direct_passthrough(provider_anthropic):
     with auth_ok(), patch("gateway.proxy._post_json", side_effect=post_mock(upstream_resp)), no_billing():
         resp = await client.post(
             "/v1/messages",
-            data=json.dumps({
-                "model": "claude-test",
-                "max_tokens": 100,
-                "messages": [{"role": "user", "content": "Hello"}],
-            }),
+            data=json.dumps(
+                {
+                    "model": "claude-test",
+                    "max_tokens": 100,
+                    "messages": [{"role": "user", "content": "Hello"}],
+                }
+            ),
             content_type="application/json",
             HTTP_AUTHORIZATION="Bearer sk-test",
         )
@@ -901,9 +925,12 @@ async def test_openai_streaming_records_output_and_costs(provider_openai, api_ke
     lines = [
         'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
         'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":14,"completion_tokens":6,"total_tokens":20,"prompt_tokens_details":{"cached_tokens":4}}}',
-        'data: [DONE]',
+        "data: [DONE]",
     ]
-    with patch("gateway.proxy.get_async_client", return_value=_FakeStreamClient(lines)), patch("gateway.tasks.record_and_bill", new=_TaskFailure()):
+    with (
+        patch("gateway.proxy.get_async_client", return_value=_FakeStreamClient(lines)),
+        patch("gateway.tasks.record_and_bill", new=_TaskFailure()),
+    ):
         chunks = []
         async for chunk in _stream_with_failover(
             providers=[provider_openai],
@@ -934,6 +961,139 @@ async def test_openai_streaming_records_output_and_costs(provider_openai, api_ke
     assert log.total_cost_usd == Decimal("0.000023")
     assert log.charge_mode == "credit"
     assert log.charged_credits == Decimal("0.039744")
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_workbuddy_streaming_drops_reasoning_only_chunks(provider_openai, api_key_user):
+    from gateway.models import ApiKey, RequestLog
+    from gateway.proxy import _stream_with_failover
+
+    _, api_key_obj = api_key_user
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    lines = [
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":""},"finish_reason":null}],"usage":null}',
+        "",
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"reasoning_content":"hidden"},"finish_reason":null}],"usage":null}',
+        "",
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}],"usage":null}',
+        "",
+        "data: [DONE]",
+        "",
+    ]
+    billing_payloads = []
+
+    async def _capture_billing(**kwargs):
+        billing_payloads.append(kwargs)
+
+    with (
+        patch("gateway.proxy.get_async_client", return_value=_FakeStreamClient(lines)),
+        patch("gateway.proxy._record_and_bill", side_effect=_capture_billing),
+    ):
+        chunks = []
+        async for chunk in _stream_with_failover(
+            providers=[provider_openai],
+            body={"model": "test-model", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            model="test-model",
+            client_protocol="openai",
+            api_key=api_key,
+            app_type="workbuddy",
+            request_id="req-workbuddy-reasoning",
+            start=time.monotonic(),
+            client_ip="127.0.0.1",
+            max_attempts=1,
+            max_key_attempts=1,
+            timeout=30,
+        ):
+            chunks.append(chunk.decode())
+
+    body = "".join(chunks)
+    assert "hello" in body
+    assert "reasoning_content" not in body
+    assert '"content":null' not in body
+    assert billing_payloads[0]["status_code"] == 200
+    assert await RequestLog.objects.filter(request_id="req-workbuddy-reasoning").acount() == 0
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_virtual_streaming_tries_next_candidate_after_preflight_failure(api_key_user):
+    from gateway.models import ApiKey, Provider, VirtualModel, VirtualModelCandidate
+
+    raw_token, api_key_obj = api_key_user
+    api_key = await ApiKey.objects.select_related("user").aget(pk=api_key_obj.pk)
+    await ensure_pricing("random", "model-a", "model-b")
+    await Provider.objects.acreate(
+        name="Provider A",
+        provider_type="openai_compatible",
+        base_url="https://a.test/v1/chat/completions",
+        api_key="sk-a",
+        supported_models=["model-a"],
+    )
+    await Provider.objects.acreate(
+        name="Provider B",
+        provider_type="openai_compatible",
+        base_url="https://b.test/v1/chat/completions",
+        api_key="sk-b",
+        supported_models=["model-b"],
+    )
+    virtual_model = await VirtualModel.objects.acreate(
+        model_id="random",
+        mode="random",
+        pricing_policy="alias",
+    )
+    await VirtualModelCandidate.objects.acreate(virtual_model=virtual_model, target_model="model-a", weight=1)
+    await VirtualModelCandidate.objects.acreate(virtual_model=virtual_model, target_model="model-b", weight=1)
+
+    stream_client = _SequencedStreamClient(
+        [
+            (
+                [],
+                500,
+                b'{"error":{"message":"first candidate failed"}}',
+                {},
+            ),
+            (
+                [
+                    'data: {"id":"chatcmpl-2","choices":[{"index":0,"delta":{"content":"fallback-ok"},"finish_reason":null}],"usage":null}',
+                    "",
+                    "data: [DONE]",
+                    "",
+                ],
+                200,
+                None,
+                {},
+            ),
+        ]
+    )
+    billing_payloads = []
+
+    async def _capture_billing(**kwargs):
+        billing_payloads.append(kwargs)
+
+    client = AsyncClient()
+    with (
+        patch("gateway.proxy._authenticate", return_value=(api_key, None)),
+        patch("gateway.services.model_router.random.uniform", return_value=0.5),
+        patch("gateway.proxy.get_async_client", return_value=stream_client),
+        patch("gateway.proxy._record_and_bill", side_effect=_capture_billing),
+    ):
+        resp = await client.post(
+            "/v1/chat/completions",
+            data=json.dumps({"model": "random", "stream": True, "messages": [{"role": "user", "content": "hi"}]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        chunks = []
+        async for chunk in resp.streaming_content:
+            chunks.append(chunk.decode())
+
+    body = "".join(chunks)
+    assert resp.status_code == 200
+    assert "fallback-ok" in body
+    assert "first candidate failed" not in body
+    assert [call["body"]["model"] for call in stream_client.calls] == ["model-a", "model-b"]
+    assert billing_payloads[-1]["requested_model"] == "random"
+    assert billing_payloads[-1]["resolved_model"] == "model-b"
+    assert billing_payloads[-1]["status_code"] == 200
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1031,13 +1191,20 @@ async def test_stream_preflight_insufficient_quota_retries_next_key(provider_ope
 
     cooldowns = []
     provider_failures = []
-    client = _SequencedStreamClient([
-        ([], 503, b'{"error":{"message":"insufficient_quota"}}', {}),
-        ([
-            'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
-            'data: [DONE]',
-        ], 200, None, {}),
-    ])
+    client = _SequencedStreamClient(
+        [
+            ([], 503, b'{"error":{"message":"insufficient_quota"}}', {}),
+            (
+                [
+                    'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
+                    "data: [DONE]",
+                ],
+                200,
+                None,
+                {},
+            ),
+        ]
+    )
 
     def _capture_cooldown(key, seconds=60):
         cooldowns.append(seconds)
@@ -1045,7 +1212,12 @@ async def test_stream_preflight_insufficient_quota_retries_next_key(provider_ope
     def _capture_provider_failure(provider_id, error=""):
         provider_failures.append((provider_id, error))
 
-    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
+    with (
+        patch("gateway.proxy.get_async_client", return_value=client),
+        patch("gateway.proxy._key_cooldown", side_effect=_capture_cooldown),
+        patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure),
+        no_billing(),
+    ):
         chunks = []
         async for chunk in _stream_with_failover(
             providers=[provider_openai],
@@ -1087,18 +1259,29 @@ async def test_stream_preflight_404_retries_next_key(provider_openai, transactio
     )
 
     provider_failures = []
-    client = _SequencedStreamClient([
-        ([], 404, b'{"error":{"message":"deployment not found"}}', {}),
-        ([
-            'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
-            'data: [DONE]',
-        ], 200, None, {}),
-    ])
+    client = _SequencedStreamClient(
+        [
+            ([], 404, b'{"error":{"message":"deployment not found"}}', {}),
+            (
+                [
+                    'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"usage":null}',
+                    "data: [DONE]",
+                ],
+                200,
+                None,
+                {},
+            ),
+        ]
+    )
 
     def _capture_provider_failure(provider_id, error=""):
         provider_failures.append((provider_id, error))
 
-    with patch("gateway.proxy.get_async_client", return_value=client), patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure), no_billing():
+    with (
+        patch("gateway.proxy.get_async_client", return_value=client),
+        patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure),
+        no_billing(),
+    ):
         chunks = []
         async for chunk in _stream_with_failover(
             providers=[provider_openai],
@@ -1183,12 +1366,14 @@ async def test_anthropic_client_openai_upstream_bridge(transactional_db):
     with auth_ok(), patch("gateway.proxy._post_json", side_effect=_capture), no_billing():
         resp = await client.post(
             "/v1/messages",
-            data=json.dumps({
-                "model": "claude-bridge",
-                "max_tokens": 100,
-                "system": "You are helpful.",
-                "messages": [{"role": "user", "content": "Hello"}],
-            }),
+            data=json.dumps(
+                {
+                    "model": "claude-bridge",
+                    "max_tokens": 100,
+                    "system": "You are helpful.",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                }
+            ),
             content_type="application/json",
             HTTP_AUTHORIZATION="Bearer sk-test",
         )
@@ -1212,6 +1397,7 @@ async def test_anthropic_client_openai_upstream_bridge(transactional_db):
 
 
 # ── Dual-URL routing tests ────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db(transaction=True)
 async def test_dual_url_openai_client_uses_openai_url_directly(transactional_db):

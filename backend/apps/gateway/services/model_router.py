@@ -61,14 +61,20 @@ class ModelRouterService:
 
     @classmethod
     def resolve(cls, model: str, *, body: dict | None = None, protocol: str = "") -> ModelRouteDecision:
+        return cls.resolve_attempts(model, body=body, protocol=protocol)[0]
+
+    @classmethod
+    def resolve_attempts(cls, model: str, *, body: dict | None = None, protocol: str = "") -> list[ModelRouteDecision]:
         requested_model = (model or "").strip()
         normalized_model = requested_model.lower()
         if not normalized_model:
-            return ModelRouteDecision(
-                requested_model=requested_model,
-                route_model=requested_model,
-                billing_model=requested_model,
-            )
+            return [
+                ModelRouteDecision(
+                    requested_model=requested_model,
+                    route_model=requested_model,
+                    billing_model=requested_model,
+                )
+            ]
 
         virtual_model = (
             VirtualModel.objects.filter(model_id__iexact=normalized_model, is_active=True)
@@ -76,11 +82,13 @@ class ModelRouterService:
             .first()
         )
         if virtual_model is None:
-            return ModelRouteDecision(
-                requested_model=requested_model,
-                route_model=requested_model,
-                billing_model=requested_model,
-            )
+            return [
+                ModelRouteDecision(
+                    requested_model=requested_model,
+                    route_model=requested_model,
+                    billing_model=requested_model,
+                )
+            ]
 
         candidates = [
             candidate
@@ -101,9 +109,9 @@ class ModelRouterService:
             )
 
         if virtual_model.mode == "random":
-            selected = cls._weighted_pick(scored)
+            ordered = cls._weighted_order(scored)
         elif virtual_model.mode == "auto":
-            selected = cls._auto_pick(virtual_model, scored)
+            ordered = cls._auto_order(virtual_model, scored)
         else:
             raise ModelRouteError(
                 "invalid_virtual_model",
@@ -111,11 +119,18 @@ class ModelRouterService:
                 status_code=500,
             )
 
+        return [cls._route_decision(virtual_model, selected, len(scored)) for selected in ordered]
+
+    @classmethod
+    def _route_decision(
+        cls,
+        virtual_model: VirtualModel,
+        selected: _CandidateScore,
+        candidate_count: int,
+    ) -> ModelRouteDecision:
         candidate = selected.candidate
         billing_model = (
-            candidate.target_model
-            if virtual_model.pricing_policy == "selected_model"
-            else virtual_model.model_id
+            candidate.target_model if virtual_model.pricing_policy == "selected_model" else virtual_model.model_id
         )
         provider_id = str(candidate.provider_id) if candidate.provider_id else ""
         metadata = {
@@ -127,7 +142,7 @@ class ModelRouterService:
             "reliability_score": round(selected.reliability_score, 4),
             "cost_score": round(selected.cost_score, 4),
             "final_score": round(selected.final_score, 4),
-            "candidate_count": len(scored),
+            "candidate_count": candidate_count,
         }
         return ModelRouteDecision(
             requested_model=virtual_model.model_id,
@@ -220,7 +235,21 @@ class ModelRouterService:
         return weighted[-1]
 
     @classmethod
+    def _weighted_order(cls, scored: list[_CandidateScore]) -> list[_CandidateScore]:
+        remaining = list(scored)
+        ordered: list[_CandidateScore] = []
+        while remaining:
+            selected = cls._weighted_pick(remaining)
+            ordered.append(selected)
+            remaining.remove(selected)
+        return ordered
+
+    @classmethod
     def _auto_pick(cls, virtual_model: VirtualModel, scored: list[_CandidateScore]) -> _CandidateScore:
+        return cls._auto_order(virtual_model, scored)[0]
+
+    @classmethod
+    def _auto_order(cls, virtual_model: VirtualModel, scored: list[_CandidateScore]) -> list[_CandidateScore]:
         weights = cls._auto_weights(virtual_model)
         ordered = sorted(
             scored,
@@ -234,8 +263,9 @@ class ModelRouterService:
         exploration_rate = max(0.0, min(1.0, float(weights["exploration_rate"])))
         if exploration_rate > 0 and random.random() < exploration_rate:
             top_k = max(1, int(weights["top_k"]))
-            return cls._weighted_pick(ordered[:top_k])
-        return ordered[0]
+            selected = cls._weighted_pick(ordered[:top_k])
+            return [selected] + [item for item in ordered if item is not selected]
+        return ordered
 
     @classmethod
     def _auto_weights(cls, virtual_model: VirtualModel) -> dict[str, float]:
@@ -249,10 +279,7 @@ class ModelRouterService:
                     pass
 
         score_total = (
-            weights["quality_weight"]
-            + weights["speed_weight"]
-            + weights["reliability_weight"]
-            + weights["cost_weight"]
+            weights["quality_weight"] + weights["speed_weight"] + weights["reliability_weight"] + weights["cost_weight"]
         )
         if score_total <= 0:
             return dict(cls.DEFAULT_AUTO_WEIGHTS)
@@ -284,12 +311,16 @@ class ModelRouterService:
 
         if required["needs_vision"] and not cls._capability(candidate, pricing, "supports_vision"):
             return False
-        if required["needs_tools"] and not cls._capability(candidate, pricing, "supports_function_calling"):
+        if required["needs_tools"] and not cls._tool_capability(candidate):
             return False
-        return not (
-            required["needs_json"]
-            and not cls._capability(candidate, pricing, "supports_json_mode")
-        )
+        return not (required["needs_json"] and not cls._capability(candidate, pricing, "supports_json_mode"))
+
+    @classmethod
+    def _tool_capability(cls, candidate: VirtualModelCandidate) -> bool:
+        value = candidate.supports_function_calling
+        if value is not None:
+            return bool(value)
+        return True
 
     @classmethod
     def _capability(

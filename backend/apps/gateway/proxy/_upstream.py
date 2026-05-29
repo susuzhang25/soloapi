@@ -43,8 +43,10 @@ from gateway.services.quota_state import QuotaStateService
 GATEWAY = settings.GATEWAY_SETTINGS
 logger = logging.getLogger(__name__)
 
+
 def _pkg():
     return sys.modules["gateway.proxy"]
+
 
 @dataclass(slots=True)
 class UpstreamResult:
@@ -74,6 +76,7 @@ def _key_cooldown(key, seconds=60):
 def _key_error(key, error=""):
     if _is_pool_key(key):
         KeyPool.mark_error(key, error)
+
 
 def _retry_after_seconds(result, default: int) -> int:
     headers = getattr(result, "headers", {}) or {}
@@ -279,6 +282,7 @@ def _detect_client_app(request, fallback: str) -> str:
         ("opencode", ("opencode",)),
         ("cherry-studio", ("cherry-studio", "cherry studio")),
         ("openwebui", ("openwebui", "open-webui")),
+        ("workbuddy", ("workbuddy",)),
     ):
         if any(marker in user_agent for marker in markers):
             return app_name
