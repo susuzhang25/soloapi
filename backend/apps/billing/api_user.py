@@ -61,6 +61,9 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
         methods = PaymentService.available_methods()
         if payload.payway not in methods:
             raise ValueError("Unsupported payment method")
+        if payload.payway == "lemonsqueezy":
+            result = PaymentService.create_checkout(order=order, payway=payload.payway, return_url=return_url)
+            return {"pay_url": result.pay_url, "pay_html": result.pay_html}
         token = PaymentService.ensure_checkout_token(order)
         path = "/api/mbd/checkout?" + urlencode(
             {

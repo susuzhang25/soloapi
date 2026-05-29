@@ -178,6 +178,12 @@ export interface PaymentSettings {
   mbd_enabled: boolean
   mbd_app_id: string
   mbd_app_key: string
+  lemonsqueezy_enabled: boolean
+  lemonsqueezy_api_key: string
+  lemonsqueezy_signing_secret: string
+  lemonsqueezy_store_id: string
+  lemonsqueezy_variant_id: string
+  lemonsqueezy_test_mode: boolean
   updated_at: string
 }
 
@@ -194,6 +200,29 @@ export async function updatePaymentSettings(
 ): Promise<PaymentSettings> {
   try {
     const r = await apiClient(config).put<PaymentSettings>('/admin/payment-settings', data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export interface LoginSettings {
+  google_login_enabled: boolean
+  google_client_ids: string
+  updated_at: string
+}
+
+export async function getLoginSettings(config: AdminConnectionConfig): Promise<LoginSettings> {
+  try {
+    const r = await apiClient(config).get<LoginSettings>('/admin/login-settings')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateLoginSettings(
+  config: AdminConnectionConfig,
+  data: Partial<LoginSettings>,
+): Promise<LoginSettings> {
+  try {
+    const r = await apiClient(config).put<LoginSettings>('/admin/login-settings', data)
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }

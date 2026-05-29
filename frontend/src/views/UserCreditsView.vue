@@ -246,9 +246,17 @@ function startCheckoutPolling(orderId: string) {
 }
 
 function preferredPayway(methods: string[]) {
+  if (methods.includes('lemonsqueezy')) return 'lemonsqueezy'
   if (methods.includes('alipay')) return 'alipay'
   if (methods.includes('wx')) return 'wx'
   return methods[0]
+}
+
+function paymentMethodLabel(method: string): string {
+  if (method === 'wx') return t('user.credits.payWechat')
+  if (method === 'alipay') return t('user.credits.payAlipay')
+  if (method === 'lemonsqueezy') return t('user.credits.payLemonSqueezy')
+  return method
 }
 
 async function fetchData() {
@@ -622,7 +630,7 @@ onUnmounted(clearCheckoutPoll)
           class="flex-1"
           @click="payDialogPayway = method"
         >
-          {{ method === 'wx' ? t('user.credits.payWechat') : method === 'alipay' ? t('user.credits.payAlipay') : method }}
+          {{ paymentMethodLabel(method) }}
         </Button>
       </div>
       <p v-else-if="payDialogOrder" class="text-sm text-muted-foreground">

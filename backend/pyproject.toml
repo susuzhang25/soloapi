@@ -13,6 +13,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "structlog>=25.0",
     "python-dotenv>=1.1",
+    "pyjwt[crypto]>=2.10",
     "redis>=6.0",
     "uvicorn[standard]>=0.34",
     "whitenoise>=6.9",

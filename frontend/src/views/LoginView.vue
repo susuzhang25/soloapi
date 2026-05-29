@@ -1,13 +1,26 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
 import { ChevronDown, ChevronUp, Eye, EyeOff, LoaderCircle, Zap } from 'lucide-vue-next'
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (config: { client_id: string; callback: (response: { credential?: string }) => void }) => void
+          renderButton: (element: HTMLElement, options: Record<string, unknown>) => void
+        }
+      }
+    }
+  }
+}
 
 const router = useRouter()
 const { t } = useI18n()
@@ -18,9 +31,13 @@ const username = ref('')
 const password = ref('')
 
 const isSubmitting = ref(false)
+const isGoogleSubmitting = ref(false)
 const error = ref('')
 const showPassword = ref(false)
 const showServerConfig = ref(!!baseUrl.value)
+const googleLoginEnabled = ref(false)
+const googleClientId = ref('')
+const googleButton = ref<HTMLElement | null>(null)
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
 // the first visitor of a fresh install gets to create the root account.
@@ -45,7 +62,92 @@ async function detectSetupState() {
   }
 }
 
-onMounted(detectSetupState)
+onMounted(async () => {
+  await Promise.all([detectSetupState(), loadGoogleSettings()])
+})
+
+function routeAfterAuth(role: string) {
+  if (role === 'admin') {
+    router.replace('/admin/model-gateway/providers')
+  } else {
+    router.replace('/user/keys')
+  }
+}
+
+function loadGoogleScript(): Promise<void> {
+  if (window.google?.accounts?.id) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]')
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true })
+      existing.addEventListener('error', () => reject(new Error(t('login.googleLoadFailed'))), { once: true })
+      return
+    }
+    const script = document.createElement('script')
+    script.src = 'https://accounts.google.com/gsi/client'
+    script.async = true
+    script.defer = true
+    script.onload = () => resolve()
+    script.onerror = () => reject(new Error(t('login.googleLoadFailed')))
+    document.head.appendChild(script)
+  })
+}
+
+async function loadGoogleSettings() {
+  try {
+    const r = await fetch(`${apiBase()}/auth/google-settings`)
+    if (!r.ok) return
+    const data = await r.json()
+    googleLoginEnabled.value = !!data.enabled
+    googleClientId.value = data.client_id || ''
+    if (googleLoginEnabled.value && googleClientId.value) {
+      await loadGoogleScript()
+      await nextTick()
+      renderGoogleButton()
+    }
+  } catch {
+    googleLoginEnabled.value = false
+  }
+}
+
+function renderGoogleButton() {
+  if (!googleButton.value || !window.google?.accounts?.id || !googleClientId.value) return
+  googleButton.value.innerHTML = ''
+  window.google.accounts.id.initialize({
+    client_id: googleClientId.value,
+    callback: handleGoogleCredential,
+  })
+  window.google.accounts.id.renderButton(googleButton.value, {
+    theme: 'outline',
+    size: 'large',
+    width: 384,
+    text: 'signin_with',
+  })
+}
+
+async function handleGoogleCredential(response: { credential?: string }) {
+  if (!response.credential) return
+  error.value = ''
+  isGoogleSubmitting.value = true
+  try {
+    const r = await fetch(`${apiBase()}/auth/google-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: response.credential }),
+    })
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}))
+      throw new Error(data.detail || t('login.googleFailed'))
+    }
+    const data = await r.json()
+    localStorage.setItem('soloapi.admin.token', data.token)
+    routeAfterAuth(data.role)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('login.googleFailed')
+  } finally {
+    isGoogleSubmitting.value = false
+  }
+}
 
 async function handleSubmit() {
   error.value = ''
@@ -79,11 +181,7 @@ async function handleSubmit() {
 
     const data = await response.json()
     localStorage.setItem('soloapi.admin.token', data.token)
-    if (data.role === 'admin') {
-      router.replace('/admin/model-gateway/providers')
-    } else {
-      router.replace('/user/keys')
-    }
+    routeAfterAuth(data.role)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('login.failed')
   } finally {
@@ -222,6 +320,19 @@ async function handleSubmit() {
             }}
           </Button>
 
+          <div v-if="googleLoginEnabled && mode === 'login'" class="space-y-3">
+            <div class="flex items-center gap-3">
+              <div class="h-px flex-1 bg-slate-200" />
+              <span class="text-xs text-slate-400">{{ t('login.or') }}</span>
+              <div class="h-px flex-1 bg-slate-200" />
+            </div>
+            <div ref="googleButton" class="flex min-h-11 justify-center" />
+            <div v-if="isGoogleSubmitting" class="flex justify-center text-xs text-slate-400">
+              <LoaderCircle class="mr-1.5 size-3.5 animate-spin" />
+              {{ t('login.signingIn') }}
+            </div>
+          </div>
+
           <!-- Server URL — collapsed by default, expand to configure -->
           <div class="space-y-2">
             <button
@@ -237,7 +348,7 @@ async function handleSubmit() {
                 v-model="baseUrl"
                 class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
                 :placeholder="t('settings.backendUrlPlaceholder')"
-                @change="detectSetupState"
+                @change="() => { detectSetupState(); loadGoogleSettings() }"
               />
               <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
             </div>

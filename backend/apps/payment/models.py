@@ -8,6 +8,14 @@ class PaymentSettings(models.Model):
     mbd_enabled = models.BooleanField(default=False)
     mbd_app_id = models.CharField(max_length=64, blank=True, default="")
     mbd_app_key = models.CharField(max_length=128, blank=True, default="")
+    lemonsqueezy_enabled = models.BooleanField(default=False)
+    lemonsqueezy_api_key = models.CharField(max_length=255, blank=True, default="")
+    lemonsqueezy_signing_secret = models.CharField(max_length=255, blank=True, default="")
+    lemonsqueezy_store_id = models.CharField(max_length=64, blank=True, default="")
+    lemonsqueezy_variant_id = models.CharField(max_length=64, blank=True, default="")
+    lemonsqueezy_test_mode = models.BooleanField(default=False)
+    google_login_enabled = models.BooleanField(default=False)
+    google_client_ids = models.TextField(blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

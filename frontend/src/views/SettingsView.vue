@@ -13,6 +13,7 @@ import {
   Trash2,
   Upload,
   Link,
+  LogIn,
   Eye,
   EyeOff,
   Save,
@@ -56,13 +57,16 @@ import {
   downloadBackup,
   getGatewaySettings,
   getPaymentSettings,
+  getLoginSettings,
   updateGatewaySettings,
   updatePaymentSettings,
+  updateLoginSettings,
   type BackupStatus,
   type BackupRecord,
   type BackupR2Settings,
   type GatewaySettings,
   type PaymentSettings,
+  type LoginSettings,
 } from '@/lib/settings-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -70,7 +74,7 @@ const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 
 // ── Tab state ─────────────────────────────────────────────────────────────────
-type SettingsTab = 'backup' | 'gateway' | 'payment'
+type SettingsTab = 'backup' | 'gateway' | 'payment' | 'login'
 
 const activeTab = ref<SettingsTab>('backup')
 
@@ -376,6 +380,8 @@ const paymentSettings = ref<PaymentSettings | null>(null)
 const paymentLoading = ref(false)
 const paymentSaving = ref(false)
 const showMbdKey = ref(false)
+const showLemonApiKey = ref(false)
+const showLemonSigningSecret = ref(false)
 
 async function fetchPaymentSettings() {
   paymentLoading.value = true
@@ -402,6 +408,36 @@ async function savePaymentSettings() {
   }
 }
 
+// Login settings state
+const loginSettings = ref<LoginSettings | null>(null)
+const loginLoading = ref(false)
+const loginSaving = ref(false)
+
+async function fetchLoginSettings() {
+  loginLoading.value = true
+  try {
+    loginSettings.value = await getLoginSettings(connection.value)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    loginLoading.value = false
+  }
+}
+
+async function saveLoginSettings() {
+  if (!loginSettings.value) return
+  loginSaving.value = true
+  feedback.value = null
+  try {
+    loginSettings.value = await updateLoginSettings(connection.value, loginSettings.value)
+    setFeedback('success', t('settings.loginSaved'))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    loginSaving.value = false
+  }
+}
+
 // Load gateway settings when tab is activated
 function onTabChange(tab: SettingsTab) {
   activeTab.value = tab
@@ -410,6 +446,9 @@ function onTabChange(tab: SettingsTab) {
   }
   if (tab === 'payment' && !paymentSettings.value) {
     fetchPaymentSettings()
+  }
+  if (tab === 'login' && !loginSettings.value) {
+    fetchLoginSettings()
   }
 }
 </script>
@@ -442,6 +481,16 @@ function onTabChange(tab: SettingsTab) {
       >
         <CreditCard class="inline size-3.5 mr-1.5" />
         {{ t('settings.paymentTitle') }}
+      </button>
+      <button
+        :class="[
+          'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
+          activeTab === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+        ]"
+        @click="onTabChange('login')"
+      >
+        <LogIn class="inline size-3.5 mr-1.5" />
+        {{ t('settings.loginTitle') }}
       </button>
     </div>
 
@@ -876,9 +925,120 @@ function onTabChange(tab: SettingsTab) {
           </CardContent>
         </Card>
 
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <CreditCard class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.lemonTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.lemonDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.lemonEnabled') }}</Label>
+              <Switch v-model:model-value="paymentSettings.lemonsqueezy_enabled" />
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <Label>{{ t('settings.lemonStoreId') }}</Label>
+                <Input
+                  v-model="paymentSettings.lemonsqueezy_store_id"
+                  class="font-mono text-xs"
+                  :placeholder="t('settings.lemonStoreIdPlaceholder')"
+                />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.lemonVariantId') }}</Label>
+                <Input
+                  v-model="paymentSettings.lemonsqueezy_variant_id"
+                  class="font-mono text-xs"
+                  :placeholder="t('settings.lemonVariantIdPlaceholder')"
+                />
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.lemonApiKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="paymentSettings.lemonsqueezy_api_key"
+                  :type="showLemonApiKey ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                  :placeholder="t('settings.lemonApiKeyPlaceholder')"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showLemonApiKey = !showLemonApiKey">
+                  <Eye v-if="!showLemonApiKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.lemonSigningSecret') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="paymentSettings.lemonsqueezy_signing_secret"
+                  :type="showLemonSigningSecret ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                  :placeholder="t('settings.lemonSigningSecretPlaceholder')"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showLemonSigningSecret = !showLemonSigningSecret">
+                  <Eye v-if="!showLemonSigningSecret" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.lemonWebhookHelp') }}</p>
+            </div>
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.lemonTestMode') }}</Label>
+              <Switch v-model:model-value="paymentSettings.lemonsqueezy_test_mode" />
+            </div>
+          </CardContent>
+        </Card>
+
         <div class="flex items-center gap-3">
           <Button :disabled="paymentSaving" @click="savePaymentSettings">
             <LoaderCircle v-if="paymentSaving" class="mr-2 size-4 animate-spin" />
+            <Save v-else class="mr-2 size-4" />
+            {{ t('common.saveChanges') }}
+          </Button>
+        </div>
+      </div>
+    </template>
+
+    <!-- Login settings tab -->
+    <template v-if="activeTab === 'login'">
+      <div v-if="loginLoading" class="py-20 text-center text-sm text-muted-foreground">
+        <LoaderCircle class="mr-2 inline size-5 animate-spin" />{{ t('common.loading') }}
+      </div>
+
+      <div v-else-if="loginSettings" class="space-y-5">
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <LogIn class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.googleLoginTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.googleLoginDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.googleLoginEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.google_login_enabled" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.googleClientIds') }}</Label>
+              <Input
+                v-model="loginSettings.google_client_ids"
+                class="font-mono text-xs"
+                :placeholder="t('settings.googleClientIdsPlaceholder')"
+              />
+              <p class="text-xs text-muted-foreground">{{ t('settings.googleClientIdsHelp') }}</p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <div class="flex items-center gap-3">
+          <Button :disabled="loginSaving" @click="saveLoginSettings">
+            <LoaderCircle v-if="loginSaving" class="mr-2 size-4 animate-spin" />
             <Save v-else class="mr-2 size-4" />
             {{ t('common.saveChanges') }}
           </Button>
