@@ -1,11 +1,10 @@
 """Shared authentication helpers, decorators, and serialization utilities."""
 
+import time
 from functools import wraps
 from pathlib import Path
 
 from django.conf import settings
-from ninja.errors import HttpError
-
 from gateway.api.schemas import ProviderRef
 from gateway.models import (
     ModelMapping,
@@ -15,6 +14,8 @@ from gateway.models import (
     VirtualModel,
     VirtualModelCandidate,
 )
+from ninja.errors import HttpError
+
 from apps.products.models import ModelPricing
 from apps.users.models import User
 
@@ -33,7 +34,7 @@ def _resolve_token(request):
     return None
 
 
-_fallback_store: dict[str, str] = {}
+_fallback_store: dict[str, tuple[str, float]] = {}
 
 _TOKEN_TTL = 7 * 24 * 3600  # 7 days
 
@@ -43,7 +44,19 @@ def _store_token(token: str, user_id: str) -> None:
 
     key = f"gateway:session:{token}"
     if not safe_set(key, str(user_id), ex=_TOKEN_TTL):
-        _fallback_store[token] = str(user_id)
+        _fallback_store[token] = (str(user_id), time.monotonic() + _TOKEN_TTL)
+
+
+def _get_fallback_user_id(token: str) -> str | None:
+    fallback = _fallback_store.get(token)
+    if not fallback:
+        return None
+
+    user_id, expires_at = fallback
+    if time.monotonic() >= expires_at:
+        _fallback_store.pop(token, None)
+        return None
+    return user_id
 
 
 def _get_user_from_store(token: str) -> User:
@@ -51,14 +64,15 @@ def _get_user_from_store(token: str) -> User:
 
     key = f"gateway:session:{token}"
     uid = safe_get(key)
-    if not uid and token in _fallback_store:
-        uid = _fallback_store[token]
+    if not uid:
+        uid = _get_fallback_user_id(token)
     if not uid:
         raise AuthError("令牌无效")
     try:
         user = User.objects.get(pk=uid)
     except User.DoesNotExist:
         safe_delete(key)
+        _fallback_store.pop(token, None)
         raise AuthError("令牌无效")
     if user.status != "active":
         raise AuthError("账号已被停用")

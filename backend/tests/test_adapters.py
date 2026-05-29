@@ -1,8 +1,8 @@
 """Unit tests for AnthropicAdapter – zero DB access, pure logic."""
+
 import json
 
 import pytest
-
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
 
@@ -88,7 +88,7 @@ class TestOpenAIToAnthropic:
                         {
                             "id": "call_1",
                             "type": "function",
-                            "function": {"name": "Glob", "arguments": "{\"pattern\":\"*.py\"}"},
+                            "function": {"name": "Glob", "arguments": '{"pattern":"*.py"}'},
                         }
                     ],
                 },
@@ -276,6 +276,7 @@ class TestFromOpenAI:
 class TestStreamFromOpenAI:
     async def _collect(self, lines, model="test-model", message_id="msg_test"):
         """Collect all SSE text chunks from stream_from_openai."""
+
         async def gen():
             for ln in lines:
                 yield ln
@@ -455,3 +456,4 @@ class TestOpenAIStreamChatToResponse:
         assert '"delta": "hello"' in joined
         assert '"input_tokens": 3' in joined
         assert '"output_tokens": 1' in joined
+        assert '"total_tokens": 4' in joined

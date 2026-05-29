@@ -104,7 +104,7 @@ MBD_WEBHOOK_TRUSTED_PROXY_IPS = [
     ip.strip()
     for ip in os.getenv(
         "MBD_WEBHOOK_TRUSTED_PROXY_IPS",
-        "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+        "127.0.0.1,::1",
     ).split(",")
     if ip.strip()
 ]

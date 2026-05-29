@@ -532,6 +532,10 @@ class OpenAIAdapter:
                 usage = {
                     "input_tokens": chat_usage.get("prompt_tokens", 0),
                     "output_tokens": chat_usage.get("completion_tokens", 0),
+                    "total_tokens": chat_usage.get(
+                        "total_tokens",
+                        chat_usage.get("prompt_tokens", 0) + chat_usage.get("completion_tokens", 0),
+                    ),
                 }
 
             for choice in data.get("choices") or []:
@@ -592,11 +596,11 @@ class OpenAIAdapter:
                             {
                                 "role": OpenAIAdapter._responses_role_to_chat_role(item.get("role", "user")),
                                 "content": OpenAIAdapter._responses_content_to_chat_content(
-                                content,
-                                text_only=item.get("role") in {"assistant", "developer", "system"},
-                            ),
-                        }
-                    )
+                                    content,
+                                    text_only=item.get("role") in {"assistant", "developer", "system"},
+                                ),
+                            }
+                        )
                     elif item.get("type") == "message":
                         role = item.get("role", "user")
                         messages.append(
@@ -697,5 +701,10 @@ class OpenAIAdapter:
             "usage": {
                 "input_tokens": chat_resp.get("usage", {}).get("prompt_tokens", 0),
                 "output_tokens": chat_resp.get("usage", {}).get("completion_tokens", 0),
+                "total_tokens": chat_resp.get("usage", {}).get(
+                    "total_tokens",
+                    chat_resp.get("usage", {}).get("prompt_tokens", 0)
+                    + chat_resp.get("usage", {}).get("completion_tokens", 0),
+                ),
             },
         }

@@ -45,6 +45,7 @@ def _client_ip(request) -> str:
     trusted_proxies = getattr(settings, "MBD_WEBHOOK_TRUSTED_PROXY_IPS", [])
     forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
     if forwarded_for and _ip_matches(remote_addr, trusted_proxies):
+        # Only honor proxy headers from explicitly trusted proxy hops.
         return forwarded_for.split(",", 1)[0].strip()
     return remote_addr
 
@@ -94,7 +95,9 @@ def _load_checkout_order(
 QR_EXPIRES_SECONDS = 60
 
 
-def _mobile_checkout_url(request, payway: str, *, refresh_nonce: str = "", checkout_path: str = "/api/mbd/checkout") -> str:
+def _mobile_checkout_url(
+    request, payway: str, *, refresh_nonce: str = "", checkout_path: str = "/api/mbd/checkout"
+) -> str:
     params = request.GET.copy()
     params["payway"] = payway
     params["mobile"] = "1"
