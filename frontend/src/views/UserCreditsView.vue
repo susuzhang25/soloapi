@@ -120,9 +120,10 @@ function scopeDetail(scope: string | null | undefined): string {
 }
 
 function validityLabel(days: number | null | undefined): string {
-  if (!days) return t('user.credits.noExpiry')
-  if (days === 1) return t('user.credits.dayPass')
-  return t('user.credits.daysUnit', { count: days })
+  const duration = days
+    ? t('user.credits.daysUnit', { count: days })
+    : t('user.credits.noExpiry')
+  return t('user.credits.validUntil', { duration })
 }
 
 function packageDescription(pkg: CreditPackage): string {

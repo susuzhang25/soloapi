@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { copyTextToClipboard } from '@/lib/clipboard'
 
 type Protocol = 'openai' | 'anthropic'
 
@@ -75,8 +76,8 @@ const anthropicBaseUrl = computed(() => apiBaseUrl.value)
 
 const codeLang = ref<'python' | 'nodejs'>('python')
 
-function copy(text: string, field: string) {
-  navigator.clipboard.writeText(text)
+async function copy(text: string, field: string) {
+  await copyTextToClipboard(text)
   copiedField.value = field
   setTimeout(() => { copiedField.value = null }, 1500)
 }

@@ -26,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { copyTextToClipboard } from '@/lib/clipboard'
 import { listMyKeys, createMyKey, deleteMyKey, type UserApiKey, type UserApiKeyCreated } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -96,8 +97,8 @@ async function handleDelete(keyId: string) {
   }
 }
 
-function copyToClipboard(text: string, keyId?: string) {
-  navigator.clipboard.writeText(text)
+async function copyToClipboard(text: string, keyId?: string) {
+  await copyTextToClipboard(text)
   if (keyId) {
     copiedKeyId.value = keyId
     setTimeout(() => { copiedKeyId.value = null }, 2000)
