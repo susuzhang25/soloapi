@@ -3,6 +3,7 @@ import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
   CheckCircle2,
+  CloudUpload,
   CreditCard,
   Database,
   Download,
@@ -45,6 +46,8 @@ import {
   getBackupStatus,
   createBackupNow,
   setBackupFrequency,
+  updateBackupR2Settings,
+  testBackupR2Settings,
   listBackups,
   deleteBackup,
   restoreBackup,
@@ -57,6 +60,7 @@ import {
   updatePaymentSettings,
   type BackupStatus,
   type BackupRecord,
+  type BackupR2Settings,
   type GatewaySettings,
   type PaymentSettings,
 } from '@/lib/settings-api'
@@ -77,6 +81,10 @@ const isLoading = ref(false)
 const isBackingUp = ref(false)
 const isUploading = ref(false)
 const isDownloadingCurrent = ref(false)
+const r2Settings = ref<BackupR2Settings | null>(null)
+const r2Saving = ref(false)
+const r2Testing = ref(false)
+const showR2Secret = ref(false)
 const restoringFilename = ref<string | null>(null)
 const downloadingFilename = ref<string | null>(null)
 const uploadInput = ref<HTMLInputElement | null>(null)
@@ -109,6 +117,7 @@ async function fetchAll() {
       listBackups(connection.value),
     ])
     status.value = s
+    r2Settings.value = s.r2
     backups.value = b
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -122,7 +131,9 @@ async function handleBackupNow() {
   feedback.value = null
   try {
     const result = await createBackupNow(connection.value)
-    setFeedback('success', t('settings.backupSuccess', { file: result.filename }))
+    const remote = result.remote_uploaded ? ` (${t('settings.r2Uploaded')}: ${result.remote_key})` : ''
+    const remoteError = result.remote_error ? ` (${t('settings.r2UploadFailed')}: ${result.remote_error})` : ''
+    setFeedback('success', `${t('settings.backupSuccess', { file: result.filename })}${remote}${remoteError}`)
     await fetchAll()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -316,6 +327,50 @@ async function saveGwSettings() {
   }
 }
 
+async function saveR2Settings() {
+  if (!r2Settings.value) return
+  r2Saving.value = true
+  feedback.value = null
+  try {
+    r2Settings.value = await updateBackupR2Settings(connection.value, r2Payload())
+    setFeedback('success', t('settings.r2Saved'))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    r2Saving.value = false
+  }
+}
+
+async function testR2Settings() {
+  if (!r2Settings.value) return
+  r2Testing.value = true
+  feedback.value = null
+  try {
+    await updateBackupR2Settings(connection.value, r2Payload())
+    const result = await testBackupR2Settings(connection.value)
+    setFeedback('success', t('settings.r2TestOk', { key: result.key }))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    r2Testing.value = false
+  }
+}
+
+function r2Payload(): Partial<BackupR2Settings> {
+  if (!r2Settings.value) return {}
+  return {
+    enabled: r2Settings.value.enabled,
+    account_id: r2Settings.value.account_id,
+    bucket: r2Settings.value.bucket,
+    access_key_id: r2Settings.value.access_key_id,
+    secret_access_key: r2Settings.value.secret_access_key,
+    endpoint_url: r2Settings.value.endpoint_url,
+    prefix: r2Settings.value.prefix,
+  }
+}
+
 // ── Payment settings state ───────────────────────────────────────────────────
 const paymentSettings = ref<PaymentSettings | null>(null)
 const paymentLoading = ref(false)
@@ -485,6 +540,84 @@ function onTabChange(tab: SettingsTab) {
             <Button variant="outline" :disabled="isDownloadingCurrent" @click="handleDownloadCurrent"><LoaderCircle v-if="isDownloadingCurrent" class="mr-2 size-4 animate-spin" /><Download v-else class="mr-2 size-4" />{{ t('settings.downloadDatabase') }}</Button>
             <Button variant="outline" :disabled="isUploading" @click="uploadInput?.click()"><LoaderCircle v-if="isUploading" class="mr-2 size-4 animate-spin" /><Upload v-else class="mr-2 size-4" />{{ t('settings.uploadDatabase') }}</Button>
             <input ref="uploadInput" class="hidden" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream" @change="handleUploadChange" />
+          </div>
+        </CardContent>
+      </Card>
+
+      <!-- Cloudflare R2 settings -->
+      <Card v-if="r2Settings" class="border-border/60 shadow-sm">
+        <CardHeader>
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <CloudUpload class="size-4 text-muted-foreground" />
+                <CardTitle class="text-base font-medium">{{ t('settings.r2Title') }}</CardTitle>
+              </div>
+              <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.r2Description') }}</p>
+            </div>
+            <Badge :variant="r2Settings.enabled ? 'default' : 'secondary'">
+              {{ r2Settings.enabled ? t('settings.r2Enabled') : t('settings.r2Disabled') }}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent class="space-y-4">
+          <div class="flex items-center justify-between">
+            <Label>{{ t('settings.r2Enabled') }}</Label>
+            <Switch v-model:model-value="r2Settings.enabled" />
+          </div>
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="space-y-2">
+              <Label>{{ t('settings.r2AccountId') }}</Label>
+              <Input v-model="r2Settings.account_id" class="font-mono text-xs" placeholder="Cloudflare Account ID" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.r2Bucket') }}</Label>
+              <Input v-model="r2Settings.bucket" class="font-mono text-xs" placeholder="soloapi-backups" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.r2AccessKeyId') }}</Label>
+              <Input v-model="r2Settings.access_key_id" class="font-mono text-xs" placeholder="Access Key ID" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.r2SecretAccessKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="r2Settings.secret_access_key"
+                  :type="showR2Secret ? 'text' : 'password'"
+                  class="font-mono text-xs"
+                  placeholder="Secret Access Key"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showR2Secret = !showR2Secret">
+                  <Eye v-if="!showR2Secret" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.r2Endpoint') }}</Label>
+              <Input v-model="r2Settings.endpoint_url" class="font-mono text-xs" placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.r2Prefix') }}</Label>
+              <Input v-model="r2Settings.prefix" class="font-mono text-xs" placeholder="soloapi-backups" />
+            </div>
+          </div>
+          <div class="grid gap-2 rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground md:grid-cols-2">
+            <div>{{ t('settings.r2LastUpload') }}: <span class="font-mono">{{ r2Settings.last_upload_key || '-' }}</span></div>
+            <div>{{ t('settings.r2LastUploadAt') }}: {{ formatTime(r2Settings.last_upload_at) }}</div>
+            <div v-if="r2Settings.last_error" class="md:col-span-2 text-rose-600">{{ t('settings.r2LastError') }}: {{ r2Settings.last_error }}</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button :disabled="r2Saving" @click="saveR2Settings">
+              <LoaderCircle v-if="r2Saving" class="mr-2 size-4 animate-spin" />
+              <Save v-else class="mr-2 size-4" />
+              {{ t('common.saveChanges') }}
+            </Button>
+            <Button variant="outline" :disabled="r2Testing" @click="testR2Settings">
+              <LoaderCircle v-if="r2Testing" class="mr-2 size-4 animate-spin" />
+              <CloudUpload v-else class="mr-2 size-4" />
+              {{ t('settings.r2Test') }}
+            </Button>
           </div>
         </CardContent>
       </Card>

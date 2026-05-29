@@ -3,6 +3,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const devPort = Number(process.env.VITE_DEV_PORT || 5173)
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
@@ -12,7 +14,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: devPort,
     // All backend paths are proxied to the FastAPI dev server.
     // The frontend itself is served by Vite on :5173.
     proxy: {

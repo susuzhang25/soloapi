@@ -191,7 +191,7 @@ start_proc() {
 }
 
 stop_container_services() {
-  for name in soloapi-staging soloapi-staging-worker soloapi-staging-probe; do
+  for name in soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup; do
     local pid_file="$RUN_DIR/$name.pid"
     if [ -f "$pid_file" ]; then
       local pid
@@ -211,10 +211,11 @@ start_container_services() {
   start_proc soloapi-staging "$UV_BIN" run uvicorn soloapi.asgi:application --host 0.0.0.0 --port "$APP_PORT" --workers 2
   start_proc soloapi-staging-worker "$UV_BIN" run python manage.py run_redis_tasks --continuous
   start_proc soloapi-staging-probe "$UV_BIN" run python manage.py probe_providers --interval 60
+  start_proc soloapi-staging-backup "$UV_BIN" run python manage.py run_auto_backups --continuous --interval 300
 }
 
 container_service_status() {
-  for name in soloapi-staging soloapi-staging-worker soloapi-staging-probe; do
+  for name in soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup; do
     local pid_file="$RUN_DIR/$name.pid"
     if [ -f "$pid_file" ]; then
       local pid
@@ -288,18 +289,36 @@ RestartSec=3
 WantedBy=multi-user.target
 SVC
 
+  as_root tee /etc/systemd/system/soloapi-staging-backup.service > /dev/null <<SVC
+[Unit]
+Description=SoloAPI Staging Auto Backup Scheduler
+After=network.target soloapi-staging.service
+
+[Service]
+User=$APP_USER
+Group=$APP_GROUP
+WorkingDirectory=$DEPLOY_DIR/backend
+EnvironmentFile=$DEPLOY_DIR/.env
+ExecStart=$UV_BIN run python manage.py run_auto_backups --continuous --interval 300
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+SVC
+
   echo "12. Restart systemd services"
   as_root systemctl daemon-reload
-  as_root systemctl enable soloapi-staging soloapi-staging-worker soloapi-staging-probe
-  as_root systemctl stop soloapi-staging soloapi-staging-worker soloapi-staging-probe || true
+  as_root systemctl enable soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup
+  as_root systemctl stop soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup || true
   as_root systemctl kill soloapi-staging --kill-who=all --signal=SIGKILL || true
-  as_root systemctl reset-failed soloapi-staging soloapi-staging-worker soloapi-staging-probe || true
+  as_root systemctl reset-failed soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup || true
 
   if command -v fuser >/dev/null 2>&1; then
     fuser -k "$APP_PORT/tcp" || true
   fi
 
-  as_root systemctl start soloapi-staging soloapi-staging-worker soloapi-staging-probe
+  as_root systemctl start soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup
 else
   echo "11. Runtime is container/no-systemd; using pid files under $RUN_DIR"
   echo "12. Restart container processes"
@@ -320,7 +339,7 @@ done
 if [ "$HEALTH_OK" = false ]; then
   echo "ERROR: health check failed"
   if systemd_available; then
-    as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe --no-pager || true
+    as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup --no-pager || true
     journalctl -u soloapi-staging -n 100 --no-pager || true
   else
     container_service_status || true
@@ -333,7 +352,7 @@ if [ "$HEALTH_OK" = false ]; then
     cd "$DEPLOY_DIR/backend"
     "$UV_BIN" run python manage.py migrate
     if systemd_available; then
-      as_root systemctl restart soloapi-staging soloapi-staging-worker soloapi-staging-probe
+      as_root systemctl restart soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup
     else
       start_container_services
     fi
@@ -343,7 +362,7 @@ fi
 
 echo "14. Service status"
 if systemd_available; then
-  as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe --no-pager
+  as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup --no-pager
 else
   container_service_status
 fi

@@ -234,6 +234,38 @@ def test_admin_gateway_settings_split_payment_fields_to_payment_domain(admin_tok
 
 
 @pytest.mark.django_db(transaction=True)
+def test_admin_backup_r2_settings_are_persisted_and_masked(admin_token):
+    client = Client(HTTP_AUTHORIZATION=f"Bearer {admin_token}")
+
+    response = client.put(
+        "/api/admin/backup/r2",
+        data=json.dumps(
+            {
+                "enabled": True,
+                "account_id": "account123",
+                "bucket": "soloapi-backups",
+                "access_key_id": "access123",
+                "secret_access_key": "super-secret",
+                "prefix": "soloapi",
+            }
+        ),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    gateway_settings = GatewaySettings.load()
+    assert gateway_settings.backup_r2_enabled is True
+    assert gateway_settings.backup_r2_bucket == "soloapi-backups"
+    assert gateway_settings.backup_r2_secret_access_key == "super-secret"
+    assert body["secret_access_key"] == "****cret"
+
+    status_response = client.get("/api/admin/backup/status")
+    assert status_response.status_code == 200
+    assert status_response.json()["r2"]["secret_access_key"] == "****cret"
+
+
+@pytest.mark.django_db(transaction=True)
 def test_admin_request_logs_filter_by_model_and_user(admin_token):
     user = User.objects.create_user(username="log-user", password="pw1234")
     api_key = ApiKey.objects.create(

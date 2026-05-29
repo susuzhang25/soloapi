@@ -108,6 +108,7 @@ services:
       - |
         set -e
         export PATH="/app/.venv/bin:$$PATH"
+        python manage.py run_auto_backups --continuous --interval $${BACKUP_CHECK_INTERVAL:-300} &
         exec python manage.py run_redis_tasks --continuous
     networks:
       - soloapi

@@ -4,9 +4,24 @@ export type { AdminConnectionConfig }
 
 export interface BackupStatus {
   running: boolean
+  auto_enabled: boolean
   frequency: string
   last_backup_at: number | null
   next_backup_at: number | null
+  r2: BackupR2Settings | null
+}
+
+export interface BackupR2Settings {
+  enabled: boolean
+  account_id: string
+  bucket: string
+  access_key_id: string
+  secret_access_key: string
+  endpoint_url: string
+  prefix: string
+  last_upload_key: string
+  last_upload_at: number | null
+  last_error: string
 }
 
 export interface BackupRecord {
@@ -20,6 +35,9 @@ export interface BackupCreated {
   size_bytes: number
   created_at: number
   reason: string
+  remote_uploaded: boolean
+  remote_key: string | null
+  remote_error: string | null
 }
 
 export interface BackupRestoreResult {
@@ -126,6 +144,27 @@ export interface GatewaySettings {
   request_trace_enabled: boolean
   log_request_body: boolean
   updated_at: string
+}
+
+export async function updateBackupR2Settings(
+  config: AdminConnectionConfig,
+  data: Partial<BackupR2Settings>,
+): Promise<BackupR2Settings> {
+  try {
+    const r = await apiClient(config).put<BackupR2Settings>('/admin/backup/r2', data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function testBackupR2Settings(
+  config: AdminConnectionConfig,
+): Promise<{ success: boolean; message: string; key: string }> {
+  try {
+    const r = await apiClient(config, { timeout: 120_000 }).post<{ success: boolean; message: string; key: string }>(
+      '/admin/backup/r2/test',
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
 }
 
 export async function getGatewaySettings(config: AdminConnectionConfig): Promise<GatewaySettings> {

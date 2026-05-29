@@ -475,11 +475,42 @@ class SyncResult(Schema):
 # ── Backup ───────────────────────────────────────────────────────────────────
 
 
+class BackupR2SettingsIn(Schema):
+    enabled: bool | None = None
+    account_id: str | None = None
+    bucket: str | None = None
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+    endpoint_url: str | None = None
+    prefix: str | None = None
+
+
+class BackupR2SettingsOut(Schema):
+    enabled: bool = False
+    account_id: str = ""
+    bucket: str = ""
+    access_key_id: str = ""
+    secret_access_key: str = ""
+    endpoint_url: str = ""
+    prefix: str = "soloapi-backups"
+    last_upload_key: str = ""
+    last_upload_at: int | None = None
+    last_error: str = ""
+
+
+class BackupR2TestOut(Schema):
+    success: bool
+    message: str
+    key: str = ""
+
+
 class BackupStatusOut(Schema):
     running: bool = False
+    auto_enabled: bool = True
     frequency: str = "weekly"
     last_backup_at: int | None = None
     next_backup_at: int | None = None
+    r2: BackupR2SettingsOut | None = None
 
 
 class BackupRecordOut(Schema):
@@ -493,6 +524,9 @@ class BackupCreatedOut(Schema):
     size_bytes: int
     created_at: int
     reason: str = ""
+    remote_uploaded: bool = False
+    remote_key: str | None = None
+    remote_error: str | None = None
 
 
 class BackupRestoreOut(Schema):

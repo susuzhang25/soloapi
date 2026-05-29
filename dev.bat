@@ -8,6 +8,7 @@ set PYTHONUTF8=1
 set "ROOT=%~dp0"
 set "BACKEND=%ROOT%backend"
 set "FRONTEND=%ROOT%frontend"
+set "FRONTEND_PORT=15173"
 set "VENV=%BACKEND%\.venv\Scripts"
 set "PYTHON=%VENV%\python.exe"
 set "UVICORN=%VENV%\uvicorn.exe"
@@ -91,6 +92,17 @@ if not exist "%TAB_DIR%" mkdir "%TAB_DIR%" >nul 2>&1
     echo "%PYTHON%" manage.py expire_orders --interval 60
 )
 
+> "%TAB_DIR%\backup.cmd" (
+    echo @echo off
+    echo chcp 65001 ^>nul 2^>^&1
+    echo set PYTHONIOENCODING=utf-8
+    echo set PYTHONUTF8=1
+    echo cd /d "%BACKEND%"
+    echo echo  === SoloAPI Auto Backup ===
+    echo echo.
+    echo "%PYTHON%" manage.py run_auto_backups --continuous --interval 300
+)
+
 > "%TAB_DIR%\backend.cmd" (
     echo @echo off
     echo chcp 65001 ^>nul 2^>^&1
@@ -106,28 +118,31 @@ if not exist "%TAB_DIR%" mkdir "%TAB_DIR%" >nul 2>&1
 > "%TAB_DIR%\frontend.cmd" (
     echo @echo off
     echo chcp 65001 ^>nul 2^>^&1
+    echo set VITE_DEV_PORT=%FRONTEND_PORT%
     echo cd /d "%FRONTEND%"
     echo echo  === SoloAPI Frontend ===
-    echo echo  http://localhost:5173
+    echo echo  http://localhost:%FRONTEND_PORT%
     echo echo.
-    echo npx vite --host 0.0.0.0 --port 5173
+    echo npx vite --host 0.0.0.0 --port %FRONTEND_PORT%
 )
 
-set "LAUNCH_MODE=one Windows Terminal window with five tabs"
+set "LAUNCH_MODE=one Windows Terminal window with six tabs"
 where wt >nul 2>&1
 if not errorlevel 1 (
     start "SoloAPI Dev" wt ^
         new-tab --title "Worker" cmd.exe /k call "%TAB_DIR%\worker.cmd" ^
         ; new-tab --title "Probe" cmd.exe /k call "%TAB_DIR%\probe.cmd" ^
         ; new-tab --title "Expire" cmd.exe /k call "%TAB_DIR%\expire.cmd" ^
+        ; new-tab --title "Backup" cmd.exe /k call "%TAB_DIR%\backup.cmd" ^
         ; new-tab --title "Backend" cmd.exe /k call "%TAB_DIR%\backend.cmd" ^
         ; new-tab --title "Frontend" cmd.exe /k call "%TAB_DIR%\frontend.cmd"
 ) else (
-    set "LAUNCH_MODE=five cmd windows"
+    set "LAUNCH_MODE=six cmd windows"
     echo  [WARN] Windows Terminal wt.exe not found. Falling back to cmd windows.
     start "SoloAPI Worker (tasks)" cmd /k call "%TAB_DIR%\worker.cmd"
     start "SoloAPI Probe (health)" cmd /k call "%TAB_DIR%\probe.cmd"
     start "SoloAPI Order Expire" cmd /k call "%TAB_DIR%\expire.cmd"
+    start "SoloAPI Auto Backup" cmd /k call "%TAB_DIR%\backup.cmd"
     start "SoloAPI Backend (8000)" cmd /k call "%TAB_DIR%\backend.cmd"
     start "SoloAPI Frontend (5173)" cmd /k call "%TAB_DIR%\frontend.cmd"
 )
@@ -135,8 +150,9 @@ if not errorlevel 1 (
 echo  Worker   : task-worker (requires Redis when TASK_BACKEND uses django_tasks_redis)
 echo  Probe    : health check every 60s
 echo  Expire   : order cleanup every 60s
+echo  Backup   : auto backup scheduler every 300s
 echo  Backend  : http://localhost:8000
-echo  Frontend : http://localhost:5173
+echo  Frontend : http://localhost:%FRONTEND_PORT%
 echo.
 echo  Opened: !LAUNCH_MODE!. Close it to stop.
 echo.

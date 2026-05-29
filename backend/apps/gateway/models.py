@@ -876,6 +876,27 @@ class GatewaySettings(models.Model):
     mbd_app_id = models.CharField(max_length=64, blank=True, default="", verbose_name="面包多 App ID")
     mbd_app_key = models.CharField(max_length=128, blank=True, default="", verbose_name="面包多 App Key")
 
+    backup_auto_enabled = models.BooleanField(default=True, verbose_name="启用自动备份")
+    backup_frequency = models.CharField(
+        max_length=20,
+        default="weekly",
+        choices=[("daily", "每天"), ("weekly", "每周"), ("monthly", "每月")],
+        verbose_name="备份频率",
+    )
+    backup_last_run_at = models.DateTimeField(null=True, blank=True, verbose_name="上次自动备份时间")
+    backup_r2_enabled = models.BooleanField(default=False, verbose_name="启用 Cloudflare R2 备份上传")
+    backup_r2_account_id = models.CharField(max_length=64, blank=True, default="", verbose_name="Cloudflare Account ID")
+    backup_r2_bucket = models.CharField(max_length=255, blank=True, default="", verbose_name="Cloudflare R2 Bucket")
+    backup_r2_access_key_id = models.CharField(max_length=128, blank=True, default="", verbose_name="R2 Access Key ID")
+    backup_r2_secret_access_key = models.TextField(blank=True, default="", verbose_name="R2 Secret Access Key")
+    backup_r2_endpoint_url = models.URLField(max_length=500, blank=True, default="", verbose_name="R2 Endpoint URL")
+    backup_r2_prefix = models.CharField(
+        max_length=255, blank=True, default="soloapi-backups", verbose_name="R2 对象前缀"
+    )
+    backup_r2_last_upload_key = models.CharField(max_length=512, blank=True, default="", verbose_name="上次 R2 对象")
+    backup_r2_last_upload_at = models.DateTimeField(null=True, blank=True, verbose_name="上次 R2 上传时间")
+    backup_r2_last_error = models.TextField(blank=True, default="", verbose_name="上次 R2 上传错误")
+
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
     class Meta:
