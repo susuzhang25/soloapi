@@ -3,7 +3,7 @@ services:
     image: postgres:16-alpine
     container_name: soloapi-postgres
     ports:
-      - "${PG_PORT:-25432}:5432"
+      - "127.0.0.1:${PG_PORT:-25432}:5432"
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-soloapi}
       - POSTGRES_USER=${POSTGRES_USER:-soloapi}
@@ -28,7 +28,7 @@ services:
     image: redis:7-alpine
     container_name: soloapi-redis
     ports:
-      - "${REDIS_PORT:-26379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-26379}:6379"
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
     volumes:
       - soloapi-redis-data:/data
@@ -47,7 +47,7 @@ services:
         max-file: "3"
 
   backend:
-    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:-latest}
+    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
     container_name: soloapi-web
     ports:
       - "${APP_PORT:-20040}:8000"
@@ -61,34 +61,12 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-soloapi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-soloapi}
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - TASK_BACKEND=django_tasks_redis.RedisTaskBackend
-      - DJANGO_SUPERUSER_USERNAME=${DJANGO_SUPERUSER_USERNAME:-admin}
-      - DJANGO_SUPERUSER_EMAIL=${DJANGO_SUPERUSER_EMAIL:-admin@example.com}
-      - DJANGO_SUPERUSER_PASSWORD=${DJANGO_SUPERUSER_PASSWORD:?DJANGO_SUPERUSER_PASSWORD is required}
     command:
       - /bin/sh
       - -c
       - |
         set -e
         export PATH="/app/.venv/bin:$$PATH"
-        python manage.py migrate --run-syncdb
-        python manage.py shell -c "
-        import os
-        from django.contrib.auth import get_user_model
-        U = get_user_model()
-        username = os.getenv('DJANGO_SUPERUSER_USERNAME', 'admin')
-        email = os.getenv('DJANGO_SUPERUSER_EMAIL', 'admin@example.com')
-        password = os.getenv('DJANGO_SUPERUSER_PASSWORD')
-        user = U.objects.filter(username=username).first()
-        if user:
-            changed = (not user.is_superuser) or (not user.is_staff) or (getattr(user, 'role', None) != 'admin')
-            user.is_superuser = True
-            user.is_staff = True
-            user.role = 'admin'
-            if changed:
-                user.save(update_fields=['is_superuser', 'is_staff', 'role'])
-        else:
-            U.objects.create_superuser(username=username, email=email, password=password, role='admin')
-        "
         exec uvicorn soloapi.asgi:application --host 0.0.0.0 --port 8000 --workers $${WEB_CONCURRENCY:-2}
     networks:
       - soloapi
@@ -98,6 +76,7 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    stop_grace_period: 30s
     logging:
       driver: "json-file"
       options:
@@ -111,7 +90,7 @@ services:
       start_period: 40s
 
   worker:
-    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:-latest}
+    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
     container_name: soloapi-worker
     volumes:
       - soloapi-app-data:/app/data
@@ -138,6 +117,107 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    stop_grace_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "python manage.py check >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  migrate:
+    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    container_name: soloapi-migrate
+    profiles:
+      - ops
+    volumes:
+      - soloapi-app-data:/app/data
+    env_file:
+      - ./.env
+    environment:
+      - DEBUG=false
+      - DJANGO_SETTINGS_MODULE=soloapi.settings
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-soloapi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-soloapi}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - TASK_BACKEND=django_tasks_redis.RedisTaskBackend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        export PATH="/app/.venv/bin:$$PATH"
+        python manage.py migrate --run-syncdb
+    networks:
+      - soloapi
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  init-admin:
+    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    container_name: soloapi-init-admin
+    profiles:
+      - ops
+    volumes:
+      - soloapi-app-data:/app/data
+    env_file:
+      - ./.env
+    environment:
+      - DEBUG=false
+      - DJANGO_SETTINGS_MODULE=soloapi.settings
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-soloapi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-soloapi}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - TASK_BACKEND=django_tasks_redis.RedisTaskBackend
+      - DJANGO_SUPERUSER_USERNAME=${DJANGO_SUPERUSER_USERNAME:-admin}
+      - DJANGO_SUPERUSER_EMAIL=${DJANGO_SUPERUSER_EMAIL:-admin@example.com}
+      - DJANGO_SUPERUSER_PASSWORD=${DJANGO_SUPERUSER_PASSWORD:?DJANGO_SUPERUSER_PASSWORD is required}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        export PATH="/app/.venv/bin:$$PATH"
+        python manage.py shell -c "
+        import os
+        from django.contrib.auth import get_user_model
+        U = get_user_model()
+        username = os.getenv('DJANGO_SUPERUSER_USERNAME', 'admin')
+        email = os.getenv('DJANGO_SUPERUSER_EMAIL', 'admin@example.com')
+        password = os.getenv('DJANGO_SUPERUSER_PASSWORD')
+        user = U.objects.filter(username=username).first()
+        if user:
+            changed = (not user.is_superuser) or (not user.is_staff) or (getattr(user, 'role', None) != 'admin')
+            user.is_superuser = True
+            user.is_staff = True
+            user.role = 'admin'
+            if changed:
+                user.save(update_fields=['is_superuser', 'is_staff', 'role'])
+        else:
+            U.objects.create_superuser(username=username, email=email, password=password, role='admin')
+        "
+    networks:
+      - soloapi
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
     logging:
       driver: "json-file"
       options:
