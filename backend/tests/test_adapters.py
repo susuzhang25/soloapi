@@ -457,3 +457,156 @@ class TestOpenAIStreamChatToResponse:
         assert '"input_tokens": 3' in joined
         assert '"output_tokens": 1' in joined
         assert '"total_tokens": 4' in joined
+
+    @pytest.mark.asyncio
+    async def test_chat_tool_calls_stream_as_response_function_calls(self):
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"functions.Shell","arguments":"{\\"arguments\\":"}}]},"finish_reason":null}]}',
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"uname -a\\"}"}}]},"finish_reason":null}]}',
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}',
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+
+        assert "response.output_item.added" in joined
+        assert '"type": "function_call"' in joined
+        assert '"call_id": "call_1"' in joined
+        assert '"name": "exec_command"' in joined
+        function_items = []
+        for event in events:
+            for line in event.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                payload = json.loads(line[6:])
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "function_call":
+                    function_items.append(item)
+        assert json.loads(function_items[0]["arguments"]) == {"cmd": "uname -a"}
+
+    @pytest.mark.asyncio
+    async def test_text_tool_call_template_streams_as_response_function_call(self):
+        tool_template = (
+            "<|tool_calls_section_begin|>"
+            "<|tool_call_begin|> functions.shell:0 "
+            '<|tool_call_argument_begin|>{"command":"uname -a","description":"Get OS info"}'
+            "<|tool_call_end|>"
+            "<|tool_calls_section_end|>"
+        )
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            f"data: {json.dumps({'id': 'chatcmpl_1', 'object': 'chat.completion.chunk', 'model': 'kimi-k2.5', 'choices': [{'index': 0, 'delta': {'content': tool_template}, 'finish_reason': None}]})}",
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+
+        assert "<|tool_calls_section_begin|>" not in joined
+        assert '"type": "function_call"' in joined
+        assert '"name": "exec_command"' in joined
+        function_items = []
+        for event in events:
+            for line in event.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                payload = json.loads(line[6:])
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "function_call":
+                    function_items.append(item)
+        assert json.loads(function_items[0]["arguments"]) == {"cmd": "uname -a"}
+
+    @pytest.mark.asyncio
+    async def test_call_section_tool_name_streams_as_exec_command(self):
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"call_section_0","arguments":"{\\"command\\":\\"id\\"}"}}]},"finish_reason":null}]}',
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        function_items = []
+        for event in events:
+            for line in event.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                payload = json.loads(line[6:])
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "function_call":
+                    function_items.append(item)
+
+        assert function_items[0]["name"] == "exec_command"
+        assert json.loads(function_items[0]["arguments"]) == {"cmd": "id"}
+
+    @pytest.mark.asyncio
+    async def test_equals_function_template_splits_shell_commands(self):
+        tool_template = (
+            "I will check it.\n"
+            "<function=bash>"
+            "<parameter=command>uname -a</parameter>"
+            "<parameter=command>free -h</parameter>"
+            "</function>"
+        )
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            f"data: {json.dumps({'id': 'chatcmpl_1', 'object': 'chat.completion.chunk', 'model': 'kimi-k2.5', 'choices': [{'index': 0, 'delta': {'content': tool_template}, 'finish_reason': None}]})}",
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+        function_items = []
+        for event in events:
+            for line in event.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                payload = json.loads(line[6:])
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "function_call":
+                    function_items.append(item)
+        unique_items = list({item["call_id"]: item for item in function_items}.values())
+
+        assert "<function=bash>" not in joined
+        assert [item["name"] for item in unique_items] == ["exec_command", "exec_command"]
+        assert [json.loads(item["arguments"]) for item in unique_items] == [
+            {"cmd": "uname -a"},
+            {"cmd": "free -h"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_invoke_tool_template_streams_as_response_function_call(self):
+        tool_template = (
+            "<antThinking>need a command</antThinking>"
+            "<function_calls>"
+            '<invoke name="functions.Shell">'
+            '<parameter name="command">uname -a</parameter>'
+            "</invoke>"
+            "</function_calls>"
+        )
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            f"data: {json.dumps({'id': 'chatcmpl_1', 'object': 'chat.completion.chunk', 'model': 'kimi-k2.5', 'choices': [{'index': 0, 'delta': {'content': tool_template}, 'finish_reason': None}]})}",
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"kimi-k2.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+
+        assert "<function_calls>" not in joined
+        assert "<antThinking>" not in joined
+        assert '"type": "function_call"' in joined
+        assert '"name": "exec_command"' in joined
+        function_items = []
+        for event in events:
+            for line in event.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                payload = json.loads(line[6:])
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "function_call":
+                    function_items.append(item)
+        assert json.loads(function_items[0]["arguments"]) == {"cmd": "uname -a"}

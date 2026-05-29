@@ -7,12 +7,38 @@ from typing import Any
 
 
 class OpenAIAdapter:
+    _TEXT_TOOL_NAME_ALIASES = {
+        "bash": "exec_command",
+        "default_shell": "exec_command",
+        "shell": "exec_command",
+        "functions.bash": "exec_command",
+        "functions.default_shell": "exec_command",
+        "functions.shell": "exec_command",
+        "functions.system": "exec_command",
+        "system": "exec_command",
+    }
     _XML_TOOL_RE = re.compile(
         r"<tool>\s*(?P<name>[^<]+?)\s*</tool>(?P<body>.*?)(?=(?:<tool>|$))",
         re.DOTALL,
     )
     _XML_PARAM_RE = re.compile(
         r"<parameter>\s*(?P<name>[^<]+?)\s*</parameter>\s*<value>\s*(?P<value>.*?)\s*</value>",
+        re.DOTALL,
+    )
+    _INVOKE_TOOL_RE = re.compile(
+        r"<invoke\s+name=[\"'](?P<name>[^\"']+)[\"']\s*>(?P<body>.*?)</invoke>",
+        re.DOTALL,
+    )
+    _INVOKE_PARAM_RE = re.compile(
+        r"<parameter\s+name=[\"'](?P<name>[^\"']+)[\"']\s*>(?P<value>.*?)</parameter>",
+        re.DOTALL,
+    )
+    _EQUALS_TOOL_RE = re.compile(
+        r"<function=(?P<name>[^>\s]+)\s*>(?P<body>.*?)</function>",
+        re.DOTALL,
+    )
+    _EQUALS_PARAM_RE = re.compile(
+        r"<parameter=(?P<name>[^>\s]+)\s*>(?P<value>.*?)</parameter>",
         re.DOTALL,
     )
     _SECTION_TOOL_RE = re.compile(
@@ -36,6 +62,63 @@ class OpenAIAdapter:
         if isinstance(value, str):
             return value
         return json.dumps(value if value is not None else {}, ensure_ascii=False)
+
+    @staticmethod
+    def _normalize_text_tool_name(raw_name: str, fallback: str) -> str:
+        name = (raw_name or "").strip()
+        if ":" in name:
+            name = name.rsplit(":", 1)[0]
+        if "." in name and not name.startswith("functions."):
+            name = name.split(".")[-1]
+        alias = OpenAIAdapter._TEXT_TOOL_NAME_ALIASES.get(name.lower())
+        if alias:
+            return alias
+        if re.fullmatch(r"call_section_\d+", name.lower()):
+            return "exec_command"
+        return name or fallback
+
+    @staticmethod
+    def _normalize_text_tool_arguments(name: str, args: Any) -> Any:
+        if name != "exec_command" or not isinstance(args, dict):
+            return args
+        normalized = dict(args)
+        if "cmd" not in normalized and "command" in normalized:
+            normalized["cmd"] = normalized.pop("command")
+        if "cmd" not in normalized and "arguments" in normalized:
+            normalized["cmd"] = normalized.pop("arguments")
+        normalized.pop("description", None)
+        return normalized
+
+    @staticmethod
+    def _normalize_tool_call(tool_call: dict, index: int = 0) -> dict:
+        fn = tool_call.get("function") or {}
+        name = OpenAIAdapter._normalize_text_tool_name(fn.get("name", ""), f"tool_{index}")
+        args = OpenAIAdapter._normalize_text_tool_arguments(
+            name,
+            OpenAIAdapter._parse_json_arguments(fn.get("arguments", {})),
+        )
+        return {
+            **tool_call,
+            "function": {
+                **fn,
+                "name": name,
+                "arguments": OpenAIAdapter._json_arguments(args),
+            },
+        }
+
+    @staticmethod
+    def _contains_text_tool_marker(text: str) -> bool:
+        markers = (
+            "<antThinking>",
+            "<antThinking",
+            "<tool>",
+            "<function_calls>",
+            "<function_calls",
+            "<function=",
+            "<invoke ",
+            "<|tool_calls_section_begin|>",
+        )
+        return any(marker in (text or "") for marker in markers)
 
     @staticmethod
     def _data_url_to_anthropic_image(url: str) -> dict | None:
@@ -248,11 +331,12 @@ class OpenAIAdapter:
         tool_calls: list[dict] = []
         if "<tool>" in stripped and "</tool>" in stripped:
             for index, match in enumerate(OpenAIAdapter._XML_TOOL_RE.finditer(stripped)):
-                name = match.group("name").strip()
+                name = OpenAIAdapter._normalize_text_tool_name(match.group("name"), f"tool_{index}")
                 args = {
                     param.group("name").strip(): param.group("value").strip()
                     for param in OpenAIAdapter._XML_PARAM_RE.finditer(match.group("body"))
                 }
+                args = OpenAIAdapter._normalize_text_tool_arguments(name, args)
                 if name:
                     tool_calls.append(
                         {
@@ -264,14 +348,65 @@ class OpenAIAdapter:
             if tool_calls:
                 return tool_calls, ""
 
+        if "<invoke " in stripped and "</invoke>" in stripped:
+            for index, match in enumerate(OpenAIAdapter._INVOKE_TOOL_RE.finditer(stripped)):
+                name = OpenAIAdapter._normalize_text_tool_name(match.group("name"), f"tool_{index}")
+                args = {
+                    param.group("name").strip(): param.group("value").strip()
+                    for param in OpenAIAdapter._INVOKE_PARAM_RE.finditer(match.group("body"))
+                }
+                args = OpenAIAdapter._normalize_text_tool_arguments(name, args)
+                if name:
+                    tool_calls.append(
+                        {
+                            "id": f"call_invoke_{index}",
+                            "type": "function",
+                            "function": {"name": name, "arguments": OpenAIAdapter._json_arguments(args)},
+                        }
+                    )
+            if tool_calls:
+                return tool_calls, ""
+
+        if "<function=" in stripped and "</function>" in stripped:
+            for tool_index, match in enumerate(OpenAIAdapter._EQUALS_TOOL_RE.finditer(stripped)):
+                name = OpenAIAdapter._normalize_text_tool_name(match.group("name"), f"tool_{tool_index}")
+                params = [
+                    (param.group("name").strip(), param.group("value").strip())
+                    for param in OpenAIAdapter._EQUALS_PARAM_RE.finditer(match.group("body"))
+                ]
+                if name == "exec_command" and params:
+                    for param_index, (param_name, param_value) in enumerate(params):
+                        args = OpenAIAdapter._normalize_text_tool_arguments(name, {param_name: param_value})
+                        tool_calls.append(
+                            {
+                                "id": f"call_equals_{tool_index}_{param_index}",
+                                "type": "function",
+                                "function": {"name": name, "arguments": OpenAIAdapter._json_arguments(args)},
+                            }
+                        )
+                    continue
+                args = {param_name: param_value for param_name, param_value in params}
+                args = OpenAIAdapter._normalize_text_tool_arguments(name, args)
+                if name:
+                    tool_calls.append(
+                        {
+                            "id": f"call_equals_{tool_index}",
+                            "type": "function",
+                            "function": {"name": name, "arguments": OpenAIAdapter._json_arguments(args)},
+                        }
+                    )
+            if tool_calls:
+                return tool_calls, ""
+
         if "<|tool_calls_section_begin|>" in stripped and "<|tool_call_begin|>" in stripped:
             for index, match in enumerate(OpenAIAdapter._SECTION_TOOL_RE.finditer(stripped)):
                 raw_name = match.group("name").strip()
-                name = raw_name.split(".")[-1] if raw_name else f"tool_{index}"
+                name = OpenAIAdapter._normalize_text_tool_name(raw_name, f"tool_{index}")
                 try:
                     args = json.loads(match.group("args"))
                 except json.JSONDecodeError:
                     args = {}
+                args = OpenAIAdapter._normalize_text_tool_arguments(name, args)
                 tool_calls.append(
                     {
                         "id": f"call_section_{index}",
@@ -488,6 +623,36 @@ class OpenAIAdapter:
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         usage: dict[str, int] = {}
+        text_buffer = ""
+        buffering_template = False
+        emitted_text = False
+        tool_call_parts: dict[int, dict[str, Any]] = {}
+
+        def _response_function_call_item(tool_call: dict, index: int) -> dict:
+            fn = tool_call.get("function") or {}
+            call_id = tool_call.get("id") or f"fc_{index}"
+            return {
+                "type": "function_call",
+                "id": call_id,
+                "call_id": call_id,
+                "name": fn.get("name", ""),
+                "arguments": fn.get("arguments", ""),
+            }
+
+        async def _emit_text_delta(text: str) -> AsyncGenerator[str, None]:
+            nonlocal emitted_text
+            if not text:
+                return
+            emitted_text = True
+            text_parts.append(text)
+            payload_data = {
+                "type": "response.output_text.delta",
+                "item_id": item_id,
+                "output_index": output_index,
+                "content_index": 0,
+                "delta": text,
+            }
+            yield f"event: response.output_text.delta\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n"
 
         response = {
             "id": response_id,
@@ -548,33 +713,85 @@ class OpenAIAdapter:
 
                 content = delta.get("content")
                 if content:
-                    text_parts.append(content)
-                    payload_data = {
-                        "type": "response.output_text.delta",
-                        "item_id": item_id,
-                        "output_index": output_index,
-                        "content_index": 0,
-                        "delta": content,
-                    }
-                    yield f"event: response.output_text.delta\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n"
+                    candidate = text_buffer + content
+                    if buffering_template or OpenAIAdapter._contains_text_tool_marker(candidate):
+                        stripped = candidate.lstrip()
+                        if (
+                            stripped.startswith("<tool>")
+                            or stripped.startswith("<antThinking>")
+                            or stripped.startswith("<function_calls")
+                            or OpenAIAdapter._contains_text_tool_marker(candidate)
+                            or stripped.startswith("<|tool_calls_section_begin|>")
+                            or stripped.startswith("<")
+                        ):
+                            text_buffer = candidate
+                            buffering_template = True
+                            inferred_calls, _ = OpenAIAdapter._extract_tool_calls_from_text(candidate)
+                            if inferred_calls:
+                                continue
+                        else:
+                            text_buffer = ""
+                            async for event in _emit_text_delta(candidate):
+                                yield event
+                            continue
+                    else:
+                        async for event in _emit_text_delta(content):
+                            yield event
+
+                for tool_delta in delta.get("tool_calls") or []:
+                    index = int(tool_delta.get("index", len(tool_call_parts)))
+                    current = tool_call_parts.setdefault(
+                        index,
+                        {
+                            "id": tool_delta.get("id") or f"fc_{index}",
+                            "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        },
+                    )
+                    if tool_delta.get("id"):
+                        current["id"] = tool_delta["id"]
+                    fn_delta = tool_delta.get("function") or {}
+                    current_fn = current.setdefault("function", {"name": "", "arguments": ""})
+                    if fn_delta.get("name"):
+                        current_fn["name"] = fn_delta["name"]
+                    if "arguments" in fn_delta:
+                        current_fn["arguments"] = current_fn.get("arguments", "") + (fn_delta.get("arguments") or "")
 
         final_text = "".join(text_parts)
         final_reasoning = "".join(reasoning_parts)
+        inferred_tool_calls: list[dict] = []
+        if text_buffer:
+            inferred_tool_calls, remaining_text = OpenAIAdapter._extract_tool_calls_from_text(text_buffer)
+            if not inferred_tool_calls:
+                async for event in _emit_text_delta(remaining_text):
+                    yield event
+                final_text = "".join(text_parts)
+
+        streamed_tool_calls = [
+            OpenAIAdapter._normalize_tool_call(tool_call_parts[index], index) for index in sorted(tool_call_parts)
+        ]
+        response_tool_calls = streamed_tool_calls or inferred_tool_calls
         final_item = {
             **item,
             "content": [{"type": "output_text", "text": final_text}] if final_text else [],
         }
         if final_reasoning:
             final_item["reasoning"] = final_reasoning
+        output_items = [final_item]
+        yield f"event: response.output_item.done\ndata: {json.dumps({'type': 'response.output_item.done', 'output_index': output_index, 'item': final_item}, ensure_ascii=False)}\n\n"
+        for index, tool_call in enumerate(response_tool_calls, start=1):
+            function_item = _response_function_call_item(tool_call, index)
+            output_items.append(function_item)
+            yield f"event: response.output_item.added\ndata: {json.dumps({'type': 'response.output_item.added', 'output_index': index, 'item': function_item}, ensure_ascii=False)}\n\n"
+            yield f"event: response.output_item.done\ndata: {json.dumps({'type': 'response.output_item.done', 'output_index': index, 'item': function_item}, ensure_ascii=False)}\n\n"
         completed_response = {
             **response,
             "status": "completed",
-            "output": [final_item],
+            "output": output_items,
         }
         if usage:
             completed_response["usage"] = usage
 
-        yield f"event: response.output_item.done\ndata: {json.dumps({'type': 'response.output_item.done', 'output_index': output_index, 'item': final_item}, ensure_ascii=False)}\n\n"
         yield f"event: response.completed\ndata: {json.dumps({'type': 'response.completed', 'response': completed_response}, ensure_ascii=False)}\n\n"
 
     @staticmethod
@@ -671,6 +888,11 @@ class OpenAIAdapter:
         output = []
         text_content = msg.get("content", "")
         tool_calls = msg.get("tool_calls") or []
+        if text_content and not tool_calls:
+            inferred_tool_calls, remaining_text = OpenAIAdapter._extract_tool_calls_from_text(text_content)
+            if inferred_tool_calls:
+                text_content = remaining_text
+                tool_calls = inferred_tool_calls
         if text_content:
             output.append(
                 {
@@ -681,14 +903,15 @@ class OpenAIAdapter:
                 }
             )
         for index, tool_call in enumerate(tool_calls):
-            fn = tool_call.get("function") or {}
+            normalized_tool_call = OpenAIAdapter._normalize_tool_call(tool_call, index)
+            fn = normalized_tool_call.get("function") or {}
             output.append(
                 {
                     "type": "function_call",
-                    "id": tool_call.get("id", f"fc_{index}"),
-                    "call_id": tool_call.get("id", f"fc_{index}"),
+                    "id": normalized_tool_call.get("id", f"fc_{index}"),
+                    "call_id": normalized_tool_call.get("id", f"fc_{index}"),
                     "name": fn.get("name", ""),
-                    "arguments": OpenAIAdapter._parse_json_arguments(fn.get("arguments", {})),
+                    "arguments": fn.get("arguments", ""),
                 }
             )
         return {
