@@ -610,3 +610,37 @@ class TestOpenAIStreamChatToResponse:
                 if isinstance(item, dict) and item.get("type") == "function_call":
                     function_items.append(item)
         assert json.loads(function_items[0]["arguments"]) == {"cmd": "uname -a"}
+
+    @pytest.mark.asyncio
+    async def test_json_command_text_streams_as_response_function_calls(self):
+        tool_text = (
+            "I will run it now."
+            '{"cmd": "printf tool_worked > /tmp/codex-tool.txt"}'
+            '{"cmd": "cat /tmp/codex-tool.txt"}'
+            "tool_worked"
+        )
+        lines = [
+            'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}',
+            f"data: {json.dumps({'id': 'chatcmpl_1', 'object': 'chat.completion.chunk', 'model': 'gpt-5.5', 'choices': [{'index': 0, 'delta': {'content': tool_text}, 'finish_reason': None}]})}",
+            "data: [DONE]",
+        ]
+
+        events = await self._collect(lines)
+        joined = "".join(events)
+        function_items = []
+        for event in events:
+            for line in event.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                payload = json.loads(line[6:])
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "function_call":
+                    function_items.append(item)
+
+        assert '"type": "function_call"' in joined
+        assert '"name": "exec_command"' in joined
+        unique_items = list({item["call_id"]: item for item in function_items}.values())
+        assert [json.loads(item["arguments"]) for item in unique_items] == [
+            {"cmd": "printf tool_worked > /tmp/codex-tool.txt"},
+            {"cmd": "cat /tmp/codex-tool.txt"},
+        ]

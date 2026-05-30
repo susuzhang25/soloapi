@@ -477,6 +477,24 @@ class UserRequestQuota(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
+    account = models.ForeignKey(
+        User, on_delete=models.CASCADE, null=True, blank=True, related_name="scoped_request_quotas"
+    )
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="request_quotas",
+    )
+    product_user = models.ForeignKey(
+        "products.ProductUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="request_quotas",
+    )
+
     class Meta:
         app_label = "billing"
         db_table = "user_request_quotas"
@@ -558,6 +576,33 @@ class CreditRechargeOrder(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
     order_no = models.CharField(max_length=40, unique=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="recharge_orders")
+    account = models.ForeignKey(
+        User, on_delete=models.CASCADE, null=True, blank=True, related_name="scoped_recharge_orders"
+    )
+    legacy_user = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="legacy_recharge_orders"
+    )
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recharge_orders",
+    )
+    product_user = models.ForeignKey(
+        "products.ProductUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recharge_orders",
+    )
+    credit_account = models.ForeignKey(
+        "wallet.CreditAccount",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recharge_orders",
+    )
     package = models.ForeignKey(
         CreditPackage, on_delete=models.SET_NULL, null=True, blank=True, related_name="recharge_orders"
     )
@@ -626,6 +671,28 @@ class ApiKey(models.Model):
     tags = models.TextField(blank=True, default="", verbose_name="标签")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
     last_used_at = models.DateTimeField(null=True, blank=True, verbose_name="最后使用时间")
+
+    account = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="scoped_api_keys")
+    created_by_account = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="created_api_keys"
+    )
+    legacy_user = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="legacy_api_keys"
+    )
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="api_keys",
+    )
+    product_user = models.ForeignKey(
+        "products.ProductUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="api_keys",
+    )
 
     class Meta:
         db_table = "api_keys"
@@ -704,6 +771,29 @@ class RequestLog(models.Model):
     session_id = models.CharField(max_length=100, blank=True, default="", verbose_name="会话ID")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
     completed_at = models.DateTimeField(null=True, blank=True, verbose_name="完成时间")
+
+    account = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="scoped_request_logs"
+    )
+    legacy_user = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="legacy_request_logs"
+    )
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="request_logs",
+    )
+    product_user = models.ForeignKey(
+        "products.ProductUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="request_logs",
+    )
+    owner_workspace_id_snapshot = models.UUIDField(null=True, blank=True)
+    product_definition_id_snapshot = models.UUIDField(null=True, blank=True)
 
     class Meta:
         db_table = "request_logs"

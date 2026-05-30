@@ -117,6 +117,8 @@ class OpenAIAdapter:
             "<function=",
             "<invoke ",
             "<|tool_calls_section_begin|>",
+            '{"cmd"',
+            '{"command"',
         )
         return any(marker in (text or "") for marker in markers)
 
@@ -329,6 +331,30 @@ class OpenAIAdapter:
             return [], text
 
         tool_calls: list[dict] = []
+        json_command_calls: list[dict] = []
+        for index, match in enumerate(re.finditer(r"\{[^{}]*(?:\"cmd\"|\"command\")[^{}]*\}", stripped, re.DOTALL)):
+            try:
+                args = json.loads(match.group(0))
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(args, dict):
+                continue
+            args = OpenAIAdapter._normalize_text_tool_arguments("exec_command", args)
+            if not isinstance(args.get("cmd"), str) or not args["cmd"].strip():
+                continue
+            json_command_calls.append(
+                {
+                    "id": f"call_json_cmd_{index}",
+                    "type": "function",
+                    "function": {
+                        "name": "exec_command",
+                        "arguments": OpenAIAdapter._json_arguments(args),
+                    },
+                }
+            )
+        if json_command_calls:
+            return json_command_calls, ""
+
         if "<tool>" in stripped and "</tool>" in stripped:
             for index, match in enumerate(OpenAIAdapter._XML_TOOL_RE.finditer(stripped)):
                 name = OpenAIAdapter._normalize_text_tool_name(match.group("name"), f"tool_{index}")

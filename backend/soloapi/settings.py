@@ -132,6 +132,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "apps.users",
+    "apps.workspaces",
     "apps.wallet",
     "apps.billing",
     "apps.products",
@@ -249,3 +250,12 @@ GATEWAY_SETTINGS = {
     "log_request_body": _env_bool("LOG_REQUEST_BODY", False),
     "backup_frequency": os.getenv("BACKUP_FREQUENCY", "weekly"),
 }
+
+GATEWAY_USE_PRODUCT_CONTEXT = _env_bool("GATEWAY_USE_PRODUCT_CONTEXT", False)
+GATEWAY_PRODUCT_CONTEXT_STRICT = _env_bool("GATEWAY_PRODUCT_CONTEXT_STRICT", False)
+BILLING_LEDGER_MODE = os.getenv("BILLING_LEDGER_MODE", "credit_shadow").strip() or "credit_shadow"
+LEGACY_USER_BALANCE_SYNC = _env_bool("LEGACY_USER_BALANCE_SYNC", True)
+PLATFORM_ADMIN_REQUIRE_SUPERUSER = _env_bool(
+    "PLATFORM_ADMIN_REQUIRE_SUPERUSER",
+    os.getenv("SOLOAPI_EDITION", "open_source").strip().lower() == "cloud",
+)

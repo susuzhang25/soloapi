@@ -17,10 +17,13 @@ class AuthStateService:
         return safe_get_json(cls._key(key_hash))
 
     @classmethod
-    def set_valid(cls, key_hash: str, *, api_key_id: str, user_id: str | None) -> None:
+    def set_valid(cls, key_hash: str, *, api_key_id: str, user_id: str | None, balance=None) -> None:
+        payload = {"valid": True, "api_key_id": api_key_id, "user_id": user_id}
+        if balance is not None:
+            payload["balance"] = str(balance)
         safe_set_json(
             cls._key(key_hash),
-            {"valid": True, "api_key_id": api_key_id, "user_id": user_id},
+            payload,
             ex=cls.TTL_SECONDS,
         )
 
