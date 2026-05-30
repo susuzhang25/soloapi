@@ -61,3 +61,21 @@ class BatchStatusResult(Schema):
 class SyncResult(Schema):
     message: str
     created: int
+
+
+class ProductCreateIn(Schema):
+    name: str
+    slug: str
+    type: str = "app"
+    source: str = "custom"
+    enabled_capabilities: dict[str, bool] = {}
+
+
+class CapabilityUpdateIn(Schema):
+    enabled: bool
+    config: dict = {}
+
+
+class ApiKeyCreateIn(Schema):
+    name: str
+    daily_limit_usd: str = ""

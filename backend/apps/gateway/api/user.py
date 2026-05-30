@@ -20,6 +20,7 @@ from ninja.errors import HttpError
 from apps.billing.models import UserRequestQuota
 from apps.billing.schemas import RequestQuotaOut
 from apps.products.models import ModelPricing
+from apps.products.services import ProductInstallationService
 
 
 def _usage_period_stats(logs):
@@ -82,12 +83,18 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
         except Exception:
             pass
 
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
     key = ApiKey.objects.create(
         name=name,
         key_hash=key_hash,
         key_value=raw,
         key_prefix=prefix,
         user=request.api_user,
+        account=request.api_user,
+        created_by_account=request.api_user,
+        legacy_user=request.api_user,
+        workspace_product=product_context.workspace_product,
+        product_user=product_context.product_user,
         daily_limit_usd=dl,
     )
     return {

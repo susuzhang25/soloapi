@@ -13,6 +13,7 @@ from ninja.errors import HttpError
 
 from apps.payment.models import PaymentSettings
 from apps.payment.schemas import GoogleLoginIn, PublicGoogleLoginSettingsOut
+from apps.products.services import ProductInstallationService
 from apps.users.models import User
 from apps.users.schemas import AuthOut, LoginIn, RegisterAdminIn
 
@@ -117,6 +118,7 @@ def google_login(request, payload: GoogleLoginIn):
         )
         user.set_unusable_password()
         user.save()
+        ProductInstallationService.bootstrap_account(user)
     else:
         update_fields = []
         name = str(claims.get("name") or "").strip()
@@ -128,6 +130,7 @@ def google_login(request, payload: GoogleLoginIn):
 
     if user.status != "active":
         raise HttpError(403, "Account is disabled")
+    ProductInstallationService.bootstrap_account(user)
     return _issue_auth_token(user)
 
 
@@ -143,4 +146,5 @@ def register_admin(request, payload: RegisterAdminIn):
         display_name=payload.display_name or payload.username,
         role="admin",
     )
+    ProductInstallationService.bootstrap_account(user)
     return _issue_auth_token(user)

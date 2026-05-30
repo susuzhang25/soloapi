@@ -16,13 +16,14 @@ from django.db import transaction as db_transaction
 from django.db.models import F
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
+from gateway.models import ApiKey, Provider, RequestLog
+from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
 
 from apps.billing.calculators import CostService
 from apps.billing.models import UserRequestQuota
 from apps.wallet.cache import AccountStateService
-from apps.wallet.ledger import CreditLedgerService
-from gateway.models import ApiKey, Provider, RequestLog
-from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
+from apps.wallet.ledger import CreditAccountLedgerService, CreditLedgerService
+from apps.wallet.models import CreditAccount
 
 
 @task()
@@ -72,7 +73,14 @@ def process_record_and_bill(
     api_key: ApiKey | None = None
     if api_key_id:
         try:
-            api_key = ApiKey.objects.select_related("user").get(pk=api_key_id)
+            api_key = ApiKey.objects.select_related(
+                "user",
+                "account",
+                "product_user",
+                "workspace_product",
+                "workspace_product__workspace",
+                "workspace_product__product_definition",
+            ).get(pk=api_key_id)
         except ApiKey.DoesNotExist:
             api_key = None
 
@@ -96,9 +104,7 @@ def process_record_and_bill(
     total_cost = costs["total_cost_usd"]
     charged_credits = costs["charged_credits"]
     request_quota_supported = costs.get("request_quota_supported", True)
-    has_measured_usage = (
-        input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens
-    ) > 0
+    has_measured_usage = (input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) > 0
 
     with db_transaction.atomic():
         if api_key and api_key.user_id:
@@ -126,6 +132,16 @@ def process_record_and_bill(
             provider=provider,
             api_key=api_key,
             user=api_key.user if api_key else None,
+            account=(api_key.account or api_key.user) if api_key else None,
+            legacy_user=api_key.user if api_key else None,
+            workspace_product=api_key.workspace_product if api_key else None,
+            product_user=api_key.product_user if api_key else None,
+            owner_workspace_id_snapshot=(
+                api_key.workspace_product.workspace_id if api_key and api_key.workspace_product_id else None
+            ),
+            product_definition_id_snapshot=(
+                api_key.workspace_product.product_definition_id if api_key and api_key.workspace_product_id else None
+            ),
             app_type=app_type,
             user_agent=user_agent,
             model=model,
@@ -308,10 +324,20 @@ def _settle_usage_charge(
     if charged_credits <= 0:
         return empty
 
-    before, after, deducted = _deduct_credits(api_key, charged_credits, request_id, model)
-    if not deducted:
+    before, after, deduct_status = _deduct_credits(api_key, charged_credits, request_id, model)
+    if deduct_status == "insufficient_balance":
         return {
             "charge_mode": "insufficient_balance",
+            "charged_credits": Decimal("0"),
+            "charged_quota": None,
+            "quota_count_before": None,
+            "quota_count_after": None,
+            "credit_balance_before": before,
+            "credit_balance_after": after,
+        }
+    if deduct_status == "billing_error":
+        return {
+            "charge_mode": "billing_error",
             "charged_credits": Decimal("0"),
             "charged_quota": None,
             "quota_count_before": None,
@@ -332,7 +358,7 @@ def _settle_usage_charge(
 
 def _deduct_credits(
     api_key: ApiKey, credits: Decimal, request_id: str, model: str
-) -> tuple[Decimal | None, Decimal | None, bool]:
+) -> tuple[Decimal | None, Decimal | None, str]:
     """Deduct credits from the owner's balance inside an atomic transaction."""
     import logging
 
@@ -351,10 +377,11 @@ def _deduct_credits(
             reference_type="request_log",
             reference_id=request_id,
         )
-        return change.before, change.after, change.changed
+        _shadow_credit_account_charge(api_key, credits, request_id, model)
+        return change.before, change.after, "credit"
     except ValueError:
         balance = AccountStateService.get_balance(str(user.pk), user.balance)
-        return balance, balance, False
+        return balance, balance, "insufficient_balance"
     except Exception as exc:
         _logger.error(
             "billing deduct_credits failed: user_id=%s request_id=%s model=%s credits=%s error=%s",
@@ -365,7 +392,37 @@ def _deduct_credits(
             exc,
             exc_info=True,
         )
-    return None, None, False
+    return None, None, "billing_error"
+
+
+def _shadow_credit_account_charge(api_key: ApiKey, credits: Decimal, request_id: str, model: str) -> None:
+    from django.conf import settings
+
+    if getattr(settings, "BILLING_LEDGER_MODE", "credit_shadow") == "legacy_primary":
+        return
+    account = api_key.account or api_key.user
+    if not account or not api_key.product_user_id or not api_key.workspace_product_id:
+        return
+    credit_account = CreditAccount.objects.filter(
+        product_user_id=api_key.product_user_id,
+        workspace_product_id=api_key.workspace_product_id,
+        account=account,
+        status="active",
+    ).first()
+    if not credit_account:
+        return
+    try:
+        CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=str(credit_account.pk),
+            amount=-credits,
+            reason="gateway_usage",
+            source_type="request_log",
+            source_id=request_id,
+            idempotency_key=f"gateway_charge:{request_id}",
+            metadata={"model": model, "api_key_id": str(api_key.pk)},
+        )
+    except ValueError:
+        return
 
 
 async def _sync_openrouter_pricing():

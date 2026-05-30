@@ -1,47 +1,23 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
-import random
-import sys
-import time
-import uuid
-from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from datetime import UTC, timedelta
 from decimal import Decimal
 
-import httpx
-from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db.models import Sum
-from django.http import JsonResponse, StreamingHttpResponse
-from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET
-
-from gateway.adapters.anthropic_adapter import AnthropicAdapter
-from gateway.adapters.openai_adapter import OpenAIAdapter
-from apps.billing.calculators import CostService
-from apps.wallet.cache import AccountStateService
-from gateway.models import ApiKey, Provider, ProviderKey, ProviderModelHealth, RequestLog
+from django.http import JsonResponse
+from gateway.models import ApiKey
 from gateway.services.auth_state import AuthStateService
-from gateway.services.error_utils import (
-    classify_upstream_error,
-    extract_usage_tokens,
-)
-from gateway.services.gateway_config import GatewayConfigService
-from gateway.services.health import HealthService
-from gateway.services.http_client import get_async_client
-from gateway.services.key_pool import KeyPool
-from gateway.services.model_mapping import ModelMappingService
+from gateway.services.product_context import GatewayContextService, ProductContextError
 from gateway.services.provider_state import ProviderStateManager
-from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
+
+from apps.wallet.cache import AccountStateService
 
 GATEWAY = settings.GATEWAY_SETTINGS
 logger = logging.getLogger(__name__)
+
 
 @dataclass(slots=True)
 class AuthenticatedUserRef:
@@ -53,6 +29,17 @@ class AuthenticatedUserRef:
 class AuthenticatedApiKeyRef:
     pk: str
     user: AuthenticatedUserRef | None
+
+
+def _cached_balance(cached: dict) -> Decimal | None:
+    raw_balance = cached.get("balance")
+    if raw_balance is not None:
+        try:
+            return Decimal(str(raw_balance))
+        except Exception:
+            pass
+    user_id = cached.get("user_id")
+    return AccountStateService.get_balance(user_id) if user_id else None
 
 
 def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
@@ -75,17 +62,52 @@ def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
                 {"error": {"type": "auth_error", "message": "Invalid API key"}},
                 status=401,
             )
+        if settings.GATEWAY_USE_PRODUCT_CONTEXT:
+            try:
+                scoped_key = ApiKey.objects.select_related(
+                    "user",
+                    "account",
+                    "product_user",
+                    "workspace_product",
+                    "workspace_product__workspace",
+                    "workspace_product__product_definition",
+                ).get(pk=cached["api_key_id"], is_active=True)
+                GatewayContextService.resolve(scoped_key, strict=settings.GATEWAY_PRODUCT_CONTEXT_STRICT)
+            except (ApiKey.DoesNotExist, ProductContextError) as exc:
+                return None, JsonResponse(
+                    {"error": {"type": "auth_error", "message": str(exc)}},
+                    status=403,
+                )
         return AuthenticatedApiKeyRef(
             pk=cached["api_key_id"],
-            user=AuthenticatedUserRef(id=cached.get("user_id")),
+            user=AuthenticatedUserRef(
+                id=cached.get("user_id"),
+                balance=_cached_balance(cached),
+            ),
         ), None
 
     try:
-        api_key = ApiKey.objects.select_related("user").get(key_hash=key_hash, is_active=True)
+        api_key = ApiKey.objects.select_related(
+            "user",
+            "account",
+            "product_user",
+            "workspace_product",
+            "workspace_product__workspace",
+            "workspace_product__product_definition",
+        ).get(key_hash=key_hash, is_active=True)
+        if settings.GATEWAY_USE_PRODUCT_CONTEXT:
+            try:
+                GatewayContextService.resolve(api_key, strict=settings.GATEWAY_PRODUCT_CONTEXT_STRICT)
+            except ProductContextError as exc:
+                return None, JsonResponse(
+                    {"error": {"type": "auth_error", "message": str(exc)}},
+                    status=403,
+                )
         AuthStateService.set_valid(
             key_hash,
             api_key_id=str(api_key.pk),
             user_id=str(api_key.user_id) if api_key.user_id else None,
+            balance=api_key.user.balance if api_key.user else None,
         )
         return AuthenticatedApiKeyRef(
             pk=str(api_key.pk),

@@ -9,8 +9,9 @@ from django.utils import timezone
 from gateway.services.quota import normalize_model_scope
 
 from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
+from apps.products.services import ProductInstallationService
 from apps.users.models import User
-from apps.wallet.ledger import CreditLedgerService
+from apps.wallet.ledger import CreditAccountLedgerService, CreditLedgerService
 
 
 class PackageGrantService:
@@ -42,6 +43,7 @@ class PackageGrantService:
         if not package.is_active:
             raise ValueError("Package is not active")
         cls.expire_pending_orders(user_id=str(user.pk))
+        product_context = ProductInstallationService.bootstrap_account(user)
 
         expires_at = timezone.now() + timezone.timedelta(minutes=cls.ORDER_EXPIRE_MINUTES)
         last_error: IntegrityError | None = None
@@ -57,6 +59,11 @@ class PackageGrantService:
                     return CreditRechargeOrder.objects.create(
                         order_no=cls.generate_order_no(),
                         user=locked_user,
+                        account=locked_user,
+                        legacy_user=locked_user,
+                        workspace_product=product_context.workspace_product,
+                        product_user=product_context.product_user,
+                        credit_account=product_context.credit_account,
                         package=package,
                         package_name=package.name,
                         package_type=package.package_type,
@@ -83,6 +90,15 @@ class PackageGrantService:
 
     @staticmethod
     def _grant_locked_order(order: CreditRechargeOrder, operator: User | None = None) -> CreditRechargeOrder:
+        product_context = None
+        if not order.credit_account_id:
+            product_context = ProductInstallationService.bootstrap_account(order.user, source="migration")
+            order.account = order.account or order.user
+            order.legacy_user = order.legacy_user or order.user
+            order.workspace_product = order.workspace_product or product_context.workspace_product
+            order.product_user = order.product_user or product_context.product_user
+            order.credit_account = product_context.credit_account
+
         if order.credit_amount > 0:
             CreditLedgerService.apply_balance_change(
                 user_id=str(order.user_id),
@@ -97,6 +113,16 @@ class PackageGrantService:
                 payment_provider=order.payment_provider,
                 payment_status="paid",
             )
+            if order.credit_account_id:
+                CreditAccountLedgerService.apply_credit_change(
+                    credit_account_id=str(order.credit_account_id),
+                    amount=order.credit_amount,
+                    reason="credit_recharge",
+                    source_type="recharge_order",
+                    source_id=str(order.id),
+                    idempotency_key=f"recharge:{order.payment_provider or 'manual'}:{order.payment_trade_no or order.id}",
+                    metadata={"order_no": order.order_no, "legacy_user_id": str(order.user_id)},
+                )
 
         if order.request_count > 0:
             model_scope = normalize_model_scope(order.model_scope or "*")
@@ -108,6 +134,9 @@ class PackageGrantService:
                 reference_id=str(order.id),
                 defaults={
                     "user": order.user,
+                    "account": order.account or order.user,
+                    "workspace_product": order.workspace_product,
+                    "product_user": order.product_user,
                     "model_scope": model_scope,
                     "total_count": order.request_count,
                     "used_count": 0,
@@ -121,7 +150,18 @@ class PackageGrantService:
 
         order.status = "granted"
         order.granted_at = order.granted_at or timezone.now()
-        order.save(update_fields=["status", "granted_at", "updated_at"])
+        order.save(
+            update_fields=[
+                "account",
+                "legacy_user",
+                "workspace_product",
+                "product_user",
+                "credit_account",
+                "status",
+                "granted_at",
+                "updated_at",
+            ]
+        )
         return order
 
     @staticmethod

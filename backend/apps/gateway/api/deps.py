@@ -18,6 +18,7 @@ from ninja.errors import HttpError
 
 from apps.products.models import ModelPricing
 from apps.users.models import User
+from apps.workspaces.permissions import is_platform_admin
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
 
@@ -110,7 +111,7 @@ def _require_admin(func):
             _api_auth(request)
         except AuthError as e:
             raise HttpError(401, str(e))
-        if request.api_user.role != "admin":
+        if not is_platform_admin(request.api_user):
             raise HttpError(403, "需要管理员权限")
         return func(request, *args, **kwargs)
 
@@ -123,7 +124,7 @@ def _require_admin_check(request):
         _api_auth(request)
     except AuthError as e:
         raise HttpError(401, str(e))
-    if request.api_user.role != "admin":
+    if not is_platform_admin(request.api_user):
         raise HttpError(403, "需要管理员权限")
 
 

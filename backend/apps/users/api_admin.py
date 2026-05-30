@@ -3,18 +3,18 @@ from datetime import datetime
 from decimal import Decimal
 
 from django.utils import timezone
+from gateway.api.deps import _require_admin, _ts, _user_to_dict
+from gateway.services.quota import expire_stale_quotas, normalize_model_scope
 from ninja import Router
 from ninja.errors import HttpError
 
 from apps.billing.models import UserRequestQuota
 from apps.billing.schemas import RequestQuotaIn, RequestQuotaOut
+from apps.products.services import ProductInstallationService
 from apps.users.models import User
 from apps.users.schemas import ResetPasswordIn, UserCreateIn, UserOut
 from apps.wallet.ledger import CreditLedgerService
 from apps.wallet.schemas import BalanceIn, TransactionPageOut
-from gateway.api.deps import _require_admin, _ts, _user_to_dict
-from gateway.services.quota import expire_stale_quotas, normalize_model_scope
-
 
 router = Router(tags=["Admin"])
 
@@ -40,6 +40,7 @@ def create_user(request, payload: UserCreateIn):
         role=payload.role,
         notes=payload.notes,
     )
+    ProductInstallationService.bootstrap_account(user)
     return _user_to_dict(user)
 
 
@@ -189,8 +190,12 @@ def grant_request_quota(request, user_id: str, payload: RequestQuotaIn):
     expires_at = datetime.fromtimestamp(payload.expires_at, tz=tz) if payload.expires_at else None
     if expires_at and expires_at <= starts_at:
         raise HttpError(400, "expires_at 必须晚于 starts_at")
+    product_context = ProductInstallationService.bootstrap_account(user)
     quota = UserRequestQuota.objects.create(
         user=user,
+        account=user,
+        workspace_product=product_context.workspace_product,
+        product_user=product_context.product_user,
         model_scope=model_scope,
         total_count=payload.total_count,
         used_count=0,
