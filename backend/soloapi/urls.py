@@ -41,12 +41,16 @@ def api_not_found(request, **kwargs):
 
 
 def serve_spa(request, **kwargs):
-    response = FileResponse(
-        open(settings.WHITENOISE_ROOT / "index.html", "rb"),
-        content_type="text/html",
-    )
-    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    return response
+    whitenoise_root = getattr(settings, "WHITENOISE_ROOT", None)
+    if whitenoise_root and (whitenoise_root / "index.html").exists():
+        response = FileResponse(
+            open(whitenoise_root / "index.html", "rb"),
+            content_type="text/html",
+        )
+        response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
+    # Frontend not built yet – show API info instead
+    return api_root(request)
 
 
 urlpatterns = [
