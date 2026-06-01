@@ -47,7 +47,7 @@ services:
         max-file: "3"
 
   backend:
-    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
     container_name: soloapi-web
     ports:
       - "${APP_PORT:-20040}:8000"
@@ -90,7 +90,7 @@ services:
       start_period: 40s
 
   worker:
-    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
     container_name: soloapi-worker
     volumes:
       - soloapi-app-data:/app/data
@@ -132,7 +132,7 @@ services:
       start_period: 30s
 
   migrate:
-    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
     container_name: soloapi-migrate
     profiles:
       - ops
@@ -168,7 +168,7 @@ services:
         max-file: "3"
 
   init-admin:
-    image: ccr.ccs.tencentyun.com/jiugecode/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
     container_name: soloapi-init-admin
     profiles:
       - ops
