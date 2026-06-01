@@ -12,6 +12,12 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 IS_TESTING = "PYTEST_CURRENT_TEST" in os.environ or any("pytest" in arg for arg in sys.argv)
 
+# ── 环境检测 ──────────────────────────────────────────────────────────────
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+IS_PRODUCTION = ENVIRONMENT == "production"
+IS_DEVELOPMENT = ENVIRONMENT == "development"
+IS_STAGING = ENVIRONMENT == "staging"
+
 
 def _env_bool(name: str, default: bool) -> bool:
     return os.getenv(name, str(default)).lower() in ("true", "1", "yes", "on")
@@ -87,15 +93,46 @@ _raw_key = os.getenv("DJANGO_SECRET_KEY", "")
 if not _raw_key:
     if IS_TESTING:
         _raw_key = "django-insecure-test-only-not-for-production"
+    elif IS_DEVELOPMENT:
+        _raw_key = "django-insecure-dev-only-change-in-production"
     else:
         from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY is required in production. "
+            "Set it in your .env file with a secure random value."
+        )
 
-        raise ImproperlyConfigured("DJANGO_SECRET_KEY is required. Set it in your .env file.")
+# 生产环境额外检查
+if IS_PRODUCTION and _raw_key in [
+    "change-me-in-production",
+    "django-insecure-dev-only-change-in-production",
+    "dev-secret-key",
+]:
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY must be changed from default value in production"
+    )
+
 SECRET_KEY = _raw_key
 
-DEBUG = _env_bool("DEBUG", True)
+# ── DEBUG 配置（生产环境强制关闭）──────────────────────────────────────
+if IS_PRODUCTION:
+    DEBUG = False
+else:
+    DEBUG = _env_bool("DEBUG", default=True)
 
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "*").split(",")
+# ── ALLOWED_HOSTS 配置（生产环境必须明确指定）─────────────────────────
+if IS_PRODUCTION:
+    allowed_hosts_str = os.getenv("ALLOWED_HOSTS", "")
+    if not allowed_hosts_str or allowed_hosts_str == "*":
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(
+            "ALLOWED_HOSTS must be explicitly set in production. "
+            "Example: ALLOWED_HOSTS=api.example.com,www.example.com"
+        )
+    ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_str.split(",") if h.strip()]
+else:
+    ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,*").split(",")
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
 MBD_WEBHOOK_ALLOWED_IPS = [
     ip.strip() for ip in os.getenv("MBD_WEBHOOK_ALLOWED_IPS", "49.233.5.148,140.143.158.124").split(",") if ip.strip()
@@ -225,10 +262,47 @@ LOGIN_URL = "/admin/login"
 LOGIN_REDIRECT_URL = "/admin/dashboard"
 LOGOUT_REDIRECT_URL = "/admin/login"
 
-# CORS – allow the Vite dev server origin
-CORS_ALLOW_ALL_ORIGINS = _env_bool("CORS_ALLOW_ALL_ORIGINS", True)
-CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+# ── CORS 配置（生产环境默认关闭）────────────────────────────────────
+if IS_PRODUCTION:
+    CORS_ALLOW_ALL_ORIGINS = False
+    cors_origins_str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+    CORS_ALLOWED_ORIGINS = [o.strip() for o in cors_origins_str.split(",") if o.strip()]
+    if not CORS_ALLOWED_ORIGINS:
+        import warnings
+        warnings.warn(
+            "CORS_ALLOWED_ORIGINS is empty in production. "
+            "Set it to allow specific origins. Example: CORS_ALLOWED_ORIGINS=https://app.example.com"
+        )
+else:
+    CORS_ALLOW_ALL_ORIGINS = _env_bool("CORS_ALLOW_ALL_ORIGINS", True)
+    CORS_ALLOWED_ORIGINS = os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+
 CORS_ALLOW_CREDENTIALS = True
+
+# ── 安全配置（生产环境严格配置）────────────────────────────────────────
+if IS_PRODUCTION:
+    # HTTPS/SSL 配置
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", True)
+    
+    # HSTS 配置
+    SECURE_HSTS_SECONDS = _env_int("SECURE_HSTS_SECONDS", 31536000)  # 1 year
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    
+    # 其他安全头
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_BROWSER_XSS_FILTER = True
+    X_FRAME_OPTIONS = "DENY"
+else:
+    # 开发环境宽松配置
+    CSRF_COOKIE_SECURE = False
+    SESSION_COOKIE_SECURE = False
+    SECURE_SSL_REDIRECT = False
 
 GATEWAY_SETTINGS = {
     "app_name": os.getenv("APP_NAME", "SoloAPI"),

@@ -114,14 +114,21 @@ class PackageGrantService:
                 payment_status="paid",
             )
             if order.credit_account_id:
+                # 使用订单ID作为主幂等键，确保不同订单不会因为相同的trade_no而被误判为重复
+                # 这样可以避免上游异常导致不同订单复用同一trade_no时的账本不一致问题
                 CreditAccountLedgerService.apply_credit_change(
                     credit_account_id=str(order.credit_account_id),
                     amount=order.credit_amount,
                     reason="credit_recharge",
                     source_type="recharge_order",
                     source_id=str(order.id),
-                    idempotency_key=f"recharge:{order.payment_provider or 'manual'}:{order.payment_trade_no or order.id}",
-                    metadata={"order_no": order.order_no, "legacy_user_id": str(order.user_id)},
+                    idempotency_key=f"recharge_order:{order.id}",  # 使用订单ID作为主键
+                    metadata={
+                        "order_no": order.order_no,
+                        "legacy_user_id": str(order.user_id),
+                        "payment_provider": order.payment_provider or "",
+                        "payment_trade_no": order.payment_trade_no or "",
+                    },
                 )
 
         if order.request_count > 0:

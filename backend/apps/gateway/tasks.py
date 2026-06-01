@@ -186,7 +186,7 @@ def process_record_and_bill(
             )
 
 
-@task(queue_name="billing")
+@task(queue_name="default")
 def record_and_bill(
     *,
     request_id: str,
@@ -359,7 +359,7 @@ def _settle_usage_charge(
 def _deduct_credits(
     api_key: ApiKey, credits: Decimal, request_id: str, model: str
 ) -> tuple[Decimal | None, Decimal | None, str]:
-    """Deduct credits from the owner's balance inside an atomic transaction."""
+    """Finalize credit reservation from the owner's balance inside an atomic transaction."""
     import logging
 
     _logger = logging.getLogger(__name__)
@@ -369,14 +369,36 @@ def _deduct_credits(
         return None, None, False
 
     try:
-        change = CreditLedgerService.apply_balance_change(
-            user_id=str(user.pk),
-            amount=-credits,
-            tx_type="credit_consume",
-            description=f"API usage credits: {model}",
+        # Check if there's a reservation to finalize
+        from apps.wallet.models import Transaction
+        reservation = Transaction.objects.filter(
+            type="credit_reserve",
             reference_type="request_log",
             reference_id=request_id,
-        )
+        ).first()
+        
+        if reservation:
+            # Finalize the reservation with actual amount
+            reserved_amount = abs(reservation.amount)
+            change = CreditLedgerService.finalize_reservation(
+                user_id=str(user.pk),
+                reserved_amount=reserved_amount,
+                actual_amount=credits,
+                reference_type="request_log",
+                reference_id=request_id,
+                description=f"API usage credits: {model}",
+            )
+        else:
+            # No reservation found, deduct directly (backward compatibility)
+            change = CreditLedgerService.apply_balance_change(
+                user_id=str(user.pk),
+                amount=-credits,
+                tx_type="credit_consume",
+                description=f"API usage credits: {model}",
+                reference_type="request_log",
+                reference_id=request_id,
+            )
+        
         _shadow_credit_account_charge(api_key, credits, request_id, model)
         return change.before, change.after, "credit"
     except ValueError:
@@ -456,3 +478,49 @@ def sync_openrouter_pricing():
 
         print(f"[pricing] OpenRouter sync failed: {exc}", file=sys.stderr)
         raise
+
+
+@task(queue_name="default")
+def reconcile_ledgers_daily() -> dict:
+    """每日对账任务：检查双账本一致性"""
+    from datetime import timedelta
+    from apps.billing.reconciliation import LedgerReconciliationService
+    
+    # 对账最近7天的数据
+    end_date = timezone.now()
+    start_date = end_date - timedelta(days=7)
+    
+    results = LedgerReconciliationService.reconcile_all_users(
+        start_date=start_date,
+        end_date=end_date,
+    )
+    
+    # 如果发现不一致，发送告警
+    if results["inconsistent_users"] > 0:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(
+            f"Daily reconciliation found {results['inconsistent_users']} inconsistent users",
+            extra=results,
+        )
+        
+        # TODO: 发送告警邮件或通知
+        # send_alert("ledger_inconsistency", results)
+    
+    return results
+
+
+@task(queue_name="default")
+def reconcile_user_ledger(user_id: str) -> dict:
+    """对账单个用户的账本"""
+    from apps.billing.reconciliation import LedgerReconciliationService
+    
+    return LedgerReconciliationService.reconcile_user_balance(user_id)
+
+
+@task(queue_name="default")
+def fix_ledger_inconsistency(user_id: str, dry_run: bool = True) -> dict:
+    """修复用户的账本不一致问题"""
+    from apps.billing.reconciliation import LedgerReconciliationService
+    
+    return LedgerReconciliationService.fix_inconsistency(user_id, dry_run=dry_run)

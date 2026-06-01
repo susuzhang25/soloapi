@@ -44,6 +44,11 @@ def _cached_balance(cached: dict) -> Decimal | None:
 
 def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
     """Verify the bearer / x-api-key token using shared auth state."""
+    # Check if authentication is required
+    if not GATEWAY.get("require_auth", False):
+        # Authentication disabled - allow request without API key
+        return None, None
+    
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]

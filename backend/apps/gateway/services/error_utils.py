@@ -116,6 +116,8 @@ def classify_upstream_error(
         )
 
     if status_code == 429:
+        # 429 is a key-level failure, not provider-level
+        # Only break circuit if ALL keys are exhausted
         return UpstreamErrorDecision(
             action="retry_next_key",
             last_error="Rate limited (429)",
@@ -123,7 +125,7 @@ def classify_upstream_error(
             key_error=detail or "Rate limited (429)",
             provider_error=detail or "Rate limited (429)",
             mark_provider_failed_on_exhausted=True,
-            force_circuit_break=True,
+            force_circuit_break=False,  # Don't break circuit on single key failure
         )
 
     if status_code == 404:

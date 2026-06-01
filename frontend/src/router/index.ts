@@ -18,6 +18,8 @@ import SettingsView from '@/views/SettingsView.vue'
 import GatewaySettingsView from '@/views/GatewaySettingsView.vue'
 import AdminDashboardView from '@/views/AdminDashboardView.vue'
 import BusinessManagementView from '@/views/BusinessManagementView.vue'
+import ForbiddenView from '@/views/ForbiddenView.vue'
+import { validateToken, hasRole, clearAuth, getToken } from '@/utils/auth'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -31,6 +33,11 @@ const router = createRouter({
       path: '/user/login',
       name: 'user-login',
       component: LoginView,
+    },
+    {
+      path: '/403',
+      name: 'forbidden',
+      component: ForbiddenView,
     },
     {
       path: '/admin',
@@ -81,17 +88,56 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  const token = localStorage.getItem('soloapi.admin.token')
-  const isAuthenticated = token && token.trim() !== ''
-
+  // 获取 token（根据路径判断是管理员还是用户）
+  const token = getToken(to.path)
+  
+  // 登录页面逻辑
   if (to.path === '/admin/login' || to.path === '/user/login') {
-    return isAuthenticated ? { path: '/admin/dashboard' } : true
+    if (token) {
+      // 验证 token 有效性
+      const payload = validateToken(token)
+      if (payload) {
+        // Token 有效，重定向到对应的仪表板
+        const redirectPath = to.path === '/admin/login' ? '/admin/dashboard' : '/user/dashboard'
+        return { path: redirectPath }
+      } else {
+        // Token 无效，清除并允许访问登录页
+        clearAuth()
+      }
+    }
+    return true
   }
 
-  if (!isAuthenticated) {
-    return { path: '/admin/login' }
+  // 需要认证的页面
+  if (!token) {
+    // 未登录，重定向到登录页
+    const loginPath = to.path.startsWith('/admin') ? '/admin/login' : '/user/login'
+    return { path: loginPath, query: { redirect: to.fullPath } }
   }
 
+  // 验证 token 有效性
+  const payload = validateToken(token)
+  if (!payload) {
+    // Token 无效（过期或格式错误），清除并重定向到登录页
+    clearAuth()
+    const loginPath = to.path.startsWith('/admin') ? '/admin/login' : '/user/login'
+    return { path: loginPath, query: { redirect: to.fullPath } }
+  }
+
+  // 角色权限检查
+  if (to.path.startsWith('/admin')) {
+    // 管理员路由需要 admin 角色
+    if (!hasRole(token, 'admin')) {
+      console.warn('Access denied: admin role required', {
+        path: to.path,
+        userRole: payload.role,
+      })
+      // 无权限，重定向到403页面
+      return { path: '/403' }
+    }
+  }
+
+  // Token 有效且权限足够，允许访问
   return true
 })
 

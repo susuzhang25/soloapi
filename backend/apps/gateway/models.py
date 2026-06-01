@@ -6,6 +6,31 @@ from django.db import models
 from django.db.models import Q
 
 
+# ============================================================================
+# ⚠️  WARNING: 模型归属混乱问题
+# ============================================================================
+# 以下模型定义在 gateway/models.py 中，但通过 app_label 指向其他 app
+# 这是历史遗留的架构问题，导致：
+# 1. 维护成本高：开发者需要在 gateway 模块中查找业务模型
+# 2. 迁移风险高：数据库迁移文件分散，难以追踪
+# 3. 跨 app 依赖强耦合：违反 Django 最佳实践
+# 4. 排障成本高：问题定位困难，日志追踪复杂
+#
+# 计划：
+# - 短期（已完成）：添加清晰的文档注释和导入别名
+# - 中期（规划中）：创建迁移脚本，逐步将模型移回正确的 app
+# - 长期（v2.0）：完成架构重构，建立守护规则
+#
+# 相关文档：docs/architecture/model_refactoring_plan.md
+# ============================================================================
+
+
+# ── Users App Models ──────────────────────────────────────────────────────
+# 实际属于: apps.users
+# 正确位置: apps/users/models.py
+# 临时导入: from apps.users.models import User
+
+
 class User(AbstractUser):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
     display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
@@ -51,6 +76,12 @@ class User(AbstractUser):
         if not self.display_name:
             self.display_name = self.username
         super().save(*args, **kwargs)
+
+
+# ── Wallet App Models ─────────────────────────────────────────────────────
+# 实际属于: apps.wallet
+# 正确位置: apps/wallet/models.py
+# 临时导入: from apps.wallet.models import Transaction
 
 
 class Transaction(models.Model):
@@ -114,6 +145,10 @@ class Transaction(models.Model):
 
     def __str__(self):
         return f"{self.user.username} {self.type} {self.amount}"
+
+
+# ── Gateway App Models (正确归属) ─────────────────────────────────────────
+# 以下模型正确属于 gateway app
 
 
 class Provider(models.Model):
@@ -308,6 +343,12 @@ class ModelMapping(models.Model):
         return f"{self.platform_model} -> {self.provider_model}"
 
 
+# ── Products App Models ───────────────────────────────────────────────────
+# 实际属于: apps.products
+# 正确位置: apps/products/models.py
+# 临时导入: from apps.products.models import ModelPricing
+
+
 class ModelPricing(models.Model):
     model_id = models.CharField(max_length=200, primary_key=True, verbose_name="模型ID")
     display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
@@ -452,6 +493,12 @@ class VirtualModelCandidate(models.Model):
     def __str__(self):
         provider = self.provider.name if self.provider else "any provider"
         return f"{self.virtual_model.model_id} -> {self.target_model} ({provider})"
+
+
+# ── Billing App Models ────────────────────────────────────────────────────
+# 实际属于: apps.billing
+# 正确位置: apps/billing/models.py
+# 临时导入: from apps.billing.models import UserRequestQuota, CreditPackage, CreditRechargeOrder
 
 
 class UserRequestQuota(models.Model):

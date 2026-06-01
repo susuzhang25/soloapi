@@ -9,8 +9,11 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from datetime import UTC, timedelta
+from datetime import timedelta, timezone
 from decimal import Decimal
+
+# Python 3.10 兼容性
+UTC = timezone.utc
 
 import httpx
 from asgiref.sync import sync_to_async
@@ -194,6 +197,60 @@ def _check_estimated_input_cost(
             status=402,
         )
     return None
+
+
+def _reserve_credits_for_request(
+    api_key: ApiKey | None,
+    model: str,
+    body: dict,
+    request_id: str,
+) -> tuple[Decimal | None, JsonResponse | None]:
+    """Reserve credits for a request. Returns (reserved_amount, error_response)."""
+    from apps.wallet.ledger import CreditLedgerService
+    
+    user = getattr(api_key, "user", None) if api_key else None
+    if user is None:
+        return None, None
+    user_id = _valid_uuid(getattr(user, "id", None))
+    if not user_id:
+        return None, None
+    if user_id and has_usable_request_quota(user_id, model):
+        return None, None
+
+    balance = getattr(user, "balance", None)
+    if balance is None and user_id:
+        balance = AccountStateService.get_balance(user_id)
+    if balance is None:
+        return None, None
+
+    # Estimate cost and reserve
+    input_tokens = _estimate_input_tokens(body)
+    costs = CostService.calculate(model, input_tokens=input_tokens)
+    estimated_credits = costs.get("charged_credits", Decimal("0"))
+    
+    # Add 20% buffer for output tokens
+    reserve_amount = estimated_credits * Decimal("1.2")
+    
+    try:
+        CreditLedgerService.reserve_balance(
+            user_id=user_id,
+            amount=reserve_amount,
+            reference_type="request_log",
+            reference_id=request_id,
+        )
+        return reserve_amount, None
+    except ValueError as exc:
+        return None, JsonResponse(
+            {
+                "error": {
+                    "type": "insufficient_balance",
+                    "message": str(exc),
+                    "estimated_credits": str(reserve_amount),
+                    "balance": str(balance),
+                }
+            },
+            status=402,
+        )
 
 
 async def _record_and_bill(

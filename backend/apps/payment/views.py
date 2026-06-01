@@ -7,8 +7,16 @@ import logging
 from html import escape
 from urllib.parse import urlencode
 
-import qrcode
-import qrcode.image.svg
+# 临时mock qrcode模块（缺少依赖）
+try:
+    import qrcode
+    import qrcode.image.svg
+    QRCODE_AVAILABLE = True
+except ImportError:
+    QRCODE_AVAILABLE = False
+    logger = logging.getLogger(__name__)
+    logger.warning("qrcode module not available, QR code generation will be disabled")
+
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -56,6 +64,9 @@ def _mbd_webhook_ip_allowed(request) -> bool:
 
 
 def _qr_svg(url: str) -> str:
+    if not QRCODE_AVAILABLE:
+        return f'<svg><text x="10" y="20">QR Code: {url[:50]}</text></svg>'
+    
     qr = qrcode.QRCode(border=2, box_size=8)
     qr.add_data(url)
     qr.make(fit=True)

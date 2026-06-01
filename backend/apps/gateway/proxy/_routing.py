@@ -9,8 +9,11 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from datetime import UTC, timedelta
+from datetime import timedelta, timezone
 from decimal import Decimal
+
+# Python 3.10 兼容性
+UTC = timezone.utc
 
 import httpx
 from asgiref.sync import sync_to_async

@@ -111,6 +111,9 @@ async def _stream_with_failover(
     Yields SSE-formatted bytes.  Billing happens inside the generator so tokens
     are counted even if the stream terminates mid-flight.
     """
+    # Import AsyncHealthService at function scope to avoid circular imports
+    from gateway.services.health_async import AsyncHealthService
+    
     last_error = "All providers failed"
     request_started = request_started or start
     billing_model = billing_model or model
@@ -180,21 +183,21 @@ async def _stream_with_failover(
                         if decision.key_error:
                             await sync_to_async(_pkg()._key_error)(key, decision.key_error)
                         if decision.mark_provider_failed:
-                            await sync_to_async(_pkg().HealthService.record_failure)(
+                            await AsyncHealthService.record_failure(
                                 str(provider.id),
                                 decision.provider_error or last_error,
                                 force_circuit_break=decision.force_circuit_break,
                             )
-                            await sync_to_async(_pkg().HealthService.record_model_failure)(
+                            await AsyncHealthService.record_model_failure(
                                 str(provider.id), model, decision.provider_error or last_error
                             )
                         if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
-                            await sync_to_async(_pkg().HealthService.record_failure)(
+                            await AsyncHealthService.record_failure(
                                 str(provider.id),
                                 decision.provider_error or last_error,
                                 force_circuit_break=decision.force_circuit_break,
                             )
-                            await sync_to_async(_pkg().HealthService.record_model_failure)(
+                            await AsyncHealthService.record_model_failure(
                                 str(provider.id), model, decision.provider_error or last_error
                             )
                             break
@@ -227,10 +230,10 @@ async def _stream_with_failover(
                                 yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await sync_to_async(_pkg().HealthService.record_success)(
+                                    await AsyncHealthService.record_success(
                                         str(provider.id), first_token_ms
                                     )
-                                    await sync_to_async(_pkg().HealthService.record_model_success)(
+                                    await AsyncHealthService.record_model_success(
                                         str(provider.id), model, first_token_ms
                                     )
                                     success_recorded = True
@@ -252,10 +255,10 @@ async def _stream_with_failover(
                                 yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await sync_to_async(_pkg().HealthService.record_success)(
+                                    await AsyncHealthService.record_success(
                                         str(provider.id), first_token_ms
                                     )
-                                    await sync_to_async(_pkg().HealthService.record_model_success)(
+                                    await AsyncHealthService.record_model_success(
                                         str(provider.id), model, first_token_ms
                                     )
                                     success_recorded = True
@@ -300,10 +303,10 @@ async def _stream_with_failover(
                                 event_lines = []
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await sync_to_async(_pkg().HealthService.record_success)(
+                                    await AsyncHealthService.record_success(
                                         str(provider.id), first_token_ms
                                     )
-                                    await sync_to_async(_pkg().HealthService.record_model_success)(
+                                    await AsyncHealthService.record_model_success(
                                         str(provider.id), model, first_token_ms
                                     )
                                     success_recorded = True
@@ -317,10 +320,10 @@ async def _stream_with_failover(
                                     yield _encode_sse_event(event_lines)
                                     if not success_recorded:
                                         await sync_to_async(_pkg()._key_success)(key)
-                                        await sync_to_async(_pkg().HealthService.record_success)(
+                                        await AsyncHealthService.record_success(
                                             str(provider.id), first_token_ms
                                         )
-                                        await sync_to_async(_pkg().HealthService.record_model_success)(
+                                        await AsyncHealthService.record_model_success(
                                             str(provider.id), model, first_token_ms
                                         )
                                         success_recorded = True
@@ -338,15 +341,15 @@ async def _stream_with_failover(
                         if stream_ok and committed and not success_recorded:
                             latency = int((time.monotonic() - start) * 1000)
                             await sync_to_async(_pkg()._key_success)(key)
-                            await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), latency)
-                            await sync_to_async(_pkg().HealthService.record_model_success)(
+                            await AsyncHealthService.record_success(str(provider.id), latency)
+                            await AsyncHealthService.record_model_success(
                                 str(provider.id), model, latency
                             )
                             success_recorded = True
                         if not stream_ok:
                             await sync_to_async(_pkg()._key_error)(key, stream_error)
-                            await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), stream_error)
-                            await sync_to_async(_pkg().HealthService.record_model_failure)(
+                            await AsyncHealthService.record_failure(str(provider.id), stream_error)
+                            await AsyncHealthService.record_model_failure(
                                 str(provider.id), model, stream_error
                             )
                         # Always record billing for what was received
@@ -396,8 +399,8 @@ async def _stream_with_failover(
             except httpx.TimeoutException:
                 last_error = "Upstream timeout"
                 logger.warning("Upstream timeout: provider=%s url=%s model=%s", provider.name, url, model)
-                await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), "timeout")
-                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), model, "timeout")
+                await AsyncHealthService.record_failure(str(provider.id), "timeout")
+                await AsyncHealthService.record_model_failure(str(provider.id), model, "timeout")
                 await sync_to_async(_pkg()._key_cooldown)(key, GatewayConfigService.get("cooldown_timeout", 60))
                 # Try next key
             except Exception as exc:
@@ -412,8 +415,8 @@ async def _stream_with_failover(
                     model,
                     last_error,
                 )
-                await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), last_error)
-                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), model, last_error)
+                await AsyncHealthService.record_failure(str(provider.id), last_error)
+                await AsyncHealthService.record_model_failure(str(provider.id), model, last_error)
                 # Try next key
 
         # All keys for this provider exhausted without success – CB already updated per error
@@ -460,6 +463,9 @@ async def _stream_route_attempts_with_failover(
     max_key_attempts: int,
     timeout: int,
 ) -> AsyncGenerator[bytes, None]:
+    # Import AsyncHealthService at function scope to avoid circular imports
+    from gateway.services.health_async import AsyncHealthService
+    
     last_error = "All virtual model candidates failed"
     last_index = len(route_attempts) - 1
 
@@ -493,13 +499,12 @@ async def _stream_route_attempts_with_failover(
             yield _stream_error_chunk("billing_error", "Insufficient balance")
             return
 
-        estimated_cost_err = await sync_to_async(_pkg()._check_estimated_input_cost, thread_sensitive=False)(
-            api_key,
-            billing_model,
-            body,
+        # ── Credit reservation (prevents race conditions) ──────────────────────
+        reserved_amount, reservation_err = await sync_to_async(_pkg()._reserve_credits_for_request, thread_sensitive=False)(
+            api_key, billing_model, body, request_id
         )
-        if estimated_cost_err:
-            yield _stream_error_chunk("billing_error", "Estimated input cost exceeds available balance")
+        if reservation_err:
+            yield _stream_error_chunk("billing_error", "Insufficient balance for reservation")
             return
 
         yielded = False
@@ -550,11 +555,82 @@ async def _dispatch(
     """Authenticate, check balance, then attempt providers with key failover."""
     request_started = time.monotonic()
     trace_id = _trace_id_from_request(request, request_id)
+    client_ip = request.META.get("REMOTE_ADDR", "")
+    
+    # Import AsyncHealthService at function scope to avoid circular imports
+    from gateway.services.health_async import AsyncHealthService
+    
+    # ── Rate limiting (before authentication) ──────────────────────────────
+    from gateway.services.rate_limiter import RateLimiterService
+    
+    # IP-based rate limiting (first line of defense)
+    ip_limit_result = await sync_to_async(RateLimiterService.check_ip_rate_limit, thread_sensitive=False)(
+        client_ip, limit=1000, window_seconds=60
+    )
+    if not ip_limit_result.allowed:
+        response = JsonResponse(
+            {
+                "error": {
+                    "type": "rate_limit_exceeded",
+                    "message": f"Rate limit exceeded. Try again in {ip_limit_result.retry_after} seconds.",
+                }
+            },
+            status=429,
+        )
+        response["X-RateLimit-Limit"] = str(ip_limit_result.limit)
+        response["X-RateLimit-Remaining"] = str(ip_limit_result.remaining)
+        response["X-RateLimit-Reset"] = str(ip_limit_result.reset_at)
+        response["Retry-After"] = str(ip_limit_result.retry_after)
+        return _attach_request_id(response, request_id)
+    
+    # ── Authentication ──────────────────────────────────────────────────────
     auth_started = request_started
     api_key, err = await sync_to_async(_pkg()._authenticate, thread_sensitive=False)(request)
     auth_ms = int((time.monotonic() - auth_started) * 1000)
     if err:
         return _attach_request_id(err, request_id)
+    
+    # ── User/API key rate limiting (after authentication) ──────────────────
+    if api_key:
+        api_key_limit_result = await sync_to_async(RateLimiterService.check_api_key_rate_limit, thread_sensitive=False)(
+            str(api_key.pk), limit=100, window_seconds=60
+        )
+        if not api_key_limit_result.allowed:
+            response = JsonResponse(
+                {
+                    "error": {
+                        "type": "rate_limit_exceeded",
+                        "message": f"API key rate limit exceeded. Try again in {api_key_limit_result.retry_after} seconds.",
+                    }
+                },
+                status=429,
+            )
+            response["X-RateLimit-Limit"] = str(api_key_limit_result.limit)
+            response["X-RateLimit-Remaining"] = str(api_key_limit_result.remaining)
+            response["X-RateLimit-Reset"] = str(api_key_limit_result.reset_at)
+            response["Retry-After"] = str(api_key_limit_result.retry_after)
+            return _attach_request_id(response, request_id)
+        
+        user = getattr(api_key, "user", None)
+        if user:
+            user_limit_result = await sync_to_async(RateLimiterService.check_user_rate_limit, thread_sensitive=False)(
+                str(user.pk), limit=200, window_seconds=60
+            )
+            if not user_limit_result.allowed:
+                response = JsonResponse(
+                    {
+                        "error": {
+                            "type": "rate_limit_exceeded",
+                            "message": f"User rate limit exceeded. Try again in {user_limit_result.retry_after} seconds.",
+                        }
+                    },
+                    status=429,
+                )
+                response["X-RateLimit-Limit"] = str(user_limit_result.limit)
+                response["X-RateLimit-Remaining"] = str(user_limit_result.remaining)
+                response["X-RateLimit-Reset"] = str(user_limit_result.reset_at)
+                response["Retry-After"] = str(user_limit_result.retry_after)
+                return _attach_request_id(response, request_id)
 
     user_agent = _client_header(request, "User-Agent")
     detected_app_type = _detect_client_app(request, app_type)
@@ -655,11 +731,12 @@ async def _dispatch(
     if balance_err:
         return _attach_request_id(balance_err, request_id)
 
-    estimated_cost_err = await sync_to_async(_pkg()._check_estimated_input_cost, thread_sensitive=False)(
-        api_key, billing_model, body
+    # ── Credit reservation (prevents race conditions) ──────────────────────
+    reserved_amount, reservation_err = await sync_to_async(_pkg()._reserve_credits_for_request, thread_sensitive=False)(
+        api_key, billing_model, body, request_id
     )
-    if estimated_cost_err:
-        return _attach_request_id(estimated_cost_err, request_id)
+    if reservation_err:
+        return _attach_request_id(reservation_err, request_id)
 
     last_error = "All providers failed"
 
@@ -756,21 +833,21 @@ async def _dispatch(
                     if decision.key_error:
                         await sync_to_async(_pkg()._key_error)(key, decision.key_error)
                     if decision.mark_provider_failed:
-                        await sync_to_async(_pkg().HealthService.record_failure)(
+                        await AsyncHealthService.record_failure(
                             str(provider.id),
                             decision.provider_error or decision.last_error,
                             force_circuit_break=decision.force_circuit_break,
                         )
-                        await sync_to_async(_pkg().HealthService.record_model_failure)(
+                        await AsyncHealthService.record_model_failure(
                             str(provider.id), route_model, decision.provider_error or decision.last_error
                         )
                     if decision.mark_provider_failed_on_exhausted and key_attempt + 1 >= max_key_attempts:
-                        await sync_to_async(_pkg().HealthService.record_failure)(
+                        await AsyncHealthService.record_failure(
                             str(provider.id),
                             decision.provider_error or decision.last_error,
                             force_circuit_break=decision.force_circuit_break,
                         )
-                        await sync_to_async(_pkg().HealthService.record_model_failure)(
+                        await AsyncHealthService.record_model_failure(
                             str(provider.id), route_model, decision.provider_error or decision.last_error
                         )
                         break
@@ -781,10 +858,8 @@ async def _dispatch(
                 # 2xx / 3xx → success
                 provider_succeeded = True
                 _run_sync_background(_pkg()._key_success, key)
-                _run_sync_background(_pkg().HealthService.record_success, str(provider.id), latency)
-                _run_sync_background(
-                    _pkg().HealthService.record_model_success, str(provider.id), route_model, upstream_ms
-                )
+                asyncio.create_task(AsyncHealthService.record_success(str(provider.id), latency))
+                asyncio.create_task(AsyncHealthService.record_model_success(str(provider.id), route_model, upstream_ms))
 
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = extract_usage_tokens(
                     resp_data, effective_protocol
@@ -840,8 +915,8 @@ async def _dispatch(
                 await sync_to_async(_pkg()._key_cooldown)(key, GatewayConfigService.get("cooldown_timeout", 60))
                 await sync_to_async(_pkg()._key_error)(key, "timeout")
                 if key_attempt + 1 >= max_key_attempts:
-                    await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), "timeout")
-                    await sync_to_async(_pkg().HealthService.record_model_failure)(
+                    await AsyncHealthService.record_failure(str(provider.id), "timeout")
+                    await AsyncHealthService.record_model_failure(
                         str(provider.id), route_model, "timeout"
                     )
                     break
@@ -857,8 +932,8 @@ async def _dispatch(
                 )
                 await sync_to_async(_pkg()._key_error)(key, last_error)
                 if key_attempt + 1 >= max_key_attempts:
-                    await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), last_error)
-                    await sync_to_async(_pkg().HealthService.record_model_failure)(
+                    await AsyncHealthService.record_failure(str(provider.id), last_error)
+                    await AsyncHealthService.record_model_failure(
                         str(provider.id), route_model, last_error
                     )
                     break
@@ -867,8 +942,8 @@ async def _dispatch(
         # All keys for this provider exhausted; if no success, update CB one final time
         # (ensures CB state is updated even when errors were purely key-level, e.g. all 401s)
         if not provider_succeeded and tried_key_ids:
-            await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), last_error)
-            await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), route_model, last_error)
+            await AsyncHealthService.record_failure(str(provider.id), last_error)
+            await AsyncHealthService.record_model_failure(str(provider.id), route_model, last_error)
 
     response = JsonResponse({"error": {"type": "upstream_error", "message": last_error}}, status=503)
     _emit_request_trace(

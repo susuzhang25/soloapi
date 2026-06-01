@@ -60,6 +60,7 @@ from ._billing import (
     _estimate_input_tokens,
     _iter_text_for_token_estimate,
     _record_and_bill,
+    _reserve_credits_for_request,
     _valid_uuid,
     _write_dead_letter,
 )

@@ -19,9 +19,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+# Python 3.10 兼容性
+UTC = timezone.utc
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction as db_transaction
