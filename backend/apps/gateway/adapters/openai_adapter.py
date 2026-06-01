@@ -252,6 +252,40 @@ class OpenAIAdapter:
         return None
 
     @staticmethod
+    def _responses_tools_to_chat(tools: list[dict]) -> list[dict]:
+        converted = []
+        for tool in tools or []:
+            if not isinstance(tool, dict):
+                continue
+            if tool.get("type") == "function" and isinstance(tool.get("function"), dict):
+                converted.append(tool)
+                continue
+            if tool.get("type") == "function":
+                name = tool.get("name")
+                if not name:
+                    continue
+                function: dict[str, Any] = {
+                    "name": name,
+                    "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
+                }
+                if "description" in tool:
+                    function["description"] = tool.get("description") or ""
+                if "strict" in tool:
+                    function["strict"] = tool["strict"]
+                converted.append({"type": "function", "function": function})
+                continue
+            converted.append(tool)
+        return converted
+
+    @staticmethod
+    def _responses_tool_choice_to_chat(tool_choice: Any) -> Any:
+        if isinstance(tool_choice, dict) and tool_choice.get("type") == "function":
+            name = tool_choice.get("name") or (tool_choice.get("function") or {}).get("name")
+            if name:
+                return {"type": "function", "function": {"name": name}}
+        return tool_choice
+
+    @staticmethod
     def to_anthropic(body: dict) -> dict:
         messages = []
         system = None
@@ -902,9 +936,13 @@ class OpenAIAdapter:
         if "max_output_tokens" in result:
             result["max_tokens"] = result.pop("max_output_tokens")
         if "tools" in body:
-            result["tools"] = body["tools"]
+            result["tools"] = OpenAIAdapter._responses_tools_to_chat(body["tools"])
         if "tool_choice" in body:
-            result["tool_choice"] = body["tool_choice"]
+            result["tool_choice"] = OpenAIAdapter._responses_tool_choice_to_chat(body["tool_choice"])
+        if result.get("stream") and "stream_options" not in body:
+            result["stream_options"] = {"include_usage": True}
+        elif "stream_options" in body:
+            result["stream_options"] = body["stream_options"]
         return result
 
     @staticmethod

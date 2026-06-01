@@ -238,6 +238,56 @@ class TestResponsesToChat:
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc123", "detail": "low"}},
         ]
 
+    def test_converts_responses_function_tools_to_chat_tools(self):
+        body = {
+            "model": "gpt-5.5",
+            "input": "create a probe file",
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "exec_command",
+                    "description": "Run a shell command",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"cmd": {"type": "string"}},
+                        "required": ["cmd"],
+                    },
+                    "strict": False,
+                }
+            ],
+            "tool_choice": {"type": "function", "name": "exec_command"},
+        }
+
+        out = OpenAIAdapter.responses_to_chat(body)
+
+        assert out["tools"] == [
+            {
+                "type": "function",
+                "function": {
+                    "name": "exec_command",
+                    "description": "Run a shell command",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"cmd": {"type": "string"}},
+                        "required": ["cmd"],
+                    },
+                    "strict": False,
+                },
+            }
+        ]
+        assert out["tool_choice"] == {"type": "function", "function": {"name": "exec_command"}}
+
+    def test_responses_stream_requests_usage_from_chat_upstream(self):
+        body = {
+            "model": "gpt-5.5",
+            "input": "hi",
+            "stream": True,
+        }
+
+        out = OpenAIAdapter.responses_to_chat(body)
+
+        assert out["stream_options"] == {"include_usage": True}
+
 
 class TestFromOpenAI:
     def test_converts_response_structure(self):
