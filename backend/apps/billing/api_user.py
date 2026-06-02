@@ -61,7 +61,12 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
         methods = PaymentService.available_methods()
         if payload.payway not in methods:
             raise ValueError("Unsupported payment method")
-        if payload.payway == "lemonsqueezy":
+        direct_checkout = payload.payway in {"lemonsqueezy", "stripe"}
+        direct_checkout = direct_checkout or (payload.payway == "alipay" and PaymentService.get_alipay_provider() is not None)
+        direct_checkout = direct_checkout or (
+            payload.payway == "wx" and PaymentService.get_wechat_pay_provider() is not None
+        )
+        if direct_checkout:
             result = PaymentService.create_checkout(order=order, payway=payload.payway, return_url=return_url)
             return {"pay_url": result.pay_url, "pay_html": result.pay_html}
         token = PaymentService.ensure_checkout_token(order)

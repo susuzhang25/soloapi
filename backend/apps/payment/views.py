@@ -66,7 +66,7 @@ def _mbd_webhook_ip_allowed(request) -> bool:
 def _qr_svg(url: str) -> str:
     if not QRCODE_AVAILABLE:
         return f'<svg><text x="10" y="20">QR Code: {url[:50]}</text></svg>'
-    
+
     qr = qrcode.QRCode(border=2, box_size=8)
     qr.add_data(url)
     qr.make(fit=True)
@@ -499,6 +499,73 @@ def lemonsqueezy_payment_callback(request):
     except Exception:
         logger.exception("Lemon Squeezy webhook processing error")
         return JsonResponse({"status": "error", "message": "server error"}, status=500)
+
+
+@csrf_exempt
+@require_POST
+def stripe_payment_callback(request):
+    if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
+        return JsonResponse({"status": "error", "message": "content type must be application/json"}, status=415)
+    try:
+        payload = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"status": "error", "message": "invalid json"}, status=400)
+    try:
+        PaymentService.handle_stripe_webhook(
+            payload=payload,
+            raw_body=request.body,
+            signature=request.META.get("HTTP_STRIPE_SIGNATURE", ""),
+        )
+        return JsonResponse({"status": "ok"})
+    except ValueError as exc:
+        logger.warning("Stripe webhook error: %s", exc)
+        return JsonResponse({"status": "error", "message": str(exc)}, status=400)
+    except Exception:
+        logger.exception("Stripe webhook processing error")
+        return JsonResponse({"status": "error", "message": "server error"}, status=500)
+
+
+@csrf_exempt
+@require_POST
+def alipay_payment_callback(request):
+    payload = {key: value for key, value in request.POST.items()}
+    if not payload:
+        return JsonResponse({"status": "error", "message": "missing form payload"}, status=400)
+    try:
+        PaymentService.handle_alipay_webhook(payload)
+        return HttpResponse("success", content_type="text/plain; charset=utf-8")
+    except ValueError as exc:
+        logger.warning("Alipay webhook error: %s", exc)
+        return HttpResponse("fail", status=400, content_type="text/plain; charset=utf-8")
+    except Exception:
+        logger.exception("Alipay webhook processing error")
+        return HttpResponse("fail", status=500, content_type="text/plain; charset=utf-8")
+
+
+@csrf_exempt
+@require_POST
+def wechat_pay_payment_callback(request):
+    if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
+        return JsonResponse({"code": "FAIL", "message": "content type must be application/json"}, status=415)
+    try:
+        payload = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"code": "FAIL", "message": "invalid json"}, status=400)
+    try:
+        PaymentService.handle_wechat_pay_webhook(
+            payload=payload,
+            raw_body=request.body,
+            signature=request.META.get("HTTP_WECHATPAY_SIGNATURE", ""),
+            timestamp=request.META.get("HTTP_WECHATPAY_TIMESTAMP", ""),
+            nonce=request.META.get("HTTP_WECHATPAY_NONCE", ""),
+        )
+        return JsonResponse({"code": "SUCCESS", "message": "success"})
+    except ValueError as exc:
+        logger.warning("WeChat Pay webhook error: %s", exc)
+        return JsonResponse({"code": "FAIL", "message": str(exc)}, status=400)
+    except Exception:
+        logger.exception("WeChat Pay webhook processing error")
+        return JsonResponse({"code": "FAIL", "message": "server error"}, status=500)
 
 
 @require_GET

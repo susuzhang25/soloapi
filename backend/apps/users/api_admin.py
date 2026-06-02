@@ -33,6 +33,8 @@ def list_users(request, limit: int = 500, offset: int = 0):
 def create_user(request, payload: UserCreateIn):
     if User.objects.filter(username=payload.username).exists():
         raise HttpError(400, "用户名已存在")
+    if payload.email and User.objects.filter(email__iexact=payload.email.strip()).exists():
+        raise HttpError(400, "Email already exists")
     user = User.objects.create_user(
         username=payload.username,
         password=payload.password,
@@ -58,6 +60,8 @@ def update_user(
     if display_name:
         user.display_name = display_name
     if email:
+        if User.objects.filter(email__iexact=email.strip()).exclude(pk=user.pk).exists():
+            raise HttpError(400, "Email already exists")
         user.email = email
     if role:
         user.role = role

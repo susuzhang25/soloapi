@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pytest
-from django.test import Client
+from django.test import Client, override_settings
 
 from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.payment.models import PaymentSettings
@@ -50,6 +50,7 @@ def test_user_can_create_recharge_order_via_api():
 
 
 @pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="")
 def test_user_billing_api_lists_packages_orders_payment_methods_and_cancels():
     user = User.objects.create_user(username="billing-user-api", password="pw1234", balance=Decimal("0"))
     active_package = CreditPackage.objects.create(

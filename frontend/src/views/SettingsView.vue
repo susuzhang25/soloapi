@@ -54,6 +54,7 @@ import {
   getGatewaySettings,
   getPaymentSettings,
   getLoginSettings,
+  testLoginEmailSettings,
   updateGatewaySettings,
   updatePaymentSettings,
   updateLoginSettings,
@@ -460,6 +461,15 @@ const paymentSaving = ref(false)
 const showMbdKey = ref(false)
 const showLemonApiKey = ref(false)
 const showLemonSigningSecret = ref(false)
+const showStripeSecretKey = ref(false)
+const showStripeWebhookSecret = ref(false)
+const showAlipayPrivateKey = ref(false)
+const showAlipayPublicKey = ref(false)
+const showWechatApiKey = ref(false)
+const showWechatPrivateKey = ref(false)
+const showWechatPlatformPublicKey = ref(false)
+const showGithubClientSecret = ref(false)
+const showSmtpPassword = ref(false)
 
 async function fetchPaymentSettings() {
   paymentLoading.value = true
@@ -490,6 +500,8 @@ async function savePaymentSettings() {
 const loginSettings = ref<LoginSettings | null>(null)
 const loginLoading = ref(false)
 const loginSaving = ref(false)
+const loginTestEmailRecipient = ref('')
+const loginTestingEmail = ref(false)
 
 async function fetchLoginSettings() {
   loginLoading.value = true
@@ -513,6 +525,19 @@ async function saveLoginSettings() {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     loginSaving.value = false
+  }
+}
+
+async function sendLoginTestEmail() {
+  if (!loginSettings.value || !loginTestEmailRecipient.value.trim()) return
+  loginTestingEmail.value = true
+  try {
+    await testLoginEmailSettings(connection.value, loginTestEmailRecipient.value.trim())
+    setFeedback('success', t('settings.smtpTestSent'))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    loginTestingEmail.value = false
   }
 }
 
@@ -1212,6 +1237,179 @@ function onTabChange(tab: SettingsTab) {
           </CardContent>
         </Card>
 
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <CreditCard class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.stripeTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.stripeDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.stripeEnabled') }}</Label>
+              <Switch v-model:model-value="paymentSettings.stripe_enabled" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.stripeSecretKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="paymentSettings.stripe_secret_key"
+                  :type="showStripeSecretKey ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                  placeholder="sk_live_..."
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showStripeSecretKey = !showStripeSecretKey">
+                  <Eye v-if="!showStripeSecretKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <Label>{{ t('settings.stripeWebhookSecret') }}</Label>
+                <div class="flex items-center gap-2">
+                  <Input
+                    v-model="paymentSettings.stripe_webhook_secret"
+                    :type="showStripeWebhookSecret ? 'text' : 'password'"
+                    class="flex-1 font-mono text-xs"
+                    placeholder="whsec_..."
+                  />
+                  <Button variant="ghost" size="sm" class="shrink-0" @click="showStripeWebhookSecret = !showStripeWebhookSecret">
+                    <Eye v-if="!showStripeWebhookSecret" class="size-4" />
+                    <EyeOff v-else class="size-4" />
+                  </Button>
+                </div>
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.stripeCurrency') }}</Label>
+                <Input v-model="paymentSettings.stripe_price_currency" class="font-mono text-xs" placeholder="USD" />
+              </div>
+            </div>
+            <p class="text-xs text-muted-foreground">{{ t('settings.stripeWebhookHelp') }}</p>
+          </CardContent>
+        </Card>
+
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <CreditCard class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.alipayTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.alipayDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.alipayEnabled') }}</Label>
+              <Switch v-model:model-value="paymentSettings.alipay_enabled" />
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <Label>{{ t('settings.alipayAppId') }}</Label>
+                <Input v-model="paymentSettings.alipay_app_id" class="font-mono text-xs" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.alipayGatewayUrl') }}</Label>
+                <Input v-model="paymentSettings.alipay_gateway_url" class="font-mono text-xs" />
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.alipayPrivateKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="paymentSettings.alipay_private_key"
+                  :type="showAlipayPrivateKey ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showAlipayPrivateKey = !showAlipayPrivateKey">
+                  <Eye v-if="!showAlipayPrivateKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.alipayPublicKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="paymentSettings.alipay_public_key"
+                  :type="showAlipayPublicKey ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showAlipayPublicKey = !showAlipayPublicKey">
+                  <Eye v-if="!showAlipayPublicKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.alipayWebhookHelp') }}</p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <CreditCard class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.wechatPayTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.wechatPayDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.wechatPayEnabled') }}</Label>
+              <Switch v-model:model-value="paymentSettings.wechat_pay_enabled" />
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <Label>{{ t('settings.wechatPayAppId') }}</Label>
+                <Input v-model="paymentSettings.wechat_pay_app_id" class="font-mono text-xs" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.wechatPayMchId') }}</Label>
+                <Input v-model="paymentSettings.wechat_pay_mch_id" class="font-mono text-xs" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.wechatPaySerialNo') }}</Label>
+                <Input v-model="paymentSettings.wechat_pay_cert_serial_no" class="font-mono text-xs" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.wechatPayPlatformKeyId') }}</Label>
+                <Input v-model="paymentSettings.wechat_pay_platform_public_key_id" class="font-mono text-xs" />
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.wechatPayApiKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input v-model="paymentSettings.wechat_pay_api_v3_key" :type="showWechatApiKey ? 'text' : 'password'" class="flex-1 font-mono text-xs" />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showWechatApiKey = !showWechatApiKey">
+                  <Eye v-if="!showWechatApiKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.wechatPayPrivateKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input v-model="paymentSettings.wechat_pay_private_key" :type="showWechatPrivateKey ? 'text' : 'password'" class="flex-1 font-mono text-xs" />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showWechatPrivateKey = !showWechatPrivateKey">
+                  <Eye v-if="!showWechatPrivateKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.wechatPayPlatformPublicKey') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input v-model="paymentSettings.wechat_pay_platform_public_key" :type="showWechatPlatformPublicKey ? 'text' : 'password'" class="flex-1 font-mono text-xs" />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showWechatPlatformPublicKey = !showWechatPlatformPublicKey">
+                  <Eye v-if="!showWechatPlatformPublicKey" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.wechatPayWebhookHelp') }}</p>
+            </div>
+          </CardContent>
+        </Card>
+
         <div class="flex items-center gap-3">
           <Button :disabled="paymentSaving" @click="savePaymentSettings">
             <LoaderCircle v-if="paymentSaving" class="mr-2 size-4 animate-spin" />
@@ -1233,6 +1431,105 @@ function onTabChange(tab: SettingsTab) {
           <CardHeader>
             <div class="flex items-center gap-2">
               <LogIn class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.emailLoginTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.emailLoginDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.emailLoginEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.email_login_enabled" />
+            </div>
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.emailRegistrationEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.email_registration_enabled" />
+            </div>
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.emailCodeLoginEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.email_code_login_enabled" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <LogIn class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.smtpTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.smtpDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.smtpEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.smtp_enabled" />
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <Label>{{ t('settings.smtpHost') }}</Label>
+                <Input v-model="loginSettings.smtp_host" class="font-mono text-xs" placeholder="smtp.example.com" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.smtpPort') }}</Label>
+                <Input v-model.number="loginSettings.smtp_port" type="number" class="font-mono text-xs" placeholder="587" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.smtpUsername') }}</Label>
+                <Input v-model="loginSettings.smtp_username" class="font-mono text-xs" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.smtpEncryption') }}</Label>
+                <Select v-model="loginSettings.smtp_encryption">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="starttls">STARTTLS</SelectItem>
+                    <SelectItem value="ssl">SSL/TLS</SelectItem>
+                    <SelectItem value="none">{{ t('settings.smtpEncryptionNone') }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.smtpFromEmail') }}</Label>
+                <Input v-model="loginSettings.smtp_from_email" type="email" class="font-mono text-xs" placeholder="noreply@example.com" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.smtpFromName') }}</Label>
+                <Input v-model="loginSettings.smtp_from_name" placeholder="SoloAPI" />
+              </div>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.smtpPassword') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="loginSettings.smtp_password"
+                  :type="showSmtpPassword ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showSmtpPassword = !showSmtpPassword">
+                  <Eye v-if="!showSmtpPassword" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-[1fr_auto]">
+              <Input
+                v-model="loginTestEmailRecipient"
+                type="email"
+                class="font-mono text-xs"
+                :placeholder="t('settings.smtpTestRecipientPlaceholder')"
+              />
+              <Button variant="outline" :disabled="loginTestingEmail || !loginTestEmailRecipient.trim()" @click="sendLoginTestEmail">
+                <LoaderCircle v-if="loginTestingEmail" class="mr-2 size-4 animate-spin" />
+                {{ t('settings.smtpSendTest') }}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <LogIn class="size-4 text-muted-foreground" />
               <CardTitle class="text-base font-medium">{{ t('settings.googleLoginTitle') }}</CardTitle>
             </div>
             <p class="text-sm text-muted-foreground">{{ t('settings.googleLoginDescription') }}</p>
@@ -1250,6 +1547,41 @@ function onTabChange(tab: SettingsTab) {
                 :placeholder="t('settings.googleClientIdsPlaceholder')"
               />
               <p class="text-xs text-muted-foreground">{{ t('settings.googleClientIdsHelp') }}</p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex items-center gap-2">
+              <LogIn class="size-4 text-muted-foreground" />
+              <CardTitle class="text-base font-medium">{{ t('settings.githubLoginTitle') }}</CardTitle>
+            </div>
+            <p class="text-sm text-muted-foreground">{{ t('settings.githubLoginDescription') }}</p>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="flex items-center justify-between">
+              <Label>{{ t('settings.githubLoginEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.github_login_enabled" />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.githubClientId') }}</Label>
+              <Input v-model="loginSettings.github_client_id" class="font-mono text-xs" placeholder="Ov23li..." />
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.githubClientSecret') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="loginSettings.github_client_secret"
+                  :type="showGithubClientSecret ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showGithubClientSecret = !showGithubClientSecret">
+                  <Eye v-if="!showGithubClientSecret" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.githubCallbackHelp') }}</p>
             </div>
           </CardContent>
         </Card>

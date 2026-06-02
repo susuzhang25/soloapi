@@ -341,6 +341,23 @@ export interface PaymentSettings {
   lemonsqueezy_store_id: string
   lemonsqueezy_variant_id: string
   lemonsqueezy_test_mode: boolean
+  stripe_enabled: boolean
+  stripe_secret_key: string
+  stripe_webhook_secret: string
+  stripe_price_currency: string
+  alipay_enabled: boolean
+  alipay_app_id: string
+  alipay_private_key: string
+  alipay_public_key: string
+  alipay_gateway_url: string
+  wechat_pay_enabled: boolean
+  wechat_pay_app_id: string
+  wechat_pay_mch_id: string
+  wechat_pay_api_v3_key: string
+  wechat_pay_cert_serial_no: string
+  wechat_pay_private_key: string
+  wechat_pay_platform_public_key: string
+  wechat_pay_platform_public_key_id: string
   updated_at: string
 }
 
@@ -362,8 +379,22 @@ export async function updatePaymentSettings(
 }
 
 export interface LoginSettings {
+  email_login_enabled: boolean
+  email_registration_enabled: boolean
+  email_code_login_enabled: boolean
+  smtp_enabled: boolean
+  smtp_host: string
+  smtp_port: number
+  smtp_username: string
+  smtp_password: string
+  smtp_from_email: string
+  smtp_from_name: string
+  smtp_encryption: string
   google_login_enabled: boolean
   google_client_ids: string
+  github_login_enabled: boolean
+  github_client_id: string
+  github_client_secret: string
   updated_at: string
 }
 
@@ -380,6 +411,16 @@ export async function updateLoginSettings(
 ): Promise<LoginSettings> {
   try {
     const r = await apiClient(config).put<LoginSettings>('/admin/login-settings', data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function testLoginEmailSettings(
+  config: AdminConnectionConfig,
+  recipient: string,
+): Promise<{ detail: string }> {
+  try {
+    const r = await apiClient(config).post<{ detail: string }>('/admin/login-settings/test-email', { recipient })
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }

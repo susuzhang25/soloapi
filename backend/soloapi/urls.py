@@ -7,12 +7,15 @@ from django.urls import path, re_path
 from gateway.api import api, auth_api
 
 from apps.payment.views import (
+    alipay_payment_callback,
     lemonsqueezy_payment_callback,
     mbd_checkout,
     mbd_checkout_qr,
     mbd_checkout_status,
     mbd_payment_callback,
     mbd_wx_checkout,
+    stripe_payment_callback,
+    wechat_pay_payment_callback,
 )
 from gateway import proxy
 
@@ -67,6 +70,9 @@ urlpatterns = [
     path("api/mbd/checkout-status", mbd_checkout_status, name="mbd-checkout-status"),
     path("api/mbd/wx-checkout", mbd_wx_checkout, name="mbd-wx-checkout"),
     path("api/lemonsqueezy/callback", lemonsqueezy_payment_callback, name="lemonsqueezy-callback"),
+    path("api/stripe/callback", stripe_payment_callback, name="stripe-callback"),
+    path("api/alipay/callback", alipay_payment_callback, name="alipay-callback"),
+    path("api/wechat-pay/callback", wechat_pay_payment_callback, name="wechat-pay-callback"),
     # Gateway proxy endpoints
     path("v1", api_root, name="api_root"),
     path("v1/", api_root, name="api_root_slash"),

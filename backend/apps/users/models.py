@@ -7,9 +7,11 @@ from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils.text import slugify
 
 
 class User(AbstractUser):
+    email = models.EmailField(unique=True, verbose_name="email address")
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
     display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
     role = models.CharField(
@@ -50,9 +52,36 @@ class User(AbstractUser):
         return self.role == "admin"
 
     def save(self, *args, **kwargs):
+        if self.email:
+            self.email = self.email.strip().lower()
+        else:
+            base = slugify(self.username or str(self.id)) or str(self.id)
+            self.email = f"{base}@soloapi.local"
         if not self.display_name:
             self.display_name = self.username
         super().save(*args, **kwargs)
 
 
-__all__ = ["User"]
+class EmailVerificationCode(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(db_index=True)
+    purpose = models.CharField(max_length=20, db_index=True)
+    code_hash = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "email_verification_codes"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["email", "purpose", "consumed_at", "expires_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.purpose}:{self.email}"
+
+
+__all__ = ["EmailVerificationCode", "User"]

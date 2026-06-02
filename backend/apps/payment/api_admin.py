@@ -1,8 +1,16 @@
 from gateway.api.deps import _require_admin
 from ninja import Router
+from ninja.errors import HttpError
 
 from apps.payment.models import PaymentSettings
-from apps.payment.schemas import LoginSettingsIn, LoginSettingsOut, PaymentSettingsIn, PaymentSettingsOut
+from apps.payment.schemas import (
+    LoginSettingsIn,
+    LoginSettingsOut,
+    LoginSettingsTestEmailIn,
+    PaymentSettingsIn,
+    PaymentSettingsOut,
+)
+from apps.users.email_auth import generate_code, send_verification_email
 
 router = Router(tags=["Admin"])
 
@@ -18,14 +26,45 @@ def payment_settings_to_dict(settings: PaymentSettings) -> dict:
         "lemonsqueezy_store_id": settings.lemonsqueezy_store_id or "",
         "lemonsqueezy_variant_id": settings.lemonsqueezy_variant_id or "",
         "lemonsqueezy_test_mode": settings.lemonsqueezy_test_mode,
+        "stripe_enabled": settings.stripe_enabled,
+        "stripe_secret_key": mask_secret(settings.stripe_secret_key),
+        "stripe_webhook_secret": mask_secret(settings.stripe_webhook_secret),
+        "stripe_price_currency": settings.stripe_price_currency or "USD",
+        "alipay_enabled": settings.alipay_enabled,
+        "alipay_app_id": settings.alipay_app_id or "",
+        "alipay_private_key": mask_secret(settings.alipay_private_key),
+        "alipay_public_key": mask_secret(settings.alipay_public_key),
+        "alipay_gateway_url": settings.alipay_gateway_url or "https://openapi.alipay.com/gateway.do",
+        "wechat_pay_enabled": settings.wechat_pay_enabled,
+        "wechat_pay_app_id": settings.wechat_pay_app_id or "",
+        "wechat_pay_mch_id": settings.wechat_pay_mch_id or "",
+        "wechat_pay_api_v3_key": mask_secret(settings.wechat_pay_api_v3_key),
+        "wechat_pay_cert_serial_no": settings.wechat_pay_cert_serial_no or "",
+        "wechat_pay_private_key": mask_secret(settings.wechat_pay_private_key),
+        "wechat_pay_platform_public_key": mask_secret(settings.wechat_pay_platform_public_key),
+        "wechat_pay_platform_public_key_id": settings.wechat_pay_platform_public_key_id or "",
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else "",
     }
 
 
 def login_settings_to_dict(settings: PaymentSettings) -> dict:
     return {
+        "email_login_enabled": settings.email_login_enabled,
+        "email_registration_enabled": settings.email_registration_enabled,
+        "email_code_login_enabled": settings.email_code_login_enabled,
+        "smtp_enabled": settings.smtp_enabled,
+        "smtp_host": settings.smtp_host or "",
+        "smtp_port": settings.smtp_port,
+        "smtp_username": settings.smtp_username or "",
+        "smtp_password": mask_secret(settings.smtp_password),
+        "smtp_from_email": settings.smtp_from_email or "",
+        "smtp_from_name": settings.smtp_from_name or "SoloAPI",
+        "smtp_encryption": settings.smtp_encryption or "starttls",
         "google_login_enabled": settings.google_login_enabled,
         "google_client_ids": settings.google_client_ids or "",
+        "github_login_enabled": settings.github_login_enabled,
+        "github_client_id": settings.github_client_id or "",
+        "github_client_secret": mask_secret(settings.github_client_secret),
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else "",
     }
 
@@ -68,6 +107,16 @@ def update_payment_settings(request, payload: PaymentSettingsIn):
             del data["mbd_app_key"]
     preserve_masked_secret(data, "lemonsqueezy_api_key", effective_settings.lemonsqueezy_api_key)
     preserve_masked_secret(data, "lemonsqueezy_signing_secret", effective_settings.lemonsqueezy_signing_secret)
+    for key in (
+        "stripe_secret_key",
+        "stripe_webhook_secret",
+        "alipay_private_key",
+        "alipay_public_key",
+        "wechat_pay_api_v3_key",
+        "wechat_pay_private_key",
+        "wechat_pay_platform_public_key",
+    ):
+        preserve_masked_secret(data, key, getattr(effective_settings, key))
     for key, value in data.items():
         setattr(settings, key, value)
     settings.save()
@@ -85,7 +134,20 @@ def get_login_settings(request):
 def update_login_settings(request, payload: LoginSettingsIn):
     settings = PaymentSettings.load()
     data = payload.dict(exclude_unset=True)
+    preserve_masked_secret(data, "github_client_secret", settings.github_client_secret)
+    preserve_masked_secret(data, "smtp_password", settings.smtp_password)
     for key, value in data.items():
         setattr(settings, key, value)
     settings.save()
     return login_settings_to_dict(settings)
+
+
+@router.post("/admin/login-settings/test-email")
+@_require_admin
+def test_login_email_settings(request, payload: LoginSettingsTestEmailIn):
+    settings = PaymentSettings.load()
+    try:
+        send_verification_email(payload.recipient, "login", generate_code(), settings)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return {"detail": "Test email sent"}

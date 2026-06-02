@@ -32,6 +32,29 @@ def test_partial_payment_settings_fall_back_to_legacy_gateway_key():
 
 
 @pytest.mark.django_db(transaction=True)
+def test_official_payment_settings_add_methods_without_duplicates():
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "mbd-app"
+    settings.mbd_app_key = "mbd-secret"
+    settings.alipay_enabled = True
+    settings.alipay_app_id = "alipay-app"
+    settings.alipay_private_key = "private-key"
+    settings.alipay_public_key = "public-key"
+    settings.wechat_pay_enabled = True
+    settings.wechat_pay_app_id = "wx-app"
+    settings.wechat_pay_mch_id = "mch"
+    settings.wechat_pay_api_v3_key = "12345678901234567890123456789012"
+    settings.wechat_pay_cert_serial_no = "serial"
+    settings.wechat_pay_private_key = "private-key"
+    settings.stripe_enabled = True
+    settings.stripe_secret_key = "sk_test"
+    settings.save()
+
+    assert PaymentService.available_methods() == ["wx", "alipay", "stripe"]
+
+
+@pytest.mark.django_db(transaction=True)
 def test_gateway_settings_masked_payment_key_persists_effective_key():
     gateway_settings = GatewaySettings.load()
     gateway_settings.mbd_enabled = True

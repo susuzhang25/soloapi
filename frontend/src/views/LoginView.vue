@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { ChevronDown, ChevronUp, Eye, EyeOff, LoaderCircle, Zap } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Eye, EyeOff, Github, LoaderCircle, Zap } from 'lucide-vue-next'
 import { nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -29,15 +29,25 @@ const baseUrl = useStorage('soloapi.admin.base-url', '')
 
 const username = ref('')
 const password = ref('')
+const displayName = ref('')
+const verificationCode = ref('')
+const authMode = ref<'password' | 'code' | 'register'>('password')
 
 const isSubmitting = ref(false)
 const isGoogleSubmitting = ref(false)
+const isGithubSubmitting = ref(false)
+const isSendingCode = ref(false)
 const error = ref('')
 const showPassword = ref(false)
 const showServerConfig = ref(!!baseUrl.value)
 const googleLoginEnabled = ref(false)
 const googleClientId = ref('')
 const googleButton = ref<HTMLElement | null>(null)
+const githubLoginEnabled = ref(false)
+const githubClientId = ref('')
+const emailRegistrationEnabled = ref(false)
+const emailCodeLoginEnabled = ref(false)
+const smtpConfigured = ref(false)
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
 // the first visitor of a fresh install gets to create the root account.
@@ -63,7 +73,8 @@ async function detectSetupState() {
 }
 
 onMounted(async () => {
-  await Promise.all([detectSetupState(), loadGoogleSettings()])
+  await Promise.all([detectSetupState(), loadGoogleSettings(), loadGithubSettings(), loadEmailSettings()])
+  await handleGithubCallback()
 })
 
 function routeAfterAuth(role: string) {
@@ -116,6 +127,33 @@ async function loadGoogleSettings() {
   }
 }
 
+async function loadGithubSettings() {
+  try {
+    const r = await fetch(`${apiBase()}/auth/github-settings`)
+    if (!r.ok) return
+    const data = await r.json()
+    githubLoginEnabled.value = !!data.enabled
+    githubClientId.value = data.client_id || ''
+  } catch {
+    githubLoginEnabled.value = false
+  }
+}
+
+async function loadEmailSettings() {
+  try {
+    const r = await fetch(`${apiBase()}/auth/email-settings`)
+    if (!r.ok) return
+    const data = await r.json()
+    emailRegistrationEnabled.value = !!data.email_registration_enabled
+    emailCodeLoginEnabled.value = !!data.email_code_login_enabled
+    smtpConfigured.value = !!data.smtp_configured
+  } catch {
+    emailRegistrationEnabled.value = false
+    emailCodeLoginEnabled.value = false
+    smtpConfigured.value = false
+  }
+}
+
 function renderGoogleButton() {
   if (!googleButton.value || !window.google?.accounts?.id || !googleClientId.value) return
   googleButton.value.innerHTML = ''
@@ -155,6 +193,76 @@ async function handleGoogleCredential(response: { credential?: string }) {
   }
 }
 
+function githubRedirectUri(): string {
+  return `${window.location.origin}${window.location.pathname}`
+}
+
+function startGithubLogin() {
+  if (!githubClientId.value) return
+  const state = crypto.randomUUID()
+  sessionStorage.setItem('soloapi.github.state', state)
+  const params = new URLSearchParams({
+    client_id: githubClientId.value,
+    redirect_uri: githubRedirectUri(),
+    scope: 'read:user user:email',
+    state,
+  })
+  window.location.href = `https://github.com/login/oauth/authorize?${params.toString()}`
+}
+
+async function handleGithubCallback() {
+  const query = router.currentRoute.value.query
+  const code = typeof query.code === 'string' ? query.code : ''
+  const state = typeof query.state === 'string' ? query.state : ''
+  if (!code || !state) return
+  const expected = sessionStorage.getItem('soloapi.github.state')
+  sessionStorage.removeItem('soloapi.github.state')
+  if (!expected || expected !== state) {
+    error.value = t('login.githubFailed')
+    return
+  }
+  isGithubSubmitting.value = true
+  error.value = ''
+  try {
+    const r = await fetch(`${apiBase()}/auth/github-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}))
+      throw new Error(data.detail || t('login.githubFailed'))
+    }
+    const data = await r.json()
+    localStorage.setItem('soloapi.admin.token', data.token)
+    routeAfterAuth(data.role)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('login.githubFailed')
+  } finally {
+    isGithubSubmitting.value = false
+  }
+}
+
+async function sendEmailCode(purpose: 'register' | 'login') {
+  error.value = ''
+  isSendingCode.value = true
+  try {
+    const r = await fetch(`${apiBase()}/auth/email-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: username.value, purpose }),
+    })
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}))
+      throw new Error(data.detail || t('login.emailCodeFailed'))
+    }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('login.emailCodeFailed')
+  } finally {
+    isSendingCode.value = false
+  }
+}
+
 async function handleSubmit() {
   error.value = ''
   isSubmitting.value = true
@@ -165,7 +273,7 @@ async function handleSubmit() {
       const reg = await fetch(`${apiBase()}/auth/register-admin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.value, password: password.value }),
+        body: JSON.stringify({ email: username.value, password: password.value }),
       })
       if (!reg.ok) {
         const data = await reg.json().catch(() => ({}))
@@ -174,10 +282,21 @@ async function handleSubmit() {
       mode.value = 'login'
     }
 
-    const response = await fetch(`${apiBase()}/auth/login`, {
+    const endpoint = authMode.value === 'register'
+      ? '/auth/email-register'
+      : authMode.value === 'code'
+        ? '/auth/email-login'
+        : '/auth/login'
+    const body = authMode.value === 'register'
+      ? { email: username.value, password: password.value, code: verificationCode.value, display_name: displayName.value }
+      : authMode.value === 'code'
+        ? { email: username.value, code: verificationCode.value }
+        : { username: username.value, password: password.value }
+
+    const response = await fetch(`${apiBase()}${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: username.value, password: password.value }),
+      body: JSON.stringify(body),
     })
 
     if (!response.ok) {
@@ -269,6 +388,35 @@ async function handleSubmit() {
         </div>
 
         <div class="space-y-5">
+          <div v-if="mode === 'login' && (emailRegistrationEnabled || emailCodeLoginEnabled)" class="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-xs font-medium">
+            <button
+              type="button"
+              class="rounded-md px-2 py-2 transition-colors"
+              :class="authMode === 'password' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
+              @click="authMode = 'password'"
+            >
+              {{ t('login.passwordLogin') }}
+            </button>
+            <button
+              v-if="emailCodeLoginEnabled"
+              type="button"
+              class="rounded-md px-2 py-2 transition-colors"
+              :class="authMode === 'code' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
+              @click="authMode = 'code'"
+            >
+              {{ t('login.codeLogin') }}
+            </button>
+            <button
+              v-if="emailRegistrationEnabled"
+              type="button"
+              class="rounded-md px-2 py-2 transition-colors"
+              :class="authMode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
+              @click="authMode = 'register'"
+            >
+              {{ t('login.register') }}
+            </button>
+          </div>
+
           <div class="space-y-1.5">
             <label for="username" class="block text-xs font-medium text-slate-600">{{ t('login.username') }}</label>
             <Input
@@ -276,11 +424,23 @@ async function handleSubmit() {
               v-model="username"
               class="h-11 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
               :placeholder="t('login.usernamePlaceholder')"
-              autocomplete="username"
+              type="email"
+              autocomplete="email"
             />
           </div>
 
-          <div class="space-y-1.5">
+          <div v-if="authMode === 'register' && mode === 'login'" class="space-y-1.5">
+            <label for="display-name" class="block text-xs font-medium text-slate-600">{{ t('login.displayName') }}</label>
+            <Input
+              id="display-name"
+              v-model="displayName"
+              class="h-11 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
+              :placeholder="t('login.displayNamePlaceholder')"
+              autocomplete="name"
+            />
+          </div>
+
+          <div v-if="authMode !== 'code' || mode === 'register'" class="space-y-1.5">
             <label for="password" class="block text-xs font-medium text-slate-600">{{ t('login.password') }}</label>
             <div class="relative">
               <Input
@@ -304,6 +464,30 @@ async function handleSubmit() {
             </div>
           </div>
 
+          <div v-if="mode === 'login' && authMode !== 'password'" class="space-y-1.5">
+            <label for="verification-code" class="block text-xs font-medium text-slate-600">{{ t('login.verificationCode') }}</label>
+            <div class="flex gap-2">
+              <Input
+                id="verification-code"
+                v-model="verificationCode"
+                class="h-11 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
+                :placeholder="t('login.verificationCodePlaceholder')"
+                inputmode="numeric"
+                maxlength="6"
+                @keydown.enter="handleSubmit"
+              />
+              <Button
+                variant="outline"
+                class="h-11 shrink-0 rounded-lg"
+                :disabled="!smtpConfigured || isSendingCode || !username.trim()"
+                @click="sendEmailCode(authMode === 'register' ? 'register' : 'login')"
+              >
+                <LoaderCircle v-if="isSendingCode" class="mr-2 size-4 animate-spin" />
+                {{ t('login.sendCode') }}
+              </Button>
+            </div>
+          </div>
+
           <div
             v-if="error"
             class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
@@ -313,7 +497,7 @@ async function handleSubmit() {
 
           <Button
             class="h-11 w-full rounded-lg bg-gradient-to-r from-violet-600 to-cyan-500 text-sm font-medium text-white shadow-lg shadow-violet-600/25 transition-all hover:shadow-violet-500/30 hover:brightness-110 disabled:opacity-50"
-            :disabled="!initialised || isSubmitting || !username.trim() || !password.trim()"
+            :disabled="!initialised || isSubmitting || !username.trim() || (authMode !== 'code' && !password.trim()) || (mode === 'login' && authMode !== 'password' && !verificationCode.trim())"
             @click="handleSubmit"
           >
             <LoaderCircle v-if="isSubmitting" class="mr-2 size-4 animate-spin" />
@@ -322,21 +506,34 @@ async function handleSubmit() {
                 ? t('login.signingIn')
                 : mode === 'register'
                   ? t('login.createAdmin')
-                  : t('login.signIn')
+                  : authMode === 'register'
+                    ? t('login.register')
+                    : t('login.signIn')
             }}
           </Button>
 
-          <div v-if="googleLoginEnabled && mode === 'login'" class="space-y-3">
+          <div v-if="(googleLoginEnabled || githubLoginEnabled) && mode === 'login'" class="space-y-3">
             <div class="flex items-center gap-3">
               <div class="h-px flex-1 bg-slate-200" />
               <span class="text-xs text-slate-400">{{ t('login.or') }}</span>
               <div class="h-px flex-1 bg-slate-200" />
             </div>
-            <div ref="googleButton" class="flex min-h-11 justify-center" />
+            <div v-if="googleLoginEnabled" ref="googleButton" class="flex min-h-11 justify-center" />
             <div v-if="isGoogleSubmitting" class="flex justify-center text-xs text-slate-400">
               <LoaderCircle class="mr-1.5 size-3.5 animate-spin" />
               {{ t('login.signingIn') }}
             </div>
+            <Button
+              v-if="githubLoginEnabled"
+              variant="outline"
+              class="h-11 w-full rounded-lg border-slate-200 bg-white text-sm font-medium text-slate-800 hover:bg-slate-50"
+              :disabled="isGithubSubmitting"
+              @click="startGithubLogin"
+            >
+              <LoaderCircle v-if="isGithubSubmitting" class="mr-2 size-4 animate-spin" />
+              <Github v-else class="mr-2 size-4" />
+              {{ t('login.githubSignIn') }}
+            </Button>
           </div>
 
           <!-- Server URL — collapsed by default, expand to configure -->
@@ -354,7 +551,7 @@ async function handleSubmit() {
                 v-model="baseUrl"
                 class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
                 :placeholder="t('settings.backendUrlPlaceholder')"
-                @change="() => { detectSetupState(); loadGoogleSettings() }"
+                @change="() => { detectSetupState(); loadGoogleSettings(); loadGithubSettings(); loadEmailSettings() }"
               />
               <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
             </div>
