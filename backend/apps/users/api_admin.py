@@ -13,7 +13,8 @@ from apps.billing.schemas import RequestQuotaIn, RequestQuotaOut
 from apps.products.services import ProductInstallationService
 from apps.users.models import User
 from apps.users.schemas import ResetPasswordIn, UserCreateIn, UserOut
-from apps.wallet.ledger import CreditLedgerService
+from apps.wallet.ledger import CreditAccountLedgerService
+from apps.wallet.models import Transaction
 from apps.wallet.schemas import BalanceIn, TransactionPageOut
 
 router = Router(tags=["Admin"])
@@ -92,14 +93,30 @@ def adjust_balance(request, user_id: str, payload: BalanceIn):
     try:
         amount = Decimal(payload.amount)
         description = payload.description or f"Admin credit adjustment: {amount}"
-        change = CreditLedgerService.apply_balance_change(
-            user_id=str(user.pk),
+        product_context = ProductInstallationService.bootstrap_account(user)
+        reference_id = payload.reference_id or str(uuid.uuid4())
+        change = CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=str(product_context.credit_account.pk),
             amount=amount,
-            tx_type="admin_adjustment",
-            description=description,
-            operator=request.api_user,
+            reason="admin_adjustment",
+            source_type="admin_adjustment",
+            source_id=reference_id,
+            idempotency_key=f"admin_adjustment:{reference_id}",
+            metadata={"operator_id": str(request.api_user.pk), "description": description},
+            allow_negative=False,
+        )
+        Transaction.objects.get_or_create(
+            type="admin_adjustment",
             reference_type="admin_adjustment",
-            reference_id=payload.reference_id or str(uuid.uuid4()),
+            reference_id=reference_id,
+            defaults={
+                "user": user,
+                "amount": amount,
+                "balance_before": change.before,
+                "balance_after": change.after,
+                "description": description,
+                "operator": request.api_user,
+            },
         )
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc

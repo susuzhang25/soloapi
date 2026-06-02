@@ -39,6 +39,7 @@ from gateway.services.health import HealthService
 from gateway.services.http_client import get_async_client
 from gateway.services.key_pool import KeyPool
 from gateway.services.model_mapping import ModelMappingService
+from gateway.services.product_context import GatewayContextService
 from gateway.services.provider_state import ProviderStateManager
 from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
@@ -75,6 +76,27 @@ def _valid_uuid(value) -> str:
         return ""
 
 
+def _use_credit_account_primary() -> bool:
+    return getattr(settings, "BILLING_LEDGER_MODE", "credit_primary") == "credit_primary"
+
+
+def _get_billable_balance(api_key: ApiKey | None) -> Decimal | None:
+    if not api_key:
+        return None
+    user = getattr(api_key, "user", None)
+    if _use_credit_account_primary():
+        credit_account = GatewayContextService.ensure_credit_account(api_key)
+        if credit_account:
+            return credit_account.balance
+
+    if user is None:
+        return None
+    balance = getattr(user, "balance", None)
+    if balance is None and getattr(user, "id", None):
+        balance = AccountStateService.get_balance(str(user.id))
+    return balance
+
+
 def _check_balance(api_key: ApiKey | None, model: str = "") -> JsonResponse | None:
     """Return 402 when the key has exhausted its spending controls."""
     api_key_id = _valid_uuid(getattr(api_key, "pk", None))
@@ -109,9 +131,7 @@ def _check_balance(api_key: ApiKey | None, model: str = "") -> JsonResponse | No
     user = getattr(api_key, "user", None)
     if user is None:
         return None
-    balance = getattr(user, "balance", None)
-    if balance is None and getattr(user, "id", None):
-        balance = AccountStateService.get_balance(user.id)
+    balance = _get_billable_balance(api_key)
     if balance is None:
         return None
     if balance <= Decimal("0"):
@@ -174,9 +194,7 @@ def _check_estimated_input_cost(
     if user_id and has_usable_request_quota(user_id, model):
         return None
 
-    balance = getattr(user, "balance", None)
-    if balance is None and user_id:
-        balance = AccountStateService.get_balance(user_id)
+    balance = _get_billable_balance(api_key)
     if balance is None:
         return None
 
@@ -206,7 +224,7 @@ def _reserve_credits_for_request(
     request_id: str,
 ) -> tuple[Decimal | None, JsonResponse | None]:
     """Reserve credits for a request. Returns (reserved_amount, error_response)."""
-    from apps.wallet.ledger import CreditLedgerService
+    from apps.wallet.ledger import CreditAccountLedgerService, CreditLedgerService
     
     user = getattr(api_key, "user", None) if api_key else None
     if user is None:
@@ -217,9 +235,7 @@ def _reserve_credits_for_request(
     if user_id and has_usable_request_quota(user_id, model):
         return None, None
 
-    balance = getattr(user, "balance", None)
-    if balance is None and user_id:
-        balance = AccountStateService.get_balance(user_id)
+    balance = _get_billable_balance(api_key)
     if balance is None:
         return None, None
 
@@ -230,14 +246,28 @@ def _reserve_credits_for_request(
     
     # Add 20% buffer for output tokens
     reserve_amount = estimated_credits * Decimal("1.2")
+    if reserve_amount <= 0:
+        return None, None
     
     try:
-        CreditLedgerService.reserve_balance(
-            user_id=user_id,
-            amount=reserve_amount,
-            reference_type="request_log",
-            reference_id=request_id,
-        )
+        if _use_credit_account_primary():
+            credit_account = GatewayContextService.ensure_credit_account(api_key)
+            if not credit_account:
+                return None, None
+            CreditAccountLedgerService.reserve_credit(
+                credit_account_id=str(credit_account.pk),
+                amount=reserve_amount,
+                source_type="request_log",
+                source_id=request_id,
+                metadata={"model": model, "api_key_id": str(api_key.pk)},
+            )
+        else:
+            CreditLedgerService.reserve_balance(
+                user_id=user_id,
+                amount=reserve_amount,
+                reference_type="request_log",
+                reference_id=request_id,
+            )
         return reserve_amount, None
     except ValueError as exc:
         return None, JsonResponse(

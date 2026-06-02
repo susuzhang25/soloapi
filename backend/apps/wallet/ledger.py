@@ -237,6 +237,18 @@ class CreditLedgerService:
 
 class CreditAccountLedgerService:
     @staticmethod
+    def _sync_legacy_balance(credit_account: CreditAccount, balance: Decimal) -> None:
+        from django.conf import settings
+
+        if not getattr(settings, "LEGACY_USER_BALANCE_SYNC", True):
+            return
+        if credit_account.credit_type != "tokenrouter_credit":
+            return
+        User.objects.filter(pk=credit_account.account_id).update(balance=balance, updated_at=timezone.now())
+        if not AccountStateService.set_balance(str(credit_account.account_id), balance):
+            AccountStateService.invalidate(str(credit_account.account_id))
+
+    @staticmethod
     def apply_credit_change(
         *,
         credit_account_id: str,
@@ -277,9 +289,105 @@ class CreditAccountLedgerService:
                     version=F("version") + 1,
                     updated_at=timezone.now(),
                 )
+                CreditAccountLedgerService._sync_legacy_balance(credit_account, after)
                 return BalanceChange(before, after, True)
         except IntegrityError:
             existing = CreditLedgerEntry.objects.filter(idempotency_key=idempotency_key).first()
             if existing:
                 return BalanceChange(existing.balance_before, existing.balance_after, False)
             raise
+
+    @staticmethod
+    def reserve_credit(
+        *,
+        credit_account_id: str,
+        amount: Decimal,
+        source_type: str,
+        source_id: str,
+        metadata: dict | None = None,
+    ) -> BalanceChange:
+        return CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=credit_account_id,
+            amount=-amount,
+            reason="credit_reserve",
+            source_type=source_type,
+            source_id=source_id,
+            idempotency_key=f"credit_reserve:{source_type}:{source_id}",
+            metadata=metadata,
+        )
+
+    @staticmethod
+    def finalize_reservation(
+        *,
+        credit_account_id: str,
+        reserved_amount: Decimal,
+        actual_amount: Decimal,
+        source_type: str,
+        source_id: str,
+        metadata: dict | None = None,
+    ) -> BalanceChange:
+        existing = CreditLedgerEntry.objects.filter(
+            idempotency_key=f"credit_consume:{source_type}:{source_id}",
+        ).first()
+        if existing:
+            return BalanceChange(existing.balance_before, existing.balance_after, False)
+
+        delta = reserved_amount - actual_amount
+        if delta == 0:
+            try:
+                with db_transaction.atomic():
+                    credit_account = CreditAccount.objects.select_for_update().get(pk=credit_account_id)
+                    before = credit_account.balance
+                    CreditLedgerEntry.objects.create(
+                        credit_account=credit_account,
+                        direction="debit",
+                        amount=Decimal("0"),
+                        balance_before=before,
+                        balance_after=before,
+                        reason="credit_consume",
+                        source_type=source_type,
+                        source_id=source_id,
+                        idempotency_key=f"credit_consume:{source_type}:{source_id}",
+                        metadata=metadata or {},
+                    )
+                    return BalanceChange(before, before, True)
+            except IntegrityError:
+                existing = CreditLedgerEntry.objects.filter(
+                    idempotency_key=f"credit_consume:{source_type}:{source_id}",
+                ).first()
+                if existing:
+                    return BalanceChange(existing.balance_before, existing.balance_after, False)
+                raise
+
+        return CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=credit_account_id,
+            amount=delta,
+            reason="credit_consume",
+            source_type=source_type,
+            source_id=source_id,
+            idempotency_key=f"credit_consume:{source_type}:{source_id}",
+            metadata={
+                **(metadata or {}),
+                "reserved_amount": str(reserved_amount),
+                "actual_amount": str(actual_amount),
+            },
+        )
+
+    @staticmethod
+    def cancel_reservation(
+        *,
+        credit_account_id: str,
+        reserved_amount: Decimal,
+        source_type: str,
+        source_id: str,
+        metadata: dict | None = None,
+    ) -> BalanceChange:
+        return CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=credit_account_id,
+            amount=reserved_amount,
+            reason="credit_refund",
+            source_type=source_type,
+            source_id=source_id,
+            idempotency_key=f"credit_cancel:{source_type}:{source_id}",
+            metadata=metadata,
+        )

@@ -46,13 +46,13 @@ from gateway.models import (
     ProviderHealth,
     ProviderKey,
     RequestLog,
-    User,
     VirtualModel,
     VirtualModelCandidate,
 )
 from ninja.errors import HttpError
 
 from apps.products.models import ModelPricing
+from apps.users.models import User
 from apps.wallet.models import Transaction
 
 

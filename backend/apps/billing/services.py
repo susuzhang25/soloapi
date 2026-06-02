@@ -11,7 +11,8 @@ from gateway.services.quota import normalize_model_scope
 from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
 from apps.products.services import ProductInstallationService
 from apps.users.models import User
-from apps.wallet.ledger import CreditAccountLedgerService, CreditLedgerService
+from apps.wallet.ledger import CreditAccountLedgerService
+from apps.wallet.models import Transaction
 
 
 class PackageGrantService:
@@ -100,23 +101,8 @@ class PackageGrantService:
             order.credit_account = product_context.credit_account
 
         if order.credit_amount > 0:
-            CreditLedgerService.apply_balance_change(
-                user_id=str(order.user_id),
-                amount=order.credit_amount,
-                tx_type="credit_recharge",
-                description=f"Recharge order {order.order_no}: {order.package_name}",
-                operator=operator,
-                reference_type="recharge_order",
-                reference_id=str(order.id),
-                payment_amount=order.price_amount,
-                payment_currency=order.price_currency,
-                payment_provider=order.payment_provider,
-                payment_status="paid",
-            )
             if order.credit_account_id:
-                # 使用订单ID作为主幂等键，确保不同订单不会因为相同的trade_no而被误判为重复
-                # 这样可以避免上游异常导致不同订单复用同一trade_no时的账本不一致问题
-                CreditAccountLedgerService.apply_credit_change(
+                change = CreditAccountLedgerService.apply_credit_change(
                     credit_account_id=str(order.credit_account_id),
                     amount=order.credit_amount,
                     reason="credit_recharge",
@@ -128,6 +114,23 @@ class PackageGrantService:
                         "legacy_user_id": str(order.user_id),
                         "payment_provider": order.payment_provider or "",
                         "payment_trade_no": order.payment_trade_no or "",
+                    },
+                )
+                Transaction.objects.get_or_create(
+                    type="credit_recharge",
+                    reference_type="recharge_order",
+                    reference_id=str(order.id),
+                    defaults={
+                        "user": order.user,
+                        "amount": order.credit_amount,
+                        "payment_amount": order.price_amount,
+                        "payment_currency": order.price_currency,
+                        "payment_provider": order.payment_provider,
+                        "payment_status": "paid",
+                        "balance_before": change.before,
+                        "balance_after": change.after,
+                        "description": f"Recharge order {order.order_no}: {order.package_name}",
+                        "operator": operator,
                     },
                 )
 

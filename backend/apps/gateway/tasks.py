@@ -12,18 +12,20 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import transaction as db_transaction
 from django.db.models import F
 from django.tasks import task  # type: ignore[import-untyped]
 from django.utils import timezone
 from gateway.models import ApiKey, Provider, RequestLog
+from gateway.services.product_context import GatewayContextService
 from gateway.services.quota import active_quota_queryset, expire_stale_quotas, model_scope_matches
 
 from apps.billing.calculators import CostService
 from apps.billing.models import UserRequestQuota
 from apps.wallet.cache import AccountStateService
 from apps.wallet.ledger import CreditAccountLedgerService, CreditLedgerService
-from apps.wallet.models import CreditAccount
+from apps.wallet.models import CreditAccount, CreditLedgerEntry
 
 
 @task()
@@ -271,6 +273,63 @@ def _consume_request_quota(api_key: ApiKey, model: str) -> tuple[UserRequestQuot
     return None
 
 
+def _use_credit_account_primary() -> bool:
+    return getattr(settings, "BILLING_LEDGER_MODE", "credit_primary") == "credit_primary"
+
+
+def _current_credit_balance(api_key: ApiKey) -> Decimal | None:
+    if _use_credit_account_primary():
+        credit_account = GatewayContextService.ensure_credit_account(api_key)
+        return credit_account.balance if credit_account else None
+
+    user = api_key.user
+    if not user:
+        return None
+    return AccountStateService.get_balance(str(user.pk), user.balance)
+
+
+def _cancel_credit_reservation(api_key: ApiKey, request_id: str, model: str) -> tuple[Decimal | None, Decimal | None]:
+    if _use_credit_account_primary():
+        credit_account = GatewayContextService.ensure_credit_account(api_key)
+        if not credit_account:
+            return None, None
+        reservation = CreditLedgerEntry.objects.filter(
+            idempotency_key=f"credit_reserve:request_log:{request_id}",
+        ).first()
+        if not reservation:
+            balance = credit_account.balance
+            return balance, balance
+        change = CreditAccountLedgerService.cancel_reservation(
+            credit_account_id=str(credit_account.pk),
+            reserved_amount=reservation.amount,
+            source_type="request_log",
+            source_id=request_id,
+            metadata={"model": model, "api_key_id": str(api_key.pk)},
+        )
+        return change.before, change.after
+
+    user = api_key.user
+    if not user:
+        return None, None
+    from apps.wallet.models import Transaction
+
+    reservation = Transaction.objects.filter(
+        type="credit_reserve",
+        reference_type="request_log",
+        reference_id=request_id,
+    ).first()
+    if not reservation:
+        balance = AccountStateService.get_balance(str(user.pk), user.balance)
+        return balance, balance
+    change = CreditLedgerService.cancel_reservation(
+        user_id=str(user.pk),
+        reserved_amount=abs(reservation.amount),
+        reference_type="request_log",
+        reference_id=request_id,
+    )
+    return change.before, change.after
+
+
 def _settle_usage_charge(
     *,
     api_key: ApiKey | None,
@@ -290,19 +349,21 @@ def _settle_usage_charge(
         "credit_balance_before": None,
         "credit_balance_after": None,
     }
-    if not api_key or not api_key.user:
+    account = (api_key.account or api_key.user) if api_key else None
+    if not api_key or not account:
         return empty
 
     user = api_key.user
     if not (200 <= status_code < 400):
-        balance = AccountStateService.get_balance(str(user.pk), user.balance)
+        before, after = _cancel_credit_reservation(api_key, request_id, model)
+        balance = after if after is not None else _current_credit_balance(api_key)
         return {
             "charge_mode": "free",
             "charged_credits": Decimal("0"),
             "charged_quota": None,
             "quota_count_before": None,
             "quota_count_after": None,
-            "credit_balance_before": balance,
+            "credit_balance_before": before if before is not None else balance,
             "credit_balance_after": balance,
         }
 
@@ -310,14 +371,15 @@ def _settle_usage_charge(
         quota_result = _consume_request_quota(api_key, model)
         if quota_result:
             quota, quota_before, quota_after = quota_result
-            balance = AccountStateService.get_balance(str(user.pk), user.balance)
+            before, after = _cancel_credit_reservation(api_key, request_id, model)
+            balance = after if after is not None else _current_credit_balance(api_key)
             return {
                 "charge_mode": "request_quota",
                 "charged_credits": Decimal("0"),
                 "charged_quota": quota,
                 "quota_count_before": quota_before,
                 "quota_count_after": quota_after,
-                "credit_balance_before": balance,
+                "credit_balance_before": before if before is not None else balance,
                 "credit_balance_after": balance,
             }
 
@@ -359,55 +421,100 @@ def _settle_usage_charge(
 def _deduct_credits(
     api_key: ApiKey, credits: Decimal, request_id: str, model: str
 ) -> tuple[Decimal | None, Decimal | None, str]:
-    """Finalize credit reservation from the owner's balance inside an atomic transaction."""
+    """Finalize credit reservation from the primary credit ledger."""
     import logging
 
     _logger = logging.getLogger(__name__)
 
-    user = api_key.user
-    if not user:
+    account = api_key.account or api_key.user
+    if not account:
         return None, None, False
 
     try:
-        # Check if there's a reservation to finalize
-        from apps.wallet.models import Transaction
-        reservation = Transaction.objects.filter(
-            type="credit_reserve",
-            reference_type="request_log",
-            reference_id=request_id,
-        ).first()
-        
-        if reservation:
-            # Finalize the reservation with actual amount
-            reserved_amount = abs(reservation.amount)
-            change = CreditLedgerService.finalize_reservation(
-                user_id=str(user.pk),
-                reserved_amount=reserved_amount,
-                actual_amount=credits,
-                reference_type="request_log",
-                reference_id=request_id,
-                description=f"API usage credits: {model}",
-            )
+        if _use_credit_account_primary():
+            credit_account = GatewayContextService.ensure_credit_account(api_key)
+            if not credit_account:
+                return None, None, "billing_error"
+
+            reservation = CreditLedgerEntry.objects.filter(
+                idempotency_key=f"credit_reserve:request_log:{request_id}",
+            ).first()
+            if reservation:
+                change = CreditAccountLedgerService.finalize_reservation(
+                    credit_account_id=str(credit_account.pk),
+                    reserved_amount=reservation.amount,
+                    actual_amount=credits,
+                    source_type="request_log",
+                    source_id=request_id,
+                    metadata={"model": model, "api_key_id": str(api_key.pk)},
+                )
+            else:
+                change = CreditAccountLedgerService.apply_credit_change(
+                    credit_account_id=str(credit_account.pk),
+                    amount=-credits,
+                    reason="gateway_usage",
+                    source_type="request_log",
+                    source_id=request_id,
+                    idempotency_key=f"gateway_charge:{request_id}",
+                    metadata={"model": model, "api_key_id": str(api_key.pk)},
+                )
+            if api_key.user:
+                from apps.wallet.models import Transaction
+
+                Transaction.objects.get_or_create(
+                    type="credit_consume",
+                    reference_type="request_log",
+                    reference_id=request_id,
+                    defaults={
+                        "user": api_key.user,
+                        "amount": -credits,
+                        "balance_before": change.before,
+                        "balance_after": change.after,
+                        "description": f"API usage credits: {model}",
+                    },
+                )
         else:
-            # No reservation found, deduct directly (backward compatibility)
-            change = CreditLedgerService.apply_balance_change(
-                user_id=str(user.pk),
-                amount=-credits,
-                tx_type="credit_consume",
-                description=f"API usage credits: {model}",
+            user = api_key.user
+            if not user:
+                return None, None, "billing_error"
+            from apps.wallet.models import Transaction
+
+            reservation = Transaction.objects.filter(
+                type="credit_reserve",
                 reference_type="request_log",
                 reference_id=request_id,
-            )
-        
-        _shadow_credit_account_charge(api_key, credits, request_id, model)
+            ).first()
+
+            if reservation:
+                reserved_amount = abs(reservation.amount)
+                change = CreditLedgerService.finalize_reservation(
+                    user_id=str(user.pk),
+                    reserved_amount=reserved_amount,
+                    actual_amount=credits,
+                    reference_type="request_log",
+                    reference_id=request_id,
+                    description=f"API usage credits: {model}",
+                )
+            else:
+                change = CreditLedgerService.apply_balance_change(
+                    user_id=str(user.pk),
+                    amount=-credits,
+                    tx_type="credit_consume",
+                    description=f"API usage credits: {model}",
+                    reference_type="request_log",
+                    reference_id=request_id,
+                )
+
+            if getattr(settings, "BILLING_LEDGER_MODE", "credit_primary") == "credit_shadow":
+                _shadow_credit_account_charge(api_key, credits, request_id, model)
         return change.before, change.after, "credit"
     except ValueError:
-        balance = AccountStateService.get_balance(str(user.pk), user.balance)
+        balance = _current_credit_balance(api_key)
         return balance, balance, "insufficient_balance"
     except Exception as exc:
         _logger.error(
             "billing deduct_credits failed: user_id=%s request_id=%s model=%s credits=%s error=%s",
-            str(user.pk),
+            str(account.pk),
             request_id,
             model,
             str(credits),

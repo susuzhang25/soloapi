@@ -24,6 +24,10 @@ class AuthenticatedUserRef:
     id: str | None
     balance: Decimal | None = None
 
+    @property
+    def pk(self) -> str | None:
+        return self.id
+
 
 @dataclass(slots=True)
 class AuthenticatedApiKeyRef:
@@ -108,17 +112,21 @@ def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
                     {"error": {"type": "auth_error", "message": str(exc)}},
                     status=403,
                 )
+        balance = api_key.user.balance if api_key.user else None
+        if getattr(settings, "BILLING_LEDGER_MODE", "credit_primary") == "credit_primary":
+            credit_account = GatewayContextService.ensure_credit_account(api_key)
+            balance = credit_account.balance if credit_account else balance
         AuthStateService.set_valid(
             key_hash,
             api_key_id=str(api_key.pk),
             user_id=str(api_key.user_id) if api_key.user_id else None,
-            balance=api_key.user.balance if api_key.user else None,
+            balance=balance,
         )
         return AuthenticatedApiKeyRef(
             pk=str(api_key.pk),
             user=AuthenticatedUserRef(
                 id=str(api_key.user_id) if api_key.user_id else None,
-                balance=api_key.user.balance if api_key.user else None,
+                balance=balance,
             ),
         ), None
     except ApiKey.DoesNotExist:

@@ -1,154 +1,36 @@
 import uuid
 from decimal import Decimal
 
-from django.contrib.auth.models import AbstractUser
 from django.db import models
-from django.db.models import Q
+from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
+from apps.products.models import ModelPricing
+from apps.users.models import User
+from apps.wallet.models import Transaction
 
 
-# ============================================================================
-# ⚠️  WARNING: 模型归属混乱问题
-# ============================================================================
-# 以下模型定义在 gateway/models.py 中，但通过 app_label 指向其他 app
-# 这是历史遗留的架构问题，导致：
-# 1. 维护成本高：开发者需要在 gateway 模块中查找业务模型
-# 2. 迁移风险高：数据库迁移文件分散，难以追踪
-# 3. 跨 app 依赖强耦合：违反 Django 最佳实践
-# 4. 排障成本高：问题定位困难，日志追踪复杂
-#
-# 计划：
-# - 短期（已完成）：添加清晰的文档注释和导入别名
-# - 中期（规划中）：创建迁移脚本，逐步将模型移回正确的 app
-# - 长期（v2.0）：完成架构重构，建立守护规则
-#
-# 相关文档：docs/architecture/model_refactoring_plan.md
-# ============================================================================
-
-
-# ── Users App Models ──────────────────────────────────────────────────────
-# 实际属于: apps.users
-# 正确位置: apps/users/models.py
-# 临时导入: from apps.users.models import User
-
-
-class User(AbstractUser):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
-    display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
-    role = models.CharField(
-        max_length=20,
-        choices=[("admin", "管理员"), ("user", "普通用户")],
-        default="user",
-        verbose_name="角色",
-    )
-    status = models.CharField(
-        max_length=20,
-        choices=[("active", "启用"), ("disabled", "停用"), ("suspended", "已暂停")],
-        default="active",
-        verbose_name="状态",
-    )
-    balance = models.DecimalField(
-        max_digits=16,
-        decimal_places=6,
-        default=Decimal("0"),
-        help_text="积分余额",
-        verbose_name="余额",
-    )
-    notes = models.TextField(blank=True, default="", verbose_name="备注")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
-    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
-    last_login_at = models.DateTimeField(null=True, blank=True, verbose_name="最后登录时间")
-
-    class Meta:
-        app_label = "users"
-        db_table = "users"
-        ordering = ["-created_at"]
-        verbose_name = "用户"
-        verbose_name_plural = verbose_name
-
-    def __str__(self):
-        return self.username
-
-    @property
-    def is_admin(self):
-        return self.role == "admin"
-
-    def save(self, *args, **kwargs):
-        if not self.display_name:
-            self.display_name = self.username
-        super().save(*args, **kwargs)
-
-
-# ── Wallet App Models ─────────────────────────────────────────────────────
-# 实际属于: apps.wallet
-# 正确位置: apps/wallet/models.py
-# 临时导入: from apps.wallet.models import Transaction
-
-
-class Transaction(models.Model):
-    TYPE_CHOICES = [
-        ("recharge", "充值"),
-        ("admin_grant", "管理员发放"),
-        ("system_reward", "系统奖励"),
-        ("usage_deduction", "用量扣减"),
-        ("credit_recharge", "积分充值"),
-        ("credit_grant", "积分发放"),
-        ("credit_reward", "积分奖励"),
-        ("credit_consume", "积分消费"),
-        ("credit_refund", "积分退款"),
-        ("admin_adjustment", "管理员调整"),
-    ]
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="transactions", verbose_name="用户")
-    type = models.CharField(max_length=20, choices=TYPE_CHOICES, verbose_name="交易类型")
-    amount = models.DecimalField(max_digits=16, decimal_places=6, verbose_name="金额")
-    payment_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="支付金额")
-    payment_currency = models.CharField(max_length=10, blank=True, default="", verbose_name="支付货币")
-    base_amount_usd = models.DecimalField(
-        max_digits=16, decimal_places=6, default=Decimal("0"), verbose_name="美元基准金额"
-    )
-    exchange_rate = models.DecimalField(
-        max_digits=12, decimal_places=6, default=Decimal("1.000000"), verbose_name="汇率"
-    )
-    payment_provider = models.CharField(max_length=50, blank=True, default="", verbose_name="支付渠道")
-    payment_status = models.CharField(max_length=30, blank=True, default="", verbose_name="支付状态")
-    balance_before = models.DecimalField(max_digits=16, decimal_places=6, verbose_name="变动前余额")
-    balance_after = models.DecimalField(max_digits=16, decimal_places=6, verbose_name="变动后余额")
-    description = models.TextField(blank=True, default="", verbose_name="描述")
-    operator = models.ForeignKey(
-        User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="operated_transactions",
-        verbose_name="操作人",
-    )
-    reference_type = models.CharField(max_length=50, blank=True, default="", verbose_name="关联类型")
-    reference_id = models.CharField(max_length=100, blank=True, default="", verbose_name="关联ID")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
-
-    class Meta:
-        app_label = "wallet"
-        db_table = "transactions"
-        ordering = ["-created_at"]
-        indexes = [
-            models.Index(fields=["user", "created_at"], name="tx_user_created_idx"),
-            models.Index(fields=["reference_type", "reference_id"], name="tx_reference_idx"),
-        ]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["type", "reference_type", "reference_id"],
-                condition=~models.Q(reference_type="") & ~models.Q(reference_id=""),
-                name="uniq_tx_type_reference",
-            ),
-        ]
-        verbose_name = "交易记录"
-        verbose_name_plural = verbose_name
-
-    def __str__(self):
-        return f"{self.user.username} {self.type} {self.amount}"
-
-
-# ── Gateway App Models (正确归属) ─────────────────────────────────────────
-# 以下模型正确属于 gateway app
+# Domain models live in apps.users/apps.wallet/apps.products/apps.billing.
+# Imports above keep old gateway.models import paths working during transition.
+__all__ = [
+    "ApiKey",
+    "CreditPackage",
+    "CreditRechargeOrder",
+    "GatewaySettings",
+    "ModelMapping",
+    "ModelPricing",
+    "Provider",
+    "ProviderEndpoint",
+    "ProviderHealth",
+    "ProviderKey",
+    "ProviderModelHealth",
+    "ProviderTemplate",
+    "RequestLog",
+    "Transaction",
+    "UsageDailyRollup",
+    "User",
+    "UserRequestQuota",
+    "VirtualModel",
+    "VirtualModelCandidate",
+]
 
 
 class Provider(models.Model):
@@ -343,64 +225,6 @@ class ModelMapping(models.Model):
         return f"{self.platform_model} -> {self.provider_model}"
 
 
-# ── Products App Models ───────────────────────────────────────────────────
-# 实际属于: apps.products
-# 正确位置: apps/products/models.py
-# 临时导入: from apps.products.models import ModelPricing
-
-
-class ModelPricing(models.Model):
-    model_id = models.CharField(max_length=200, primary_key=True, verbose_name="模型ID")
-    display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
-    input_cost_per_million = models.DecimalField(
-        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输入价格($/百万token)"
-    )
-    output_cost_per_million = models.DecimalField(
-        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输出价格($/百万token)"
-    )
-    cache_read_cost_per_million = models.DecimalField(
-        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存读取价格($/百万token)"
-    )
-    cache_creation_cost_per_million = models.DecimalField(
-        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存创建价格($/百万token)"
-    )
-    fixed_request_cost_usd = models.DecimalField(
-        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="固定请求费用(USD)"
-    )
-    usd_cny_rate = models.DecimalField(
-        max_digits=8, decimal_places=4, default=Decimal("7.2000"), verbose_name="美元/人民币汇率"
-    )
-    cost_buffer = models.DecimalField(
-        max_digits=8, decimal_places=4, default=Decimal("1.2000"), verbose_name="成本缓冲"
-    )
-    markup = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("2.0000"), verbose_name="加价倍率")
-    credits_per_cny = models.DecimalField(
-        max_digits=12, decimal_places=4, default=Decimal("100.0000"), verbose_name="每元积分数"
-    )
-    min_charge_credits = models.DecimalField(
-        max_digits=12, decimal_places=6, default=Decimal("0.010000"), verbose_name="最低扣减积分"
-    )
-    request_quota_supported = models.BooleanField(default=True, verbose_name="支持请求配额")
-    context_length = models.IntegerField(null=True, blank=True, verbose_name="上下文长度")
-    max_output_tokens = models.IntegerField(null=True, blank=True, verbose_name="最大输出Token数")
-    supports_streaming = models.BooleanField(default=True, verbose_name="支持流式")
-    supports_vision = models.BooleanField(default=False, verbose_name="支持视觉")
-    supports_function_calling = models.BooleanField(default=False, verbose_name="支持函数调用")
-    supports_json_mode = models.BooleanField(default=False, verbose_name="支持JSON模式")
-    is_active = models.BooleanField(default=False, verbose_name="是否启用")
-    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
-
-    class Meta:
-        app_label = "products"
-        db_table = "model_pricing"
-        ordering = ["model_id"]
-        verbose_name = "模型定价"
-        verbose_name_plural = verbose_name
-
-    def __str__(self):
-        return self.model_id
-
-
 class VirtualModel(models.Model):
     MODE_CHOICES = [
         ("random", "Random"),
@@ -493,204 +317,6 @@ class VirtualModelCandidate(models.Model):
     def __str__(self):
         provider = self.provider.name if self.provider else "any provider"
         return f"{self.virtual_model.model_id} -> {self.target_model} ({provider})"
-
-
-# ── Billing App Models ────────────────────────────────────────────────────
-# 实际属于: apps.billing
-# 正确位置: apps/billing/models.py
-# 临时导入: from apps.billing.models import UserRequestQuota, CreditPackage, CreditRechargeOrder
-
-
-class UserRequestQuota(models.Model):
-    STATUS_CHOICES = [
-        ("active", "生效中"),
-        ("expired", "已过期"),
-        ("depleted", "已耗尽"),
-        ("disabled", "已停用"),
-    ]
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="request_quotas", verbose_name="用户")
-    model_scope = models.CharField(max_length=200, verbose_name="模型范围")
-    total_count = models.IntegerField(default=0, verbose_name="总次数")
-    used_count = models.IntegerField(default=0, verbose_name="已使用次数")
-    remaining_count = models.IntegerField(default=0, verbose_name="剩余次数")
-    starts_at = models.DateTimeField(null=True, blank=True, verbose_name="开始时间")
-    expires_at = models.DateTimeField(null=True, blank=True, verbose_name="过期时间")
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active", verbose_name="状态")
-    notes = models.TextField(blank=True, default="", verbose_name="备注")
-    reference_type = models.CharField(max_length=50, blank=True, default="", verbose_name="关联类型")
-    reference_id = models.CharField(max_length=100, blank=True, default="", verbose_name="关联ID")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
-    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
-
-    account = models.ForeignKey(
-        User, on_delete=models.CASCADE, null=True, blank=True, related_name="scoped_request_quotas"
-    )
-    workspace_product = models.ForeignKey(
-        "products.WorkspaceProduct",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="request_quotas",
-    )
-    product_user = models.ForeignKey(
-        "products.ProductUser",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="request_quotas",
-    )
-
-    class Meta:
-        app_label = "billing"
-        db_table = "user_request_quotas"
-        ordering = ["-created_at"]
-        verbose_name = "用户请求配额"
-        verbose_name_plural = verbose_name
-        indexes = [
-            models.Index(fields=["user", "status", "remaining_count"], name="quota_user_status_rem_idx"),
-            models.Index(fields=["user", "expires_at"], name="quota_user_expires_idx"),
-        ]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["reference_type", "reference_id"],
-                condition=~Q(reference_type="") & ~Q(reference_id=""),
-                name="uniq_quota_reference",
-            ),
-            models.CheckConstraint(condition=Q(total_count__gte=0), name="quota_total_count_nonneg"),
-            models.CheckConstraint(condition=Q(used_count__gte=0), name="quota_used_count_nonneg"),
-            models.CheckConstraint(condition=Q(remaining_count__gte=0), name="quota_remaining_count_nonneg"),
-        ]
-
-    def __str__(self):
-        return f"{self.user.username} {self.model_scope} {self.remaining_count}/{self.total_count}"
-
-
-class CreditPackage(models.Model):
-    PACKAGE_TYPE_CHOICES = [
-        ("credit", "Credit"),
-        ("request_quota", "Request quota"),
-        ("mixed", "Mixed"),
-    ]
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
-    name = models.CharField(max_length=120, verbose_name="Name")
-    description = models.TextField(blank=True, default="", verbose_name="Description")
-    package_type = models.CharField(max_length=30, choices=PACKAGE_TYPE_CHOICES, default="credit")
-    price_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0"))
-    price_currency = models.CharField(max_length=10, default="CNY")
-    credit_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
-    request_count = models.IntegerField(default=0)
-    model_scope = models.CharField(max_length=200, blank=True, default="*")
-    valid_days = models.IntegerField(null=True, blank=True)
-    is_active = models.BooleanField(default=True)
-    sort_order = models.IntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        app_label = "billing"
-        db_table = "credit_packages"
-        ordering = ["sort_order", "price_amount", "created_at"]
-        indexes = [
-            models.Index(fields=["is_active", "sort_order"], name="pkg_active_sort_idx"),
-        ]
-        constraints = [
-            models.CheckConstraint(condition=Q(price_amount__gte=0), name="credit_pkg_price_nonneg"),
-            models.CheckConstraint(condition=Q(credit_amount__gte=0), name="credit_pkg_credit_nonneg"),
-            models.CheckConstraint(condition=Q(request_count__gte=0), name="credit_pkg_request_nonneg"),
-            models.CheckConstraint(
-                condition=Q(valid_days__isnull=True) | Q(valid_days__gt=0),
-                name="credit_pkg_valid_days_positive",
-            ),
-        ]
-
-    def __str__(self):
-        return self.name
-
-
-class CreditRechargeOrder(models.Model):
-    STATUS_CHOICES = [
-        ("pending", "Pending"),
-        ("paid", "Paid"),
-        ("granted", "Granted"),
-        ("cancelled", "Cancelled"),
-        ("expired", "Expired"),
-        ("refunded", "Refunded"),
-    ]
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
-    order_no = models.CharField(max_length=40, unique=True)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="recharge_orders")
-    account = models.ForeignKey(
-        User, on_delete=models.CASCADE, null=True, blank=True, related_name="scoped_recharge_orders"
-    )
-    legacy_user = models.ForeignKey(
-        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="legacy_recharge_orders"
-    )
-    workspace_product = models.ForeignKey(
-        "products.WorkspaceProduct",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="recharge_orders",
-    )
-    product_user = models.ForeignKey(
-        "products.ProductUser",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="recharge_orders",
-    )
-    credit_account = models.ForeignKey(
-        "wallet.CreditAccount",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="recharge_orders",
-    )
-    package = models.ForeignKey(
-        CreditPackage, on_delete=models.SET_NULL, null=True, blank=True, related_name="recharge_orders"
-    )
-    package_name = models.CharField(max_length=120, blank=True, default="")
-    package_type = models.CharField(max_length=30, blank=True, default="")
-    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default="pending")
-    price_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0"))
-    price_currency = models.CharField(max_length=10, default="CNY")
-    credit_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
-    request_count = models.IntegerField(default=0)
-    model_scope = models.CharField(max_length=200, blank=True, default="")
-    valid_days = models.IntegerField(null=True, blank=True)
-    payment_provider = models.CharField(max_length=50, blank=True, default="")
-    payment_trade_no = models.CharField(max_length=100, blank=True, default="")
-    paid_at = models.DateTimeField(null=True, blank=True)
-    granted_at = models.DateTimeField(null=True, blank=True)
-    expires_at = models.DateTimeField(null=True, blank=True)
-    metadata = models.JSONField(default=dict, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        app_label = "billing"
-        db_table = "credit_recharge_orders"
-        ordering = ["-created_at"]
-        indexes = [
-            models.Index(fields=["user", "status", "created_at"], name="order_user_status_idx"),
-            models.Index(fields=["status", "created_at"], name="order_status_created_idx"),
-        ]
-        constraints = [
-            models.CheckConstraint(condition=Q(price_amount__gte=0), name="recharge_order_price_nonneg"),
-            models.CheckConstraint(condition=Q(credit_amount__gte=0), name="recharge_order_credit_nonneg"),
-            models.CheckConstraint(condition=Q(request_count__gte=0), name="recharge_order_request_nonneg"),
-            models.CheckConstraint(
-                condition=Q(valid_days__isnull=True) | Q(valid_days__gt=0),
-                name="recharge_order_valid_days_positive",
-            ),
-        ]
-
-    def __str__(self):
-        return self.order_no
 
 
 class ApiKey(models.Model):

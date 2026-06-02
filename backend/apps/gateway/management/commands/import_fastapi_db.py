@@ -29,7 +29,9 @@ UTC = timezone.utc
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction as db_transaction
 
-from gateway.models import ApiKey, Provider, ProviderKey, Transaction, User
+from gateway.models import ApiKey, Provider, ProviderKey
+from apps.users.models import User
+from apps.wallet.models import Transaction
 
 
 def _epoch_to_dt(ts: int | None) -> datetime | None:

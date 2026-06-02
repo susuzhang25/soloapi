@@ -47,7 +47,7 @@ def _fixture_user_pks(objects: list[dict]) -> set[str]:
 
 
 def _existing_user_pks() -> set[str]:
-    from gateway.models import User
+    from apps.users.models import User
 
     return {str(pk) for pk in User.objects.values_list("pk", flat=True)}
 

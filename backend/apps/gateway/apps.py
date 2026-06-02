@@ -54,7 +54,9 @@ class GatewayConfig(AppConfig):
     verbose_name = "AI 网关"
 
     def ready(self) -> None:
-        from gateway.models import ApiKey, ModelMapping, ModelPricing, Provider, ProviderHealth, ProviderKey, User
+        from apps.products.models import ModelPricing
+        from apps.users.models import User
+        from gateway.models import ApiKey, ModelMapping, Provider, ProviderHealth, ProviderKey
         from gateway.services.provider_state import ProviderStateManager
 
         ProviderStateManager.configure(30)

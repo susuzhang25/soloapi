@@ -3,10 +3,61 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 from django.conf import settings as django_settings
 from django.db import models
-from gateway.models import ModelPricing
+
+
+class ModelPricing(models.Model):
+    model_id = models.CharField(max_length=200, primary_key=True, verbose_name="模型ID")
+    display_name = models.CharField(max_length=200, blank=True, default="", verbose_name="显示名称")
+    input_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输入价格($/百万token)"
+    )
+    output_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="输出价格($/百万token)"
+    )
+    cache_read_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存读取价格($/百万token)"
+    )
+    cache_creation_cost_per_million = models.DecimalField(
+        max_digits=10, decimal_places=6, default=Decimal("0"), verbose_name="缓存创建价格($/百万token)"
+    )
+    fixed_request_cost_usd = models.DecimalField(
+        max_digits=12, decimal_places=8, default=Decimal("0"), verbose_name="固定请求费用(USD)"
+    )
+    usd_cny_rate = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("7.2000"), verbose_name="美元/人民币汇率"
+    )
+    cost_buffer = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("1.2000"), verbose_name="成本缓冲"
+    )
+    markup = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("2.0000"), verbose_name="加价倍率")
+    credits_per_cny = models.DecimalField(
+        max_digits=12, decimal_places=4, default=Decimal("100.0000"), verbose_name="每元积分数"
+    )
+    min_charge_credits = models.DecimalField(
+        max_digits=12, decimal_places=6, default=Decimal("0.010000"), verbose_name="最低扣减积分"
+    )
+    request_quota_supported = models.BooleanField(default=True, verbose_name="支持请求配额")
+    context_length = models.IntegerField(null=True, blank=True, verbose_name="上下文长度")
+    max_output_tokens = models.IntegerField(null=True, blank=True, verbose_name="最大输出Token数")
+    supports_streaming = models.BooleanField(default=True, verbose_name="支持流式")
+    supports_vision = models.BooleanField(default=False, verbose_name="支持视觉")
+    supports_function_calling = models.BooleanField(default=False, verbose_name="支持函数调用")
+    supports_json_mode = models.BooleanField(default=False, verbose_name="支持JSON模式")
+    is_active = models.BooleanField(default=False, verbose_name="是否启用")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
+
+    class Meta:
+        db_table = "model_pricing"
+        ordering = ["model_id"]
+        verbose_name = "模型定价"
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return self.model_id
 
 
 class ProductDefinition(models.Model):
