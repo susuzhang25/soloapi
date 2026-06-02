@@ -8,20 +8,35 @@ from django.utils import timezone
 from gateway.api.deps import _require_admin
 from gateway.api.schemas import (
     BackupCreatedOut,
+    BackupPlanIn,
+    BackupPlanOut,
     BackupR2SettingsIn,
     BackupR2SettingsOut,
     BackupR2TestOut,
     BackupRecordOut,
     BackupStatusOut,
+    BackupTargetSettingsIn,
+    BackupTargetSettingsOut,
 )
-from gateway.models import GatewaySettings
+from gateway.models import BackupFileRecord, BackupPlan, GatewaySettings
 from gateway.services.backup import (
     backup_dir,
+    backup_plan_to_dict,
     backup_r2_settings_to_dict,
+    backup_target_settings_to_dict,
     create_backup,
+    create_backup_plan,
+    delete_backup_record_file,
     dump_project_data,
+    execute_backup_plan,
+    list_backup_plan_records,
+    list_backup_plans,
     next_backup_at,
+    test_backup_plan,
     test_r2_settings,
+    test_server_backup_settings,
+    update_backup_plan,
+    update_backup_target_settings,
     update_r2_settings,
 )
 from gateway.services.backup import (
@@ -121,6 +136,7 @@ def backup_status(request):
         "last_backup_at": backups[0]["created_at"] if backups else None,
         "next_backup_at": next_backup_at(gateway_settings),
         "r2": backup_r2_settings_to_dict(gateway_settings),
+        "target": backup_target_settings_to_dict(gateway_settings),
     }
 
 
@@ -148,6 +164,87 @@ def set_backup_r2_settings(request, payload: BackupR2SettingsIn):
     return backup_r2_settings_to_dict(gateway_settings)
 
 
+@router.put("/admin/backup/target", response=BackupTargetSettingsOut)
+@_require_admin
+def set_backup_target_settings(request, payload: BackupTargetSettingsIn):
+    try:
+        gateway_settings = update_backup_target_settings(payload.dict(exclude_unset=True))
+    except ValueError as exc:
+        raise HttpError(400, str(exc))
+    return backup_target_settings_to_dict(gateway_settings)
+
+
+@router.get("/admin/backup/plans", response=list[BackupPlanOut])
+@_require_admin
+def get_backup_plans(request):
+    return list_backup_plans()
+
+
+@router.post("/admin/backup/plans", response=BackupPlanOut)
+@_require_admin
+def post_backup_plan(request, payload: BackupPlanIn):
+    try:
+        plan = create_backup_plan(payload.dict(exclude_unset=True))
+    except ValueError as exc:
+        raise HttpError(400, str(exc))
+    return backup_plan_to_dict(plan)
+
+
+@router.put("/admin/backup/plans/{plan_id}", response=BackupPlanOut)
+@_require_admin
+def put_backup_plan(request, plan_id: str, payload: BackupPlanIn):
+    plan = BackupPlan.objects.filter(id=plan_id).first()
+    if not plan:
+        raise HttpError(404, "Backup plan not found")
+    try:
+        plan = update_backup_plan(plan, payload.dict(exclude_unset=True))
+    except ValueError as exc:
+        raise HttpError(400, str(exc))
+    return backup_plan_to_dict(plan)
+
+
+@router.delete("/admin/backup/plans/{plan_id}")
+@_require_admin
+def delete_backup_plan(request, plan_id: str):
+    BackupPlan.objects.filter(id=plan_id).delete()
+    return {"detail": "Backup plan deleted"}
+
+
+@router.post("/admin/backup/plans/{plan_id}/run", response=BackupCreatedOut)
+@_require_admin
+def run_backup_plan_now(request, plan_id: str):
+    plan = BackupPlan.objects.filter(id=plan_id).first()
+    if not plan:
+        raise HttpError(404, "Backup plan not found")
+    return execute_backup_plan(plan, reason="manual plan backup")
+
+
+@router.get("/admin/backup/plans/{plan_id}/records", response=list[BackupRecordOut])
+@_require_admin
+def get_backup_plan_records(request, plan_id: str):
+    plan = BackupPlan.objects.filter(id=plan_id).first()
+    if not plan:
+        raise HttpError(404, "Backup plan not found")
+    return list_backup_plan_records(plan)
+
+
+@router.post("/admin/backup/plans/{plan_id}/test", response=BackupR2TestOut)
+@_require_admin
+def test_backup_plan_target(request, plan_id: str):
+    plan = BackupPlan.objects.filter(id=plan_id).first()
+    if not plan:
+        raise HttpError(404, "Backup plan not found")
+    try:
+        result = test_backup_plan(plan)
+        plan.last_error = ""
+        plan.save(update_fields=["last_error", "updated_at"])
+        return result
+    except Exception as exc:
+        plan.last_error = str(exc)[:4000]
+        plan.save(update_fields=["last_error", "updated_at"])
+        raise HttpError(400, f"Backup plan test failed: {exc}")
+
+
 @router.post("/admin/backup/r2/test", response=BackupR2TestOut)
 @_require_admin
 def test_backup_r2(request):
@@ -158,6 +255,18 @@ def test_backup_r2(request):
         gateway_settings.backup_r2_last_error = str(exc)[:2000]
         gateway_settings.save(update_fields=["backup_r2_last_error", "updated_at"])
         raise HttpError(400, f"Cloudflare R2 测试失败: {exc}")
+
+
+@router.post("/admin/backup/server/test", response=BackupR2TestOut)
+@_require_admin
+def test_backup_server(request):
+    try:
+        return test_server_backup_settings()
+    except Exception as exc:
+        gateway_settings = GatewaySettings.load()
+        gateway_settings.backup_server_last_error = str(exc)[:2000]
+        gateway_settings.save(update_fields=["backup_server_last_error", "updated_at"])
+        raise HttpError(400, f"Server backup test failed: {exc}")
 
 
 @router.get("/admin/backup/list", response=list[BackupRecordOut])
@@ -204,6 +313,20 @@ def delete_backup(request, filename: str):
     if backup_file.exists() and ".." not in filename:
         backup_file.unlink()
     return {"detail": "已删除"}
+
+
+@router.delete("/admin/backup/records/{record_id}")
+@_require_admin
+def delete_backup_record(request, record_id: str):
+    record = BackupFileRecord.objects.filter(id=record_id).first()
+    if not record:
+        raise HttpError(404, "Backup record not found")
+    try:
+        delete_backup_record_file(record)
+    except Exception as exc:
+        raise HttpError(400, f"Backup record cleanup failed: {exc}")
+    record.delete()
+    return {"detail": "Backup record deleted"}
 
 
 @router.post("/admin/backup/{filename}/restore")
@@ -267,6 +390,15 @@ def restore_backup(request, filename: str):
     }
 
 
+@router.post("/admin/backup/records/{record_id}/restore")
+@_require_admin
+def restore_backup_record(request, record_id: str):
+    record = BackupFileRecord.objects.filter(id=record_id).first()
+    if not record:
+        raise HttpError(404, "Backup record not found")
+    return restore_backup(request, record.filename)
+
+
 @router.get("/admin/backup/database/download")
 @_require_admin
 def download_database(request):
@@ -278,6 +410,15 @@ def download_database(request):
     resp["Content-Disposition"] = 'attachment; filename="soloapi_backup.json"'
     resp["Content-Length"] = len(content)
     return resp
+
+
+@router.get("/admin/backup/records/{record_id}/download")
+@_require_admin
+def download_backup_record(request, record_id: str):
+    record = BackupFileRecord.objects.filter(id=record_id).first()
+    if not record:
+        raise HttpError(404, "Backup record not found")
+    return download_backup(request, record.filename)
 
 
 @router.get("/admin/backup/{filename}/download")

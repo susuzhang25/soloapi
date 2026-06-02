@@ -2,8 +2,8 @@ import time
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from gateway.models import GatewaySettings
-from gateway.services.backup import backup_is_due, create_backup, next_backup_at
+from gateway.models import BackupPlan, GatewaySettings
+from gateway.services.backup import backup_is_due, create_backup, next_backup_at, run_due_backup_plans
 
 
 class Command(BaseCommand):
@@ -43,9 +43,28 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("\nShutting down auto backup scheduler..."))
 
     def _check_once(self) -> None:
+        plan_results = run_due_backup_plans()
+        for plan, result in plan_results:
+            remote = (
+                result.get("remote_key")
+                if result.get("remote_uploaded")
+                else result.get("remote_error") or "local only"
+            )
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"[{timezone.now().isoformat()}] Backup plan created: {plan.name} "
+                    f"{result['filename']} remote={remote}"
+                )
+            )
+        if BackupPlan.objects.exists():
+            if not plan_results:
+                self.stdout.write(f"[{timezone.now().isoformat()}] Backup plans not due.")
+            return
+
         gateway_settings = GatewaySettings.load()
         if not gateway_settings.backup_auto_enabled:
-            self.stdout.write(f"[{timezone.now().isoformat()}] Auto backup disabled.")
+            if not plan_results:
+                self.stdout.write(f"[{timezone.now().isoformat()}] Auto backup disabled.")
             return
         if not backup_is_due(gateway_settings):
             next_at = next_backup_at(gateway_settings)

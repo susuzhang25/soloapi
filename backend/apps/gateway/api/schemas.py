@@ -504,6 +504,69 @@ class BackupR2TestOut(Schema):
     key: str = ""
 
 
+class BackupTargetSettingsIn(Schema):
+    target: str | None = None
+    cloudflare_integration_id: str | None = None
+    server_integration_id: str | None = None
+    server_directory: str | None = None
+
+
+class BackupTargetSettingsOut(Schema):
+    target: str = "local"
+    cloudflare_integration_id: str = ""
+    server_integration_id: str = ""
+    server_directory: str = ""
+    server_last_upload_path: str = ""
+    server_last_upload_at: int | None = None
+    server_last_error: str = ""
+
+
+class BackupPlanIn(Schema):
+    name: str | None = None
+    enabled: bool | None = None
+    target: str | None = None
+    mode: str | None = None
+    frequency: str | None = None
+    cloudflare_integration_id: str | None = None
+    server_integration_id: str | None = None
+    server_directory: str | None = None
+    r2_account_id: str | None = None
+    r2_bucket: str | None = None
+    r2_access_key_id: str | None = None
+    r2_secret_access_key: str | None = None
+    r2_endpoint_url: str | None = None
+    r2_prefix: str | None = None
+    retention_count: int | None = None
+
+
+class BackupPlanOut(Schema):
+    id: str
+    name: str = ""
+    enabled: bool = True
+    target: str = "local"
+    mode: str = "auto"
+    frequency: str = "weekly"
+    cloudflare_integration_id: str = ""
+    server_integration_id: str = ""
+    server_directory: str = ""
+    r2_account_id: str = ""
+    r2_bucket: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_endpoint_url: str = ""
+    r2_prefix: str = "soloapi-backups"
+    r2_token_id: str = ""
+    r2_token_name: str = ""
+    retention_count: int = 7
+    last_run_at: int | None = None
+    last_success_at: int | None = None
+    next_run_at: int | None = None
+    last_upload_key: str = ""
+    last_error: str = ""
+    created_at: int | None = None
+    updated_at: int | None = None
+
+
 class BackupStatusOut(Schema):
     running: bool = False
     auto_enabled: bool = True
@@ -511,12 +574,20 @@ class BackupStatusOut(Schema):
     last_backup_at: int | None = None
     next_backup_at: int | None = None
     r2: BackupR2SettingsOut | None = None
+    target: BackupTargetSettingsOut | None = None
 
 
 class BackupRecordOut(Schema):
+    id: str | None = None
+    plan_id: str = ""
     filename: str
     size_bytes: int
-    created_at: int
+    created_at: int | None = None
+    reason: str = ""
+    target: str = ""
+    remote_uploaded: bool = False
+    remote_key: str = ""
+    remote_error: str = ""
 
 
 class BackupCreatedOut(Schema):

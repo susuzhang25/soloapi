@@ -3,25 +3,22 @@ import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
   CheckCircle2,
-  CloudUpload,
   CreditCard,
   Database,
   Download,
   LoaderCircle,
-  RefreshCw,
   RotateCcw,
   Trash2,
-  Upload,
   Link,
   LogIn,
   Eye,
   EyeOff,
   Save,
+  Play,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -44,30 +41,32 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  getBackupStatus,
-  createBackupNow,
-  setBackupFrequency,
-  updateBackupR2Settings,
-  testBackupR2Settings,
-  listBackups,
-  deleteBackup,
-  restoreBackup,
-  uploadDatabaseBackup,
-  downloadCurrentDatabase,
-  downloadBackup,
+  listBackupPlans,
+  createBackupPlan,
+  updateBackupPlan,
+  deleteBackupPlan,
+  runBackupPlan,
+  testBackupPlan,
+  listBackupPlanRecords,
+  deleteBackupRecord,
+  restoreBackupRecord,
+  downloadBackupRecord,
   getGatewaySettings,
   getPaymentSettings,
   getLoginSettings,
   updateGatewaySettings,
   updatePaymentSettings,
   updateLoginSettings,
-  type BackupStatus,
   type BackupRecord,
-  type BackupR2Settings,
+  type BackupPlan,
   type GatewaySettings,
   type PaymentSettings,
   type LoginSettings,
 } from '@/lib/settings-api'
+import {
+  listDeploymentIntegrations,
+  type DeploymentIntegration,
+} from '@/lib/deployment-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -79,22 +78,32 @@ type SettingsTab = 'backup' | 'gateway' | 'payment' | 'login'
 const activeTab = ref<SettingsTab>('backup')
 
 // ── Backup state ──────────────────────────────────────────────────────────────
-const status = ref<BackupStatus | null>(null)
-const backups = ref<BackupRecord[]>([])
+const backupPlans = ref<BackupPlan[]>([])
+const recordsByPlan = ref<Record<string, BackupRecord[]>>({})
+const expandedPlanId = ref<string | null>(null)
+const draftBackupPlan = ref<Partial<BackupPlan>>({
+  name: 'Cloudflare R2 backup',
+  enabled: true,
+  target: 'r2',
+  mode: 'auto',
+  frequency: 'weekly',
+  r2_bucket: 'soloapi-backups',
+  r2_prefix: 'soloapi-backups',
+  server_directory: '/var/backups/soloapi',
+  retention_count: 7,
+})
+const savingBackupPlanId = ref<string | null>(null)
+const testingBackupPlanId = ref<string | null>(null)
+const runningBackupPlanId = ref<string | null>(null)
+const deletingBackupPlanId = ref<string | null>(null)
 const isLoading = ref(false)
-const isBackingUp = ref(false)
-const isUploading = ref(false)
-const isDownloadingCurrent = ref(false)
-const r2Settings = ref<BackupR2Settings | null>(null)
-const r2Saving = ref(false)
-const r2Testing = ref(false)
-const showR2Secret = ref(false)
-const restoringFilename = ref<string | null>(null)
-const downloadingFilename = ref<string | null>(null)
-const uploadInput = ref<HTMLInputElement | null>(null)
+const deploymentIntegrations = ref<DeploymentIntegration[]>([])
+const backupPlanTestResults = ref<Record<string, { type: 'success' | 'error'; message: string }>>({})
+const restoringRecordId = ref<string | null>(null)
+const downloadingRecordId = ref<string | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
-const restoreTarget = ref<string | null>(null)
+const restoreTarget = ref<BackupRecord | null>(null)
 const isRestoring = ref(false)
 
 const connection = computed(() => ({
@@ -102,11 +111,26 @@ const connection = computed(() => ({
   token: adminToken.value.trim(),
 }))
 
-const frequencyOptions = [
+const backupTargetOptions = [
+  { value: 'local', label: t('settings.backupTargetLocal') },
+  { value: 'r2', label: t('settings.backupTargetR2') },
+  { value: 'server', label: t('settings.backupTargetServer') },
+]
+
+const planFrequencyOptions = [
+  { value: 'manual', label: t('settings.manual') },
   { value: 'daily', label: t('settings.daily') },
   { value: 'weekly', label: t('settings.weekly') },
   { value: 'monthly', label: t('settings.monthly') },
 ]
+
+const healthyCloudflareIntegrations = computed(() =>
+  deploymentIntegrations.value.filter((item) => item.provider === 'cloudflare' && item.status === 'healthy'),
+)
+
+const healthyServerIntegrations = computed(() =>
+  deploymentIntegrations.value.filter((item) => item.provider === 'ssh' && item.status === 'healthy'),
+)
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
@@ -116,33 +140,19 @@ async function fetchAll() {
   isLoading.value = true
   feedback.value = null
   try {
-    const [s, b] = await Promise.all([
-      getBackupStatus(connection.value),
-      listBackups(connection.value),
+    const [plans, integrations] = await Promise.all([
+      listBackupPlans(connection.value),
+      listDeploymentIntegrations(connection.value),
     ])
-    status.value = s
-    r2Settings.value = s.r2
-    backups.value = b
+    backupPlans.value = plans
+    deploymentIntegrations.value = integrations
+    if (expandedPlanId.value && plans.some((plan) => plan.id === expandedPlanId.value)) {
+      await loadPlanRecords(expandedPlanId.value)
+    }
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isLoading.value = false
-  }
-}
-
-async function handleBackupNow() {
-  isBackingUp.value = true
-  feedback.value = null
-  try {
-    const result = await createBackupNow(connection.value)
-    const remote = result.remote_uploaded ? ` (${t('settings.r2Uploaded')}: ${result.remote_key})` : ''
-    const remoteError = result.remote_error ? ` (${t('settings.r2UploadFailed')}: ${result.remote_error})` : ''
-    setFeedback('success', `${t('settings.backupSuccess', { file: result.filename })}${remote}${remoteError}`)
-    await fetchAll()
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    isBackingUp.value = false
   }
 }
 
@@ -157,86 +167,61 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url)
 }
 
-async function handleDownloadCurrent() {
-  isDownloadingCurrent.value = true
+async function loadPlanRecords(planId: string) {
+  recordsByPlan.value = {
+    ...recordsByPlan.value,
+    [planId]: await listBackupPlanRecords(connection.value, planId),
+  }
+}
+
+async function togglePlan(planId: string) {
+  expandedPlanId.value = expandedPlanId.value === planId ? null : planId
+  if (expandedPlanId.value) {
+    await loadPlanRecords(planId)
+  }
+}
+
+async function handleDownloadRecord(record: BackupRecord) {
+  if (!record.id) return
+  downloadingRecordId.value = record.id
   feedback.value = null
   try {
-    const blob = await downloadCurrentDatabase(connection.value)
-    saveBlob(blob, `soloapi_backup_${new Date().toISOString().slice(0, 10)}.json`)
+    const blob = await downloadBackupRecord(connection.value, record.id)
+    saveBlob(blob, record.filename)
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
-    isDownloadingCurrent.value = false
+    downloadingRecordId.value = null
   }
 }
 
-async function handleDownloadBackup(filename: string) {
-  downloadingFilename.value = filename
+async function handleDeleteRecord(record: BackupRecord) {
+  if (!record.id) return
   feedback.value = null
   try {
-    const blob = await downloadBackup(connection.value, filename)
-    saveBlob(blob, filename)
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    downloadingFilename.value = null
-  }
-}
-
-async function handleUploadChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-
-  isUploading.value = true
-  feedback.value = null
-  try {
-    const result = await uploadDatabaseBackup(connection.value, file)
-    setFeedback('success', t('settings.uploadSuccess', { file: result.filename }))
-    await fetchAll()
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    isUploading.value = false
-  }
-}
-
-async function handleFrequencyChange(val: unknown) {
-  if (typeof val !== 'string') return
-  feedback.value = null
-  try {
-    await setBackupFrequency(connection.value, val)
-    setFeedback('success', t('settings.frequencyUpdated', { freq: t(`settings.${val}`) }))
-    await fetchAll()
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  }
-}
-
-async function handleDelete(filename: string) {
-  feedback.value = null
-  try {
-    await deleteBackup(connection.value, filename)
+    await deleteBackupRecord(connection.value, record.id)
     setFeedback('success', t('settings.deleted'))
-    await fetchAll()
+    if (record.plan_id) {
+      await loadPlanRecords(record.plan_id)
+    }
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   }
 }
 
-async function handleRestore(filename: string) {
-  restoreTarget.value = filename
+async function handleRestoreRecord(record: BackupRecord) {
+  restoreTarget.value = record
 }
 
 async function confirmRestore() {
   if (!restoreTarget.value) return
-  const filename = restoreTarget.value
+  const record = restoreTarget.value
+  if (!record.id) return
   isRestoring.value = true
-  restoringFilename.value = filename
+  restoringRecordId.value = record.id
   feedback.value = null
   try {
-    const result = await restoreBackup(connection.value, filename)
+    const result = await restoreBackupRecord(connection.value, record.id)
     setFeedback('success', t('settings.restoreSuccess', {
       file: result.filename,
       backup: result.safety_backup?.filename || '-',
@@ -247,7 +232,7 @@ async function confirmRestore() {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isRestoring.value = false
-    restoringFilename.value = null
+    restoringRecordId.value = null
   }
 }
 
@@ -331,47 +316,140 @@ async function saveGwSettings() {
   }
 }
 
-async function saveR2Settings() {
-  if (!r2Settings.value) return
-  r2Saving.value = true
-  feedback.value = null
-  try {
-    r2Settings.value = await updateBackupR2Settings(connection.value, r2Payload())
-    setFeedback('success', t('settings.r2Saved'))
-    await fetchAll()
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    r2Saving.value = false
+function integrationLabel(integration: DeploymentIntegration): string {
+  if (integration.provider === 'cloudflare') {
+    const accountName = typeof integration.public_config?.account_name === 'string' ? integration.public_config.account_name : ''
+    const accountId = typeof integration.public_config?.account_id === 'string' ? integration.public_config.account_id : ''
+    return accountName || `${integration.name}${accountId ? ` (${accountId.slice(0, 8)})` : ''}`
   }
+  if (integration.provider === 'ssh') {
+    const host = typeof integration.public_config?.host === 'string' ? integration.public_config.host : ''
+    const port = typeof integration.public_config?.port === 'number' ? integration.public_config.port : ''
+    return host ? `${integration.name} (${host}${port ? `:${port}` : ''})` : integration.name
+  }
+  return integration.name
 }
 
-async function testR2Settings() {
-  if (!r2Settings.value) return
-  r2Testing.value = true
-  feedback.value = null
-  try {
-    await updateBackupR2Settings(connection.value, r2Payload())
-    const result = await testBackupR2Settings(connection.value)
-    setFeedback('success', t('settings.r2TestOk', { key: result.key }))
-    await fetchAll()
-  } catch (error) {
-    setFeedback('error', error instanceof Error ? error.message : String(error))
-  } finally {
-    r2Testing.value = false
-  }
-}
-
-function r2Payload(): Partial<BackupR2Settings> {
-  if (!r2Settings.value) return {}
+function backupPlanPayload(plan: Partial<BackupPlan>): Partial<BackupPlan> {
   return {
-    enabled: r2Settings.value.enabled,
-    account_id: r2Settings.value.account_id,
-    bucket: r2Settings.value.bucket,
-    access_key_id: r2Settings.value.access_key_id,
-    secret_access_key: r2Settings.value.secret_access_key,
-    endpoint_url: r2Settings.value.endpoint_url,
-    prefix: r2Settings.value.prefix,
+    name: plan.name || '',
+    enabled: plan.enabled ?? true,
+    target: plan.target || 'r2',
+    mode: plan.mode || 'auto',
+    frequency: plan.frequency || 'weekly',
+    cloudflare_integration_id: plan.cloudflare_integration_id || '',
+    server_integration_id: plan.server_integration_id || '',
+    server_directory: plan.server_directory || '',
+    r2_account_id: plan.r2_account_id || '',
+    r2_bucket: plan.r2_bucket || 'soloapi-backups',
+    r2_access_key_id: plan.r2_access_key_id || '',
+    r2_secret_access_key: plan.r2_secret_access_key || '',
+    r2_endpoint_url: plan.r2_endpoint_url || '',
+    r2_prefix: plan.r2_prefix || 'soloapi-backups',
+    retention_count: plan.retention_count || 7,
+  }
+}
+
+async function createPlan() {
+  savingBackupPlanId.value = 'new'
+  feedback.value = null
+  try {
+    const plan = await createBackupPlan(connection.value, backupPlanPayload(draftBackupPlan.value))
+    recordsByPlan.value = { ...recordsByPlan.value, [plan.id]: [] }
+    setFeedback('success', t('settings.backupPlanCreated'))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    savingBackupPlanId.value = null
+  }
+}
+
+async function savePlan(plan: BackupPlan) {
+  savingBackupPlanId.value = plan.id
+  feedback.value = null
+  try {
+    await updateBackupPlan(connection.value, plan.id, backupPlanPayload(plan))
+    setFeedback('success', t('settings.backupPlanSaved'))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    savingBackupPlanId.value = null
+  }
+}
+
+async function setPlanEnabled(plan: BackupPlan, enabled: boolean) {
+  const previous = plan.enabled
+  plan.enabled = enabled
+  savingBackupPlanId.value = plan.id
+  feedback.value = null
+  try {
+    await updateBackupPlan(connection.value, plan.id, backupPlanPayload(plan))
+    setFeedback('success', t('settings.backupPlanSaved'))
+    await fetchAll()
+  } catch (error) {
+    plan.enabled = previous
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    savingBackupPlanId.value = null
+  }
+}
+
+async function testPlan(plan: BackupPlan) {
+  testingBackupPlanId.value = plan.id
+  feedback.value = null
+  const { [plan.id]: _current, ...rest } = backupPlanTestResults.value
+  backupPlanTestResults.value = rest
+  try {
+    await updateBackupPlan(connection.value, plan.id, backupPlanPayload(plan))
+    const result = await testBackupPlan(connection.value, plan.id)
+    backupPlanTestResults.value = {
+      ...backupPlanTestResults.value,
+      [plan.id]: { type: 'success', message: t('settings.backupPlanTestOk', { key: result.key || '-' }) },
+    }
+    setFeedback('success', t('settings.backupPlanTestOk', { key: result.key || '-' }))
+    await fetchAll()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    backupPlanTestResults.value = {
+      ...backupPlanTestResults.value,
+      [plan.id]: { type: 'error', message },
+    }
+    setFeedback('error', message)
+  } finally {
+    testingBackupPlanId.value = null
+  }
+}
+
+async function runPlan(plan: BackupPlan) {
+  runningBackupPlanId.value = plan.id
+  feedback.value = null
+  try {
+    await updateBackupPlan(connection.value, plan.id, backupPlanPayload(plan))
+    const result = await runBackupPlan(connection.value, plan.id)
+    const remote = result.remote_uploaded ? ` (${result.remote_key})` : result.remote_error ? ` (${result.remote_error})` : ''
+    setFeedback('success', `${t('settings.backupSuccess', { file: result.filename })}${remote}`)
+    expandedPlanId.value = plan.id
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    runningBackupPlanId.value = null
+  }
+}
+
+async function removePlan(plan: BackupPlan) {
+  deletingBackupPlanId.value = plan.id
+  feedback.value = null
+  try {
+    await deleteBackupPlan(connection.value, plan.id)
+    setFeedback('success', t('settings.backupPlanDeleted'))
+    await fetchAll()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    deletingBackupPlanId.value = null
   }
 }
 
@@ -553,156 +631,296 @@ function onTabChange(tab: SettingsTab) {
         </CardContent>
       </Card>
 
-      <!-- Backup settings -->
+      <!-- Backup plans -->
       <Card class="border-border/60 shadow-sm">
         <CardHeader>
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle class="text-base font-medium">{{ t('settings.backupTitle') }}</CardTitle>
-              <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.backupDescription') }}</p>
+              <CardTitle class="text-base font-medium">{{ t('settings.backupPlansTitle') }}</CardTitle>
+              <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.backupPlansDescription') }}</p>
             </div>
-            <Button variant="outline" size="sm" @click="fetchAll">
-              <RefreshCw class="mr-2 size-4" />{{ t('common.refresh') }}
-            </Button>
           </div>
         </CardHeader>
         <CardContent class="space-y-4">
-          <div class="flex flex-wrap items-center gap-6">
-            <div class="flex items-center gap-2">
-              <span class="text-sm text-muted-foreground">{{ t('settings.frequency') }}</span>
-              <Select :model-value="status?.frequency || 'weekly'" @update:model-value="handleFrequencyChange">
-                <SelectTrigger class="w-32"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="opt in frequencyOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div class="flex items-center gap-2 text-sm">
-              <span class="text-muted-foreground">{{ t('settings.status') }}</span>
-              <Badge :variant="status?.running ? 'default' : 'secondary'">{{ status?.running ? t('settings.running') : t('settings.stopped') }}</Badge>
-            </div>
-            <div class="text-sm"><span class="text-muted-foreground">{{ t('settings.lastBackup') }}: </span><span class="font-medium">{{ formatTime(status?.last_backup_at) }}</span></div>
-            <div class="text-sm"><span class="text-muted-foreground">{{ t('settings.nextBackup') }}: </span><span class="font-medium">{{ formatTime(status?.next_backup_at) }}</span></div>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <Button :disabled="isBackingUp" @click="handleBackupNow"><Database class="mr-2 size-4" /><LoaderCircle v-if="isBackingUp" class="mr-2 size-4 animate-spin" />{{ t('settings.backupNow') }}</Button>
-            <Button variant="outline" :disabled="isDownloadingCurrent" @click="handleDownloadCurrent"><LoaderCircle v-if="isDownloadingCurrent" class="mr-2 size-4 animate-spin" /><Download v-else class="mr-2 size-4" />{{ t('settings.downloadDatabase') }}</Button>
-            <Button variant="outline" :disabled="isUploading" @click="uploadInput?.click()"><LoaderCircle v-if="isUploading" class="mr-2 size-4 animate-spin" /><Upload v-else class="mr-2 size-4" />{{ t('settings.uploadDatabase') }}</Button>
-            <input ref="uploadInput" class="hidden" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream" @change="handleUploadChange" />
-          </div>
-        </CardContent>
-      </Card>
-
-      <!-- Cloudflare R2 settings -->
-      <Card v-if="r2Settings" class="border-border/60 shadow-sm">
-        <CardHeader>
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <CloudUpload class="size-4 text-muted-foreground" />
-                <CardTitle class="text-base font-medium">{{ t('settings.r2Title') }}</CardTitle>
+          <div class="rounded-md border border-border p-4">
+            <div class="grid gap-3 md:grid-cols-3">
+              <div class="space-y-2">
+                <Label>{{ t('settings.backupPlanName') }}</Label>
+                <Input v-model="draftBackupPlan.name" placeholder="Cloudflare R2 backup" />
               </div>
-              <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.r2Description') }}</p>
-            </div>
-            <Badge :variant="r2Settings.enabled ? 'default' : 'secondary'">
-              {{ r2Settings.enabled ? t('settings.r2Enabled') : t('settings.r2Disabled') }}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent class="space-y-4">
-          <div class="flex items-center justify-between">
-            <Label>{{ t('settings.r2Enabled') }}</Label>
-            <Switch v-model:model-value="r2Settings.enabled" />
-          </div>
-          <div class="grid gap-4 md:grid-cols-2">
-            <div class="space-y-2">
-              <Label>{{ t('settings.r2AccountId') }}</Label>
-              <Input v-model="r2Settings.account_id" class="font-mono text-xs" placeholder="Cloudflare Account ID" />
-            </div>
-            <div class="space-y-2">
-              <Label>{{ t('settings.r2Bucket') }}</Label>
-              <Input v-model="r2Settings.bucket" class="font-mono text-xs" placeholder="soloapi-backups" />
-            </div>
-            <div class="space-y-2">
-              <Label>{{ t('settings.r2AccessKeyId') }}</Label>
-              <Input v-model="r2Settings.access_key_id" class="font-mono text-xs" placeholder="Access Key ID" />
-            </div>
-            <div class="space-y-2">
-              <Label>{{ t('settings.r2SecretAccessKey') }}</Label>
-              <div class="flex items-center gap-2">
-                <Input
-                  v-model="r2Settings.secret_access_key"
-                  :type="showR2Secret ? 'text' : 'password'"
-                  class="font-mono text-xs"
-                  placeholder="Secret Access Key"
-                />
-                <Button variant="ghost" size="sm" class="shrink-0" @click="showR2Secret = !showR2Secret">
-                  <Eye v-if="!showR2Secret" class="size-4" />
-                  <EyeOff v-else class="size-4" />
-                </Button>
+              <div class="space-y-2">
+                <Label>{{ t('settings.backupTarget') }}</Label>
+                <Select v-model="draftBackupPlan.target">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="opt in backupTargetOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.frequency') }}</Label>
+                <Select v-model="draftBackupPlan.frequency">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="opt in planFrequencyOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.retentionCount') }}</Label>
+                <Input v-model.number="draftBackupPlan.retention_count" type="number" min="1" max="365" />
+              </div>
+              <div v-if="draftBackupPlan.target === 'r2'" class="space-y-2">
+                <Label>{{ t('settings.r2ProvisionMode') }}</Label>
+                <Select v-model="draftBackupPlan.mode">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">{{ t('settings.r2AutoMode') }}</SelectItem>
+                    <SelectItem value="manual">{{ t('settings.r2ManualMode') }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div v-if="draftBackupPlan.target === 'r2'" class="space-y-2">
+                <Label>{{ t('settings.cloudflareIntegration') }}</Label>
+                <Select v-model="draftBackupPlan.cloudflare_integration_id">
+                  <SelectTrigger><SelectValue :placeholder="t('settings.selectCloudflareIntegration')" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="item in healthyCloudflareIntegrations" :key="item.id" :value="item.id">{{ integrationLabel(item) }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div v-if="draftBackupPlan.target === 'r2'" class="space-y-2">
+                <Label>{{ t('settings.r2Bucket') }}</Label>
+                <Input v-model="draftBackupPlan.r2_bucket" class="font-mono text-xs" placeholder="soloapi-backups" />
+              </div>
+              <div v-if="draftBackupPlan.target === 'server'" class="space-y-2">
+                <Label>{{ t('settings.serverIntegration') }}</Label>
+                <Select v-model="draftBackupPlan.server_integration_id">
+                  <SelectTrigger><SelectValue :placeholder="t('settings.selectServerIntegration')" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="item in healthyServerIntegrations" :key="item.id" :value="item.id">{{ integrationLabel(item) }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div v-if="draftBackupPlan.target === 'server'" class="space-y-2 md:col-span-2">
+                <Label>{{ t('settings.serverBackupDirectory') }}</Label>
+                <Input v-model="draftBackupPlan.server_directory" class="font-mono text-xs" placeholder="/var/backups/soloapi" />
               </div>
             </div>
-            <div class="space-y-2">
-              <Label>{{ t('settings.r2Endpoint') }}</Label>
-              <Input v-model="r2Settings.endpoint_url" class="font-mono text-xs" placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" />
+            <div class="mt-3 flex items-center justify-between gap-3">
+              <p class="text-xs text-muted-foreground">{{ t('settings.r2ProvisionNote') }}</p>
+              <Button :disabled="savingBackupPlanId === 'new'" @click="createPlan">
+                <LoaderCircle v-if="savingBackupPlanId === 'new'" class="mr-2 size-4 animate-spin" />
+                <Save v-else class="mr-2 size-4" />
+                {{ t('settings.createBackupPlan') }}
+              </Button>
             </div>
-            <div class="space-y-2">
-              <Label>{{ t('settings.r2Prefix') }}</Label>
-              <Input v-model="r2Settings.prefix" class="font-mono text-xs" placeholder="soloapi-backups" />
-            </div>
           </div>
-          <div class="grid gap-2 rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground md:grid-cols-2">
-            <div>{{ t('settings.r2LastUpload') }}: <span class="font-mono">{{ r2Settings.last_upload_key || '-' }}</span></div>
-            <div>{{ t('settings.r2LastUploadAt') }}: {{ formatTime(r2Settings.last_upload_at) }}</div>
-            <div v-if="r2Settings.last_error" class="md:col-span-2 text-rose-600">{{ t('settings.r2LastError') }}: {{ r2Settings.last_error }}</div>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <Button :disabled="r2Saving" @click="saveR2Settings">
-              <LoaderCircle v-if="r2Saving" class="mr-2 size-4 animate-spin" />
-              <Save v-else class="mr-2 size-4" />
-              {{ t('common.saveChanges') }}
-            </Button>
-            <Button variant="outline" :disabled="r2Testing" @click="testR2Settings">
-              <LoaderCircle v-if="r2Testing" class="mr-2 size-4 animate-spin" />
-              <CloudUpload v-else class="mr-2 size-4" />
-              {{ t('settings.r2Test') }}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
 
-      <!-- Backup list -->
-      <Card class="border-border/60 shadow-sm">
-        <CardHeader><CardTitle class="text-base font-medium">{{ t('settings.backupList') }}</CardTitle></CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{{ t('settings.filename') }}</TableHead>
-                <TableHead>{{ t('settings.size') }}</TableHead>
-                <TableHead>{{ t('common.createdAt') }}</TableHead>
-                <TableHead>{{ t('common.actions') }}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow v-for="b in backups" :key="b.filename">
-                <TableCell class="font-mono text-sm">{{ b.filename }}</TableCell>
-                <TableCell class="text-sm">{{ formatSize(b.size_bytes) }}</TableCell>
-                <TableCell class="text-sm text-muted-foreground">{{ formatTime(b.created_at) }}</TableCell>
-                <TableCell>
-                  <div class="flex items-center gap-1">
-                    <Button variant="ghost" size="sm" :disabled="downloadingFilename === b.filename || restoringFilename === b.filename" @click="handleDownloadBackup(b.filename)"><LoaderCircle v-if="downloadingFilename === b.filename" class="size-4 animate-spin" /><Download v-else class="size-4" /></Button>
-                    <Button variant="ghost" size="sm" :disabled="restoringFilename === b.filename" @click="handleRestore(b.filename)"><LoaderCircle v-if="restoringFilename === b.filename" class="size-4 animate-spin" /><RotateCcw v-else class="size-4" /><span class="ml-1">{{ t('settings.restore') }}</span></Button>
-                    <Button variant="ghost" size="sm" class="text-rose-600" :disabled="restoringFilename === b.filename" @click="handleDelete(b.filename)"><Trash2 class="size-4" /></Button>
+          <div class="space-y-3">
+            <div v-for="plan in backupPlans" :key="plan.id" class="rounded-md border border-border p-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button class="text-left text-sm font-medium text-foreground hover:text-primary" @click="togglePlan(plan.id)">
+                      {{ plan.name }}
+                    </button>
+                    <span class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {{ backupTargetOptions.find((item) => item.value === plan.target)?.label }}
+                    </span>
+                    <span class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {{ planFrequencyOptions.find((item) => item.value === plan.frequency)?.label }}
+                    </span>
+                    <span class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {{ t('settings.retentionShort', { count: plan.retention_count }) }}
+                    </span>
                   </div>
-                </TableCell>
-              </TableRow>
-              <TableRow v-if="!isLoading && !backups.length"><TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground">{{ t('settings.noBackups') }}</TableCell></TableRow>
-              <TableRow v-if="isLoading"><TableCell colspan="4" class="py-14 text-center text-sm text-muted-foreground"><LoaderCircle class="mr-2 inline size-4 animate-spin" />{{ t('common.loading') }}</TableCell></TableRow>
-            </TableBody>
-          </Table>
+                  <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    <span>{{ t('settings.lastBackup') }}: {{ formatTime(plan.last_run_at) }}</span>
+                    <span>{{ t('settings.nextBackup') }}: {{ formatTime(plan.next_run_at) }}</span>
+                    <span v-if="plan.last_upload_key" class="font-mono">{{ plan.last_upload_key }}</span>
+                    <span v-if="plan.last_error" class="text-rose-600">{{ plan.last_error }}</span>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5">
+                    <Switch
+                      :model-value="plan.enabled"
+                      :disabled="savingBackupPlanId === plan.id"
+                      @update:model-value="setPlanEnabled(plan, $event)"
+                    />
+                    <span class="text-xs text-muted-foreground">{{ plan.enabled ? t('settings.enabled') : t('settings.disabled') }}</span>
+                  </div>
+                  <Button size="sm" variant="outline" @click="togglePlan(plan.id)">
+                    {{ expandedPlanId === plan.id ? t('settings.collapsePlan') : t('settings.expandPlan') }}
+                  </Button>
+                  <Button size="sm" variant="outline" :disabled="runningBackupPlanId === plan.id" @click="runPlan(plan)">
+                    <LoaderCircle v-if="runningBackupPlanId === plan.id" class="mr-2 size-4 animate-spin" />
+                    <Play v-else class="mr-2 size-4" />{{ t('settings.runBackupPlan') }}
+                  </Button>
+                </div>
+              </div>
+
+              <div v-if="expandedPlanId === plan.id" class="mt-4 space-y-4 border-t border-border pt-4">
+                <div class="grid gap-3 md:grid-cols-4">
+                  <div class="space-y-2">
+                    <Label>{{ t('settings.backupPlanName') }}</Label>
+                    <Input v-model="plan.name" />
+                  </div>
+                  <div class="space-y-2">
+                    <Label>{{ t('settings.backupTarget') }}</Label>
+                    <Select v-model="plan.target">
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="opt in backupTargetOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div class="space-y-2">
+                    <Label>{{ t('settings.frequency') }}</Label>
+                    <Select v-model="plan.frequency">
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="opt in planFrequencyOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div class="space-y-2">
+                    <Label>{{ t('settings.retentionCount') }}</Label>
+                    <Input v-model.number="plan.retention_count" type="number" min="1" max="365" />
+                  </div>
+                  <div v-if="plan.target === 'r2'" class="space-y-2">
+                    <Label>{{ t('settings.r2ProvisionMode') }}</Label>
+                    <Select v-model="plan.mode">
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">{{ t('settings.r2AutoMode') }}</SelectItem>
+                        <SelectItem value="manual">{{ t('settings.r2ManualMode') }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div v-if="plan.target === 'r2'" class="space-y-2">
+                    <Label>{{ t('settings.cloudflareIntegration') }}</Label>
+                    <Select v-model="plan.cloudflare_integration_id">
+                      <SelectTrigger><SelectValue :placeholder="t('settings.selectCloudflareIntegration')" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="item in healthyCloudflareIntegrations" :key="item.id" :value="item.id">{{ integrationLabel(item) }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div v-if="plan.target === 'r2'" class="space-y-2">
+                    <Label>{{ t('settings.r2Bucket') }}</Label>
+                    <Input v-model="plan.r2_bucket" class="font-mono text-xs" />
+                  </div>
+                  <div v-if="plan.target === 'r2'" class="space-y-2">
+                    <Label>{{ t('settings.r2Prefix') }}</Label>
+                    <Input v-model="plan.r2_prefix" class="font-mono text-xs" />
+                  </div>
+                  <template v-if="plan.target === 'r2' && plan.mode === 'manual'">
+                    <div class="space-y-2">
+                      <Label>{{ t('settings.r2AccessKeyId') }}</Label>
+                      <Input v-model="plan.r2_access_key_id" class="font-mono text-xs" />
+                    </div>
+                    <div class="space-y-2">
+                      <Label>{{ t('settings.r2SecretAccessKey') }}</Label>
+                      <Input v-model="plan.r2_secret_access_key" type="password" class="font-mono text-xs" />
+                    </div>
+                  </template>
+                  <div v-if="plan.target === 'server'" class="space-y-2">
+                    <Label>{{ t('settings.serverIntegration') }}</Label>
+                    <Select v-model="plan.server_integration_id">
+                      <SelectTrigger><SelectValue :placeholder="t('settings.selectServerIntegration')" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="item in healthyServerIntegrations" :key="item.id" :value="item.id">{{ integrationLabel(item) }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div v-if="plan.target === 'server'" class="space-y-2 md:col-span-2">
+                    <Label>{{ t('settings.serverBackupDirectory') }}</Label>
+                    <Input v-model="plan.server_directory" class="font-mono text-xs" />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <Button size="sm" :disabled="savingBackupPlanId === plan.id" @click="savePlan(plan)">
+                    <LoaderCircle v-if="savingBackupPlanId === plan.id" class="mr-2 size-4 animate-spin" />
+                    <Save v-else class="mr-2 size-4" />{{ t('common.saveChanges') }}
+                  </Button>
+                  <Button size="sm" variant="outline" :disabled="testingBackupPlanId === plan.id" @click="testPlan(plan)">
+                    <LoaderCircle v-if="testingBackupPlanId === plan.id" class="mr-2 size-4 animate-spin" />
+                    <CheckCircle2 v-else class="mr-2 size-4" />{{ t('settings.testBackupPlan') }}
+                  </Button>
+                  <Button size="sm" variant="ghost" class="text-rose-600" :disabled="deletingBackupPlanId === plan.id" @click="removePlan(plan)">
+                    <LoaderCircle v-if="deletingBackupPlanId === plan.id" class="size-4 animate-spin" />
+                    <Trash2 v-else class="size-4" />
+                  </Button>
+                </div>
+                <div
+                  v-if="backupPlanTestResults[plan.id]"
+                  :class="[
+                    'flex items-start gap-2 rounded-md border px-3 py-2 text-sm',
+                    backupPlanTestResults[plan.id].type === 'success'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-rose-200 bg-rose-50 text-rose-800',
+                  ]"
+                >
+                  <CheckCircle2 v-if="backupPlanTestResults[plan.id].type === 'success'" class="mt-0.5 size-4 shrink-0" />
+                  <AlertTriangle v-else class="mt-0.5 size-4 shrink-0" />
+                  <span class="break-all">{{ backupPlanTestResults[plan.id].message }}</span>
+                </div>
+
+                <div>
+                  <div class="mb-2 flex items-center justify-between">
+                    <h3 class="text-sm font-medium">{{ t('settings.backupHistory') }}</h3>
+                    <Button size="sm" variant="outline" @click="loadPlanRecords(plan.id)">{{ t('common.refresh') }}</Button>
+                  </div>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{{ t('settings.filename') }}</TableHead>
+                        <TableHead>{{ t('settings.size') }}</TableHead>
+                        <TableHead>{{ t('common.createdAt') }}</TableHead>
+                        <TableHead>{{ t('settings.remotePath') }}</TableHead>
+                        <TableHead>{{ t('common.actions') }}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      <TableRow v-for="record in recordsByPlan[plan.id] || []" :key="record.id || record.filename">
+                        <TableCell class="font-mono text-sm">{{ record.filename }}</TableCell>
+                        <TableCell class="text-sm">{{ formatSize(record.size_bytes) }}</TableCell>
+                        <TableCell class="text-sm text-muted-foreground">{{ formatTime(record.created_at) }}</TableCell>
+                        <TableCell class="max-w-xs truncate font-mono text-xs text-muted-foreground">{{ record.remote_key || '-' }}</TableCell>
+                        <TableCell>
+                          <div class="flex items-center gap-1">
+                            <Button variant="ghost" size="sm" :disabled="downloadingRecordId === record.id || restoringRecordId === record.id" @click="handleDownloadRecord(record)">
+                              <LoaderCircle v-if="downloadingRecordId === record.id" class="size-4 animate-spin" />
+                              <Download v-else class="size-4" />
+                            </Button>
+                            <Button variant="ghost" size="sm" :disabled="restoringRecordId === record.id" @click="handleRestoreRecord(record)">
+                              <LoaderCircle v-if="restoringRecordId === record.id" class="size-4 animate-spin" />
+                              <RotateCcw v-else class="size-4" />
+                            </Button>
+                            <Button variant="ghost" size="sm" class="text-rose-600" :disabled="restoringRecordId === record.id" @click="handleDeleteRecord(record)">
+                              <Trash2 class="size-4" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                      <TableRow v-if="!(recordsByPlan[plan.id] || []).length">
+                        <TableCell colspan="5" class="py-10 text-center text-sm text-muted-foreground">{{ t('settings.noBackupHistory') }}</TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            </div>
+            <div v-if="!backupPlans.length" class="rounded-md border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+              {{ t('settings.noBackupPlans') }}
+            </div>
+          </div>
         </CardContent>
       </Card>
+
     </template>
 
     <!-- ─── Gateway settings tab ────────────────────────────────────────────── -->
@@ -1051,7 +1269,7 @@ function onTabChange(tab: SettingsTab) {
   <ConfirmDialog
     :open="!!restoreTarget"
     :title="t('settings.restoreConfirmTitle')"
-    :description="t('settings.restoreConfirm', { file: restoreTarget })"
+    :description="t('settings.restoreConfirm', { file: restoreTarget?.filename || '' })"
     :confirm-label="t('settings.restore')"
     :cancel-label="t('common.cancel')"
     variant="destructive"

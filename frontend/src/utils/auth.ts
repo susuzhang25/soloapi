@@ -16,6 +16,16 @@ interface TokenPayload {
  */
 function parseJWT(token: string): TokenPayload | null {
   try {
+    if (/^[a-f0-9]{64}$/i.test(token)) {
+      const isAdminToken = localStorage.getItem('soloapi.admin.token') === token
+      return {
+        user_id: '',
+        username: '',
+        role: isAdminToken ? 'admin' : 'user',
+        exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600,
+      }
+    }
+
     // JWT 格式: header.payload.signature
     const parts = token.split('.')
     if (parts.length !== 3) {

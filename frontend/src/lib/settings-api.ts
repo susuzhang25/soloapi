@@ -9,6 +9,45 @@ export interface BackupStatus {
   last_backup_at: number | null
   next_backup_at: number | null
   r2: BackupR2Settings | null
+  target: BackupTargetSettings | null
+}
+
+export interface BackupTargetSettings {
+  target: 'local' | 'r2' | 'server'
+  cloudflare_integration_id: string
+  server_integration_id: string
+  server_directory: string
+  server_last_upload_path: string
+  server_last_upload_at: number | null
+  server_last_error: string
+}
+
+export interface BackupPlan {
+  id: string
+  name: string
+  enabled: boolean
+  target: 'local' | 'r2' | 'server'
+  mode: 'auto' | 'manual'
+  frequency: 'manual' | 'daily' | 'weekly' | 'monthly'
+  cloudflare_integration_id: string
+  server_integration_id: string
+  server_directory: string
+  r2_account_id: string
+  r2_bucket: string
+  r2_access_key_id: string
+  r2_secret_access_key: string
+  r2_endpoint_url: string
+  r2_prefix: string
+  r2_token_id: string
+  r2_token_name: string
+  retention_count: number
+  last_run_at: number | null
+  last_success_at: number | null
+  next_run_at: number | null
+  last_upload_key: string
+  last_error: string
+  created_at: number | null
+  updated_at: number | null
 }
 
 export interface BackupR2Settings {
@@ -25,9 +64,16 @@ export interface BackupR2Settings {
 }
 
 export interface BackupRecord {
+  id: string | null
+  plan_id: string
   filename: string
   size_bytes: number
-  created_at: number
+  created_at: number | null
+  reason: string
+  target: string
+  remote_uploaded: boolean
+  remote_key: string
+  remote_error: string
 }
 
 export interface BackupCreated {
@@ -74,9 +120,80 @@ export async function listBackups(config: AdminConnectionConfig): Promise<Backup
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function listBackupPlans(config: AdminConnectionConfig): Promise<BackupPlan[]> {
+  try {
+    const r = await apiClient(config).get<BackupPlan[]>('/admin/backup/plans')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createBackupPlan(
+  config: AdminConnectionConfig,
+  data: Partial<BackupPlan>,
+): Promise<BackupPlan> {
+  try {
+    const r = await apiClient(config).post<BackupPlan>('/admin/backup/plans', data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateBackupPlan(
+  config: AdminConnectionConfig,
+  id: string,
+  data: Partial<BackupPlan>,
+): Promise<BackupPlan> {
+  try {
+    const r = await apiClient(config).put<BackupPlan>(`/admin/backup/plans/${encodeURIComponent(id)}`, data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function deleteBackupPlan(config: AdminConnectionConfig, id: string): Promise<void> {
+  try {
+    await apiClient(config).delete(`/admin/backup/plans/${encodeURIComponent(id)}`)
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function runBackupPlan(config: AdminConnectionConfig, id: string): Promise<BackupCreated> {
+  try {
+    const r = await apiClient(config, { timeout: 300_000 }).post<BackupCreated>(
+      `/admin/backup/plans/${encodeURIComponent(id)}/run`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function testBackupPlan(
+  config: AdminConnectionConfig,
+  id: string,
+): Promise<{ success: boolean; message: string; key: string }> {
+  try {
+    const r = await apiClient(config, { timeout: 180_000 }).post<{ success: boolean; message: string; key: string }>(
+      `/admin/backup/plans/${encodeURIComponent(id)}/test`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listBackupPlanRecords(
+  config: AdminConnectionConfig,
+  id: string,
+): Promise<BackupRecord[]> {
+  try {
+    const r = await apiClient(config).get<BackupRecord[]>(`/admin/backup/plans/${encodeURIComponent(id)}/records`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export async function deleteBackup(config: AdminConnectionConfig, filename: string): Promise<void> {
   try {
     await apiClient(config).delete(`/admin/backup/${encodeURIComponent(filename)}`)
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function deleteBackupRecord(config: AdminConnectionConfig, id: string): Promise<void> {
+  try {
+    await apiClient(config).delete(`/admin/backup/records/${encodeURIComponent(id)}`)
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
@@ -111,6 +228,16 @@ export async function downloadCurrentDatabase(config: AdminConnectionConfig): Pr
 export async function downloadBackup(config: AdminConnectionConfig, filename: string): Promise<Blob> {
   try {
     const r = await apiClient(config).get<Blob>(`/admin/backup/${encodeURIComponent(filename)}/download`, { responseType: 'blob' })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function downloadBackupRecord(config: AdminConnectionConfig, id: string): Promise<Blob> {
+  try {
+    const r = await apiClient(config).get<Blob>(
+      `/admin/backup/records/${encodeURIComponent(id)}/download`,
+      { responseType: 'blob' },
+    )
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
@@ -156,12 +283,42 @@ export async function updateBackupR2Settings(
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function restoreBackupRecord(config: AdminConnectionConfig, id: string): Promise<BackupRestoreResult> {
+  try {
+    const r = await apiClient(config, { timeout: 300_000 }).post<BackupRestoreResult>(
+      `/admin/backup/records/${encodeURIComponent(id)}/restore`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateBackupTargetSettings(
+  config: AdminConnectionConfig,
+  data: Partial<BackupTargetSettings>,
+): Promise<BackupTargetSettings> {
+  try {
+    const r = await apiClient(config).put<BackupTargetSettings>('/admin/backup/target', data)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export async function testBackupR2Settings(
   config: AdminConnectionConfig,
 ): Promise<{ success: boolean; message: string; key: string }> {
   try {
     const r = await apiClient(config, { timeout: 120_000 }).post<{ success: boolean; message: string; key: string }>(
       '/admin/backup/r2/test',
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function testBackupServerSettings(
+  config: AdminConnectionConfig,
+): Promise<{ success: boolean; message: string; key: string }> {
+  try {
+    const r = await apiClient(config, { timeout: 120_000 }).post<{ success: boolean; message: string; key: string }>(
+      '/admin/backup/server/test',
     )
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }

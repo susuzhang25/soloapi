@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, Boxes, BriefcaseBusiness, Clock, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
+import { BarChart3, Boxes, BriefcaseBusiness, Clock, CloudCog, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -21,11 +21,13 @@ function handleLogout() {
 type NavIcon = typeof Boxes
 interface NavChild {
   labelKey: string
+  label?: string
   icon: NavIcon
   to: string
 }
 interface NavItem {
   labelKey: string
+  label?: string
   icon: NavIcon
   to?: string
   children?: NavChild[]
@@ -45,6 +47,7 @@ const navItems: NavItem[] = [
       { labelKey: 'layout.nav.gatewaySettings', icon: Settings2, to: '/admin/model-gateway/settings' },
     ],
   },
+  { labelKey: 'layout.nav.deployments', label: '部署管理', icon: CloudCog, to: '/admin/deployments' },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
   {
     labelKey: 'layout.nav.operations',
@@ -97,7 +100,7 @@ function isItemActive(item: NavItem) {
               )"
             >
               <component :is="item.icon" class="size-[18px] shrink-0" />
-              <span>{{ t(item.labelKey) }}</span>
+              <span>{{ item.label || t(item.labelKey) }}</span>
             </div>
             <div class="ml-5 border-l border-slate-200 pl-2">
               <RouterLink
@@ -112,7 +115,7 @@ function isItemActive(item: NavItem) {
                 )"
               >
                 <component :is="child.icon" class="size-3.5 shrink-0" />
-                <span>{{ t(child.labelKey) }}</span>
+                <span>{{ child.label || t(child.labelKey) }}</span>
               </RouterLink>
             </div>
           </div>
@@ -127,7 +130,7 @@ function isItemActive(item: NavItem) {
             )"
           >
             <component :is="item.icon" class="size-[18px] shrink-0" />
-            <span>{{ t(item.labelKey) }}</span>
+            <span>{{ item.label || t(item.labelKey) }}</span>
           </RouterLink>
         </template>
       </nav>

@@ -67,6 +67,12 @@ onMounted(async () => {
 })
 
 function routeAfterAuth(role: string) {
+  const redirect = router.currentRoute.value.query.redirect
+  if (typeof redirect === 'string' && redirect.startsWith(role === 'admin' ? '/admin' : '/user')) {
+    router.replace(redirect)
+    return
+  }
+
   if (role === 'admin') {
     router.replace('/admin/model-gateway/providers')
   } else {

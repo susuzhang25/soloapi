@@ -14,6 +14,7 @@ __all__ = [
     "ApiKey",
     "CreditPackage",
     "CreditRechargeOrder",
+    "DeploymentIntegration",
     "GatewaySettings",
     "ModelMapping",
     "ModelPricing",
@@ -568,6 +569,134 @@ class ProviderModelHealth(models.Model):
         return f"{self.provider.name} - {self.model_id}"
 
 
+class DeploymentIntegration(models.Model):
+    PROVIDER_CHOICES = [
+        ("cloudflare", "Cloudflare"),
+        ("tencent", "Tencent Cloud"),
+        ("ssh", "SSH"),
+    ]
+    STATUS_CHOICES = [
+        ("unknown", "Unknown"),
+        ("healthy", "Healthy"),
+        ("error", "Error"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    provider = models.CharField(max_length=30, choices=PROVIDER_CHOICES, verbose_name="Provider")
+    name = models.CharField(max_length=200, blank=True, default="", verbose_name="Name")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="unknown", verbose_name="Status")
+    public_config = models.JSONField(default=dict, blank=True, verbose_name="Public config")
+    secret_config = models.JSONField(default=dict, blank=True, verbose_name="Secret config")
+    permissions = models.JSONField(default=list, blank=True, verbose_name="Permissions")
+    capabilities = models.JSONField(default=list, blank=True, verbose_name="Capabilities")
+    metadata = models.JSONField(default=dict, blank=True, verbose_name="Metadata")
+    last_checked_at = models.DateTimeField(null=True, blank=True, verbose_name="Last checked at")
+    last_error = models.TextField(blank=True, default="", verbose_name="Last error")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "deployment_integrations"
+        ordering = ["provider", "name", "-created_at"]
+        verbose_name = "Deployment integration"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["provider", "status"], name="deploy_provider_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.provider}:{self.name or self.id}"
+
+
+class BackupPlan(models.Model):
+    TARGET_CHOICES = [
+        ("local", "Local"),
+        ("r2", "Cloudflare R2"),
+        ("server", "Server directory"),
+    ]
+    MODE_CHOICES = [
+        ("auto", "Automatic"),
+        ("manual", "Manual"),
+    ]
+    FREQUENCY_CHOICES = [
+        ("manual", "Manual"),
+        ("daily", "Daily"),
+        ("weekly", "Weekly"),
+        ("monthly", "Monthly"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    name = models.CharField(max_length=200, blank=True, default="", verbose_name="Name")
+    enabled = models.BooleanField(default=True, verbose_name="Enabled")
+    target = models.CharField(max_length=20, choices=TARGET_CHOICES, default="local", verbose_name="Target")
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default="auto", verbose_name="Mode")
+    frequency = models.CharField(max_length=20, choices=FREQUENCY_CHOICES, default="weekly", verbose_name="Frequency")
+    cloudflare_integration_id = models.UUIDField(null=True, blank=True, verbose_name="Cloudflare integration ID")
+    server_integration_id = models.UUIDField(null=True, blank=True, verbose_name="Server integration ID")
+    server_directory = models.CharField(max_length=500, blank=True, default="", verbose_name="Server backup dir")
+    r2_account_id = models.CharField(max_length=64, blank=True, default="", verbose_name="Cloudflare Account ID")
+    r2_bucket = models.CharField(max_length=255, blank=True, default="", verbose_name="Cloudflare R2 Bucket")
+    r2_access_key_id = models.CharField(max_length=128, blank=True, default="", verbose_name="R2 Access Key ID")
+    r2_secret_access_key = models.TextField(blank=True, default="", verbose_name="R2 Secret Access Key")
+    r2_endpoint_url = models.URLField(max_length=500, blank=True, default="", verbose_name="R2 Endpoint URL")
+    r2_prefix = models.CharField(max_length=255, blank=True, default="soloapi-backups", verbose_name="R2 object prefix")
+    r2_token_id = models.CharField(max_length=128, blank=True, default="", verbose_name="R2 token ID")
+    r2_token_name = models.CharField(max_length=200, blank=True, default="", verbose_name="R2 token name")
+    retention_count = models.PositiveIntegerField(default=7, verbose_name="Retention count")
+    last_run_at = models.DateTimeField(null=True, blank=True, verbose_name="Last run at")
+    last_success_at = models.DateTimeField(null=True, blank=True, verbose_name="Last success at")
+    last_upload_key = models.CharField(max_length=700, blank=True, default="", verbose_name="Last upload key")
+    last_error = models.TextField(blank=True, default="", verbose_name="Last error")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "backup_plans"
+        ordering = ["target", "name", "-created_at"]
+        verbose_name = "Backup plan"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["enabled", "frequency"], name="backup_plan_due_idx"),
+            models.Index(fields=["target"], name="backup_plan_target_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.target}:{self.name or self.id}"
+
+
+class BackupFileRecord(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    plan = models.ForeignKey(
+        BackupPlan,
+        on_delete=models.CASCADE,
+        related_name="file_records",
+        null=True,
+        blank=True,
+        verbose_name="Backup plan",
+    )
+    filename = models.CharField(max_length=255, verbose_name="Filename")
+    size_bytes = models.BigIntegerField(default=0, verbose_name="Size bytes")
+    reason = models.CharField(max_length=200, blank=True, default="", verbose_name="Reason")
+    target = models.CharField(max_length=20, blank=True, default="", verbose_name="Target")
+    remote_uploaded = models.BooleanField(default=False, verbose_name="Remote uploaded")
+    remote_key = models.CharField(max_length=700, blank=True, default="", verbose_name="Remote key")
+    remote_error = models.TextField(blank=True, default="", verbose_name="Remote error")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+
+    class Meta:
+        db_table = "backup_file_records"
+        ordering = ["-created_at"]
+        verbose_name = "Backup file record"
+        verbose_name_plural = verbose_name
+        indexes = [
+            models.Index(fields=["plan", "-created_at"], name="backup_file_plan_created_idx"),
+            models.Index(fields=["filename"], name="backup_file_filename_idx"),
+        ]
+
+    def __str__(self):
+        return self.filename
+
+
 class GatewaySettings(models.Model):
     """网关运行时配置单例模型。管理员可通过 Web UI 覆盖这些值。"""
 
@@ -659,6 +788,18 @@ class GatewaySettings(models.Model):
     backup_r2_last_upload_key = models.CharField(max_length=512, blank=True, default="", verbose_name="上次 R2 对象")
     backup_r2_last_upload_at = models.DateTimeField(null=True, blank=True, verbose_name="上次 R2 上传时间")
     backup_r2_last_error = models.TextField(blank=True, default="", verbose_name="上次 R2 上传错误")
+    backup_target = models.CharField(
+        max_length=20,
+        default="local",
+        choices=[("local", "Local"), ("r2", "Cloudflare R2"), ("server", "Server directory")],
+        verbose_name="Backup target",
+    )
+    backup_cloudflare_integration_id = models.UUIDField(null=True, blank=True, verbose_name="Cloudflare integration ID")
+    backup_server_integration_id = models.UUIDField(null=True, blank=True, verbose_name="Server integration ID")
+    backup_server_directory = models.CharField(max_length=500, blank=True, default="", verbose_name="Server backup dir")
+    backup_server_last_upload_path = models.CharField(max_length=700, blank=True, default="", verbose_name="Last server path")
+    backup_server_last_upload_at = models.DateTimeField(null=True, blank=True, verbose_name="Last server upload at")
+    backup_server_last_error = models.TextField(blank=True, default="", verbose_name="Last server upload error")
 
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
 
