@@ -49,6 +49,7 @@ backend/soloapi_dj.egg-info/
 *.log
 logs/
 *.ndjson
+*.stackdump
 
 # ── Tests / coverage ──────────────────────────────────────────
 .pytest_cache/
