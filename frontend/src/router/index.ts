@@ -5,6 +5,8 @@ import UserLayout from '@/layouts/UserLayout.vue'
 import AccountView from '@/views/AccountView.vue'
 import LoginView from '@/views/LoginView.vue'
 import ProviderManagementView from '@/views/ProviderManagementView.vue'
+import ProductDetailView from '@/views/ProductDetailView.vue'
+import ProductManagementView from '@/views/ProductManagementView.vue'
 import ModelPricingView from '@/views/ModelPricingView.vue'
 import VirtualModelRouterView from '@/views/VirtualModelRouterView.vue'
 import RequestLogView from '@/views/RequestLogView.vue'
@@ -58,6 +60,8 @@ const router = createRouter({
         { path: '/admin/request-logs', redirect: '/admin/model-gateway/request-logs' },
         { path: '/admin/model-pricing', redirect: '/admin/model-gateway/pricing' },
         { path: '/admin/model-router', redirect: '/admin/model-gateway/router' },
+        { path: '/admin/products', name: 'products', component: ProductManagementView },
+        { path: '/admin/products/:id', name: 'product-detail', component: ProductDetailView },
         { path: '/admin/agents', name: 'agents', component: AgentManagementView },
         { path: '/admin/platform-ops', redirect: '/admin/platform-ops/deployments' },
         { path: '/admin/platform-ops/deployments', name: 'deployments', component: DeploymentManagementView },

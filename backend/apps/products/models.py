@@ -196,6 +196,72 @@ class WorkspaceProduct(models.Model):
         return self.instance_name or self.product_definition.name
 
 
+class ProductDeploymentBinding(models.Model):
+    ENVIRONMENT_CHOICES = [
+        ("dev", "Development"),
+        ("staging", "Staging"),
+        ("production", "Production"),
+    ]
+    COMPONENT_TYPE_CHOICES = [
+        ("frontend", "Frontend"),
+        ("backend", "Backend"),
+        ("worker", "Worker"),
+        ("storage", "Storage"),
+        ("domain", "Domain"),
+        ("other", "Other"),
+    ]
+    STATUS_CHOICES = [
+        ("unknown", "Unknown"),
+        ("healthy", "Healthy"),
+        ("error", "Error"),
+        ("disabled", "Disabled"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        "workspaces.Workspace",
+        on_delete=models.CASCADE,
+        related_name="product_deployment_bindings",
+    )
+    workspace_product = models.ForeignKey(
+        WorkspaceProduct,
+        on_delete=models.CASCADE,
+        related_name="deployment_bindings",
+    )
+    deployment_integration = models.ForeignKey(
+        "gateway.DeploymentIntegration",
+        on_delete=models.PROTECT,
+        related_name="product_deployment_bindings",
+    )
+    environment = models.CharField(max_length=32, choices=ENVIRONMENT_CHOICES, default="production")
+    component_type = models.CharField(max_length=32, choices=COMPONENT_TYPE_CHOICES, default="backend")
+    name = models.CharField(max_length=128, blank=True, default="")
+    url = models.URLField(max_length=500, blank=True, default="")
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="unknown")
+    notes = models.TextField(blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_product_deployment_bindings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "product_deployment_bindings"
+        ordering = ["workspace_product", "environment", "component_type", "name"]
+        indexes = [
+            models.Index(fields=["workspace_product", "environment"], name="pdbind_product_env_idx"),
+            models.Index(fields=["deployment_integration", "status"], name="pdbind_integration_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_product_id}:{self.environment}:{self.name or self.component_type}"
+
+
 class ProductUser(models.Model):
     STATUS_CHOICES = [
         ("active", "Active"),
@@ -247,4 +313,4 @@ class ProductUser(models.Model):
         return f"{self.account_id} @ {self.workspace_product_id}"
 
 
-__all__ = ["ModelPricing", "ProductDefinition", "WorkspaceProduct", "ProductUser"]
+__all__ = ["ModelPricing", "ProductDefinition", "WorkspaceProduct", "ProductDeploymentBinding", "ProductUser"]

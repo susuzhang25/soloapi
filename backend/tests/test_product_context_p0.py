@@ -176,14 +176,27 @@ def test_backfill_existing_accounts_populates_legacy_api_key_context():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_workspace_admin_created_product_definition_is_active():
+def test_workspace_admin_created_product_definition_is_active(monkeypatch):
     from gateway.api import api as _api  # noqa: F401
 
+    from apps.databases.models import DatabaseService
+    from apps.databases.services import provisioning
+    from apps.databases.services.provisioning import CommandResult
     from apps.products.api_workspace import create_workspace_product
     from apps.products.schemas import ProductCreateIn
 
     user = User.objects.create_user(username="workspace-admin-product", password="pw")
     context = ProductInstallationService.bootstrap_account(user)
+    service = DatabaseService.objects.create(
+        workspace=context.workspace,
+        name="Local PG",
+        service_type="postgresql",
+        source_type="local_docker",
+        provisioning_mode="isolated_container",
+        status="available",
+        created_by=user,
+    )
+    monkeypatch.setattr(provisioning, "_run_local", lambda command, timeout=60: CommandResult(stdout="ok"))
 
     response = create_workspace_product.__wrapped__(
         SimpleNamespace(api_user=user),
@@ -193,13 +206,15 @@ def test_workspace_admin_created_product_definition_is_active():
             slug="custom-api",
             type="api",
             enabled_capabilities={"billing": True, "payment": True},
+            database_service_id=str(service.pk),
         ),
     )
 
     workspace_product = WorkspaceProduct.objects.get(pk=response["id"])
-    assert workspace_product.status == "active"
+    assert workspace_product.status == "draft"
     assert workspace_product.product_definition.status == "active"
     assert workspace_product.enabled_capabilities["payment"] is True
+    assert workspace_product.enabled_capabilities["database"] is True
 
 
 @pytest.mark.django_db(transaction=True)

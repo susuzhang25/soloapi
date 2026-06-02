@@ -67,9 +67,45 @@ class ProductCreateIn(Schema):
     name: str
     slug: str
     type: str = "app"
+    description: str = ""
     source: str = "custom"
     enabled_capabilities: dict[str, bool] = {}
     database_option: dict | None = None
+    database_service_id: str | None = None
+
+
+class ProductPatchIn(Schema):
+    name: str | None = None
+    slug: str | None = None
+    description: str | None = None
+    type: str | None = None
+    status: str | None = None
+
+
+class ProductCapabilitiesPatchIn(Schema):
+    enabled_capabilities: dict[str, bool]
+
+
+class ProductDeploymentBindingIn(Schema):
+    deployment_integration_id: str
+    environment: str = "production"
+    component_type: str = "backend"
+    name: str = ""
+    url: str = ""
+    status: str = "unknown"
+    notes: str = ""
+    metadata: dict = {}
+
+
+class ProductDeploymentBindingPatchIn(Schema):
+    deployment_integration_id: str | None = None
+    environment: str | None = None
+    component_type: str | None = None
+    name: str | None = None
+    url: str | None = None
+    status: str | None = None
+    notes: str | None = None
+    metadata: dict | None = None
 
 
 class CapabilityUpdateIn(Schema):

@@ -9,6 +9,7 @@ CAPABILITY_PAYMENT = "payment"
 CAPABILITY_API_MANAGEMENT = "api_management"
 CAPABILITY_PRODUCT_USER_MANAGEMENT = "product_user_management"
 CAPABILITY_AGENT_TASK = "agent_task"
+CAPABILITY_DATABASE = "database"
 
 CAPABILITY_KEYS = {
     CAPABILITY_AI_GATEWAY,
@@ -18,6 +19,7 @@ CAPABILITY_KEYS = {
     CAPABILITY_API_MANAGEMENT,
     CAPABILITY_PRODUCT_USER_MANAGEMENT,
     CAPABILITY_AGENT_TASK,
+    CAPABILITY_DATABASE,
 }
 
 PRODUCT_TYPE_CAPABILITIES: dict[str, dict[str, set[str]]] = {
@@ -29,15 +31,21 @@ PRODUCT_TYPE_CAPABILITIES: dict[str, dict[str, set[str]]] = {
             CAPABILITY_API_MANAGEMENT,
             CAPABILITY_PRODUCT_USER_MANAGEMENT,
         },
-        "optional": {CAPABILITY_PAYMENT, CAPABILITY_AGENT_TASK},
+        "optional": {CAPABILITY_PAYMENT, CAPABILITY_AGENT_TASK, CAPABILITY_DATABASE},
     },
     "agent": {
         "required": {CAPABILITY_AGENT_TASK, CAPABILITY_PRODUCT_USER_MANAGEMENT, CAPABILITY_USAGE_METERING},
-        "optional": {CAPABILITY_AI_GATEWAY, CAPABILITY_BILLING, CAPABILITY_PAYMENT, CAPABILITY_API_MANAGEMENT},
+        "optional": {
+            CAPABILITY_AI_GATEWAY,
+            CAPABILITY_BILLING,
+            CAPABILITY_PAYMENT,
+            CAPABILITY_API_MANAGEMENT,
+            CAPABILITY_DATABASE,
+        },
     },
     "api": {
         "required": {CAPABILITY_API_MANAGEMENT, CAPABILITY_PRODUCT_USER_MANAGEMENT, CAPABILITY_USAGE_METERING},
-        "optional": {CAPABILITY_BILLING, CAPABILITY_PAYMENT, CAPABILITY_AI_GATEWAY},
+        "optional": {CAPABILITY_BILLING, CAPABILITY_PAYMENT, CAPABILITY_AI_GATEWAY, CAPABILITY_DATABASE},
     },
     "app": {
         "required": {CAPABILITY_PRODUCT_USER_MANAGEMENT},
@@ -47,11 +55,12 @@ PRODUCT_TYPE_CAPABILITIES: dict[str, dict[str, set[str]]] = {
             CAPABILITY_USAGE_METERING,
             CAPABILITY_AGENT_TASK,
             CAPABILITY_AI_GATEWAY,
+            CAPABILITY_DATABASE,
         },
     },
     "workflow": {
         "required": {CAPABILITY_AGENT_TASK, CAPABILITY_PRODUCT_USER_MANAGEMENT, CAPABILITY_USAGE_METERING},
-        "optional": {CAPABILITY_AI_GATEWAY, CAPABILITY_BILLING, CAPABILITY_PAYMENT},
+        "optional": {CAPABILITY_AI_GATEWAY, CAPABILITY_BILLING, CAPABILITY_PAYMENT, CAPABILITY_DATABASE},
     },
 }
 
@@ -66,6 +75,8 @@ def default_capabilities_for_product_type(product_type: str) -> dict[str, bool]:
     enabled = {key: False for key in CAPABILITY_KEYS}
     for key in template["required"]:
         enabled[key] = True
+    enabled[CAPABILITY_PRODUCT_USER_MANAGEMENT] = True
+    enabled[CAPABILITY_DATABASE] = True
     return enabled
 
 

@@ -410,7 +410,7 @@ def test_workspace_product_create_keeps_product_when_database_provisioning_fails
     response = create_workspace_product.__wrapped__(
         SimpleNamespace(api_user=user),
         str(workspace.pk),
-        ProductCreateIn(name="Custom App", slug="custom-app", type="app", database_option={"mode": "auto"}),
+        ProductCreateIn(name="Custom App", slug="custom-app", type="app", database_service_id=str(service.pk)),
     )
 
     assert response["id"]
