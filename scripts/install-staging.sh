@@ -17,6 +17,7 @@ BACKUP_DIR="$DEPLOY_DIR/backups"
 RUN_DIR="$DEPLOY_DIR/run"
 LOG_DIR="$DEPLOY_DIR/logs"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+REQUIRE_AUTH="${REQUIRE_AUTH:-true}"
 
 if [ -z "$UV_BIN" ]; then
   if [ -x "$HOME/.local/bin/uv" ]; then
@@ -151,6 +152,7 @@ upsert_env_file DEBUG
 upsert_env_file PUBLIC_BASE_URL
 upsert_env_file DATABASE_URL
 upsert_env_file REDIS_URL
+upsert_env_file REQUIRE_AUTH
 
 echo "7. Run migrations"
 "$UV_BIN" run python manage.py migrate
@@ -365,6 +367,25 @@ if systemd_available; then
   as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup --no-pager
 else
   container_service_status
+fi
+
+STAGING_SMOKE_ENABLED="${STAGING_SMOKE_ENABLED:-true}"
+if [ "$STAGING_SMOKE_ENABLED" = "true" ] || [ "$STAGING_SMOKE_ENABLED" = "1" ] || [ "$STAGING_SMOKE_ENABLED" = "yes" ]; then
+  echo "15. Staging model smoke test"
+  if ! bash "$DEPLOY_DIR/scripts/staging-smoke-test.sh"; then
+    echo "ERROR: staging smoke test failed"
+    if systemd_available; then
+      as_root systemctl status soloapi-staging soloapi-staging-worker soloapi-staging-probe soloapi-staging-backup --no-pager || true
+      journalctl -u soloapi-staging -n 100 --no-pager || true
+    else
+      container_service_status || true
+      tail -n 100 "$LOG_DIR/soloapi-staging.log" || true
+      tail -n 100 "$LOG_DIR/soloapi-staging-probe.log" || true
+    fi
+    exit 1
+  fi
+else
+  echo "15. Staging model smoke test skipped (STAGING_SMOKE_ENABLED=$STAGING_SMOKE_ENABLED)"
 fi
 
 echo
