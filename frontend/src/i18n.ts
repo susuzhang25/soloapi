@@ -74,6 +74,10 @@ export const messages = {
     layout: {
       nav: {
         modelGateway: '模型网关',
+        agents: 'Agent 管理',
+        platformOps: '平台运维',
+        deployments: '运维部署',
+        databases: '数据库管理',
         providers: '模型供应商',
         users: '用户管理',
         requestLogs: '请求日志',
@@ -97,6 +101,24 @@ export const messages = {
       adminLabel: '管理端',
       userLabel: '用户端',
       recharge: '充值购买',
+    },
+    platformOps: {
+      deployments: {
+        description: '集中接入 Cloudflare、云服务器和 SSH 权限，后续备份、作品创建、部署自动化都从这里复用凭据。',
+        tabs: {
+          cloudflare: 'Cloudflare',
+          servers: '云服务器',
+          tokens: '令牌管理',
+        },
+      },
+      databases: {
+        description: '管理工作空间数据库服务和产品数据库创建状态。',
+        tabs: {
+          services: '数据库服务',
+          products: '产品数据库',
+          backups: '备份记录',
+        },
+      },
     },
     login: {
       title: 'SoloAPI 管理后台',
@@ -741,7 +763,7 @@ export const messages = {
       downloadDatabase: '下载当前数据库',
       uploadSuccess: '数据库已上传为备份：{file}',
       backupTargetTitle: '备份目标',
-      backupTargetDescription: '从部署管理里已经接入并通过探测的 Cloudflare 或 SSH 服务器中选择备份目标。',
+      backupTargetDescription: '从运维部署里已经接入并通过探测的 Cloudflare 或 SSH 服务器中选择备份目标。',
       backupTarget: '目标类型',
       backupTargetLocal: '仅本地保存',
       backupTargetR2: 'Cloudflare R2',
@@ -750,8 +772,8 @@ export const messages = {
       serverIntegration: '服务器接入',
       selectCloudflareIntegration: '选择已接入的 Cloudflare',
       selectServerIntegration: '选择已接入的 SSH 服务器',
-      noHealthyCloudflareIntegration: '暂无健康的 Cloudflare 接入，请先到部署管理添加或刷新。',
-      noHealthyServerIntegration: '暂无健康的 SSH 服务器接入，请先到部署管理添加或刷新。',
+      noHealthyCloudflareIntegration: '暂无健康的 Cloudflare 接入，请先到运维部署添加或刷新。',
+      noHealthyServerIntegration: '暂无健康的 SSH 服务器接入，请先到运维部署添加或刷新。',
       serverBackupDirectory: '服务器备份目录',
       selectedCloudflare: '当前 Cloudflare',
       selectedServer: '当前服务器',
@@ -1013,6 +1035,10 @@ export const messages = {
     layout: {
       nav: {
         modelGateway: 'Model Gateway',
+        agents: 'Agents',
+        platformOps: 'Platform Ops',
+        deployments: 'Operations Deployment',
+        databases: 'Database Management',
         providers: 'Model Providers',
         users: 'Users',
         requestLogs: 'Request Logs',
@@ -1036,6 +1062,24 @@ export const messages = {
       adminLabel: 'Admin',
       userLabel: 'User Portal',
       recharge: 'Recharge',
+    },
+    platformOps: {
+      deployments: {
+        description: 'Manage Cloudflare, cloud server, and SSH credentials in one place for backups, product creation, and deployment automation.',
+        tabs: {
+          cloudflare: 'Cloudflare',
+          servers: 'Cloud Servers',
+          tokens: 'Token Management',
+        },
+      },
+      databases: {
+        description: 'Manage workspace database services and product database provisioning status.',
+        tabs: {
+          services: 'Database Services',
+          products: 'Product Databases',
+          backups: 'Backup Records',
+        },
+      },
     },
     login: {
       title: 'SoloAPI',

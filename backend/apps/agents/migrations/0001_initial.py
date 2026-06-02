@@ -9,7 +9,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = [
@@ -23,10 +22,28 @@ class Migration(migrations.Migration):
             name="AgentRuntime",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("cli_name", models.CharField(choices=[("claude", "Claude"), ("codex", "Codex"), ("opencode", "OpenCode")], max_length=32)),
+                (
+                    "cli_name",
+                    models.CharField(
+                        choices=[("claude", "Claude"), ("codex", "Codex"), ("opencode", "OpenCode")], max_length=32
+                    ),
+                ),
                 ("display_name", models.CharField(blank=True, default="", max_length=160)),
                 ("host_type", models.CharField(choices=[("local", "Local"), ("ssh", "SSH")], max_length=16)),
-                ("status", models.CharField(choices=[("available", "Available"), ("not_installed", "Not installed"), ("misconfigured", "Misconfigured"), ("error", "Error"), ("disabled", "Disabled")], default="not_installed", max_length=32)),
+                (
+                    "status",
+                    models.CharField(
+                        choices=[
+                            ("available", "Available"),
+                            ("not_installed", "Not installed"),
+                            ("misconfigured", "Misconfigured"),
+                            ("error", "Error"),
+                            ("disabled", "Disabled"),
+                        ],
+                        default="not_installed",
+                        max_length=32,
+                    ),
+                ),
                 ("executable_path", models.CharField(blank=True, default="", max_length=500)),
                 ("version", models.CharField(blank=True, default="", max_length=500)),
                 ("default_model", models.CharField(blank=True, default="", max_length=200)),
@@ -36,7 +53,16 @@ class Migration(migrations.Migration):
                 ("last_error", models.TextField(blank=True, default="")),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
-                ("deployment_integration", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name="agent_runtimes", to="gateway.deploymentintegration")),
+                (
+                    "deployment_integration",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="agent_runtimes",
+                        to="gateway.deploymentintegration",
+                    ),
+                ),
             ],
             options={
                 "db_table": "agent_runtimes",
@@ -49,13 +75,51 @@ class Migration(migrations.Migration):
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
                 ("title", models.CharField(blank=True, default="", max_length=200)),
                 ("goal", models.TextField(blank=True, default="")),
-                ("status", models.CharField(choices=[("draft", "Draft"), ("active", "Active"), ("completed", "Completed"), ("failed", "Failed"), ("cancelled", "Cancelled")], default="draft", max_length=32)),
+                (
+                    "status",
+                    models.CharField(
+                        choices=[
+                            ("draft", "Draft"),
+                            ("active", "Active"),
+                            ("completed", "Completed"),
+                            ("failed", "Failed"),
+                            ("cancelled", "Cancelled"),
+                        ],
+                        default="draft",
+                        max_length=32,
+                    ),
+                ),
                 ("workdir", models.CharField(blank=True, default="", max_length=500)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
-                ("created_by", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name="created_agent_sessions", to=settings.AUTH_USER_MODEL)),
-                ("runtime", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name="sessions", to="agents.agentruntime")),
-                ("workspace_product", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="agent_sessions", to="products.workspaceproduct")),
+                (
+                    "created_by",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="created_agent_sessions",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "runtime",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="sessions",
+                        to="agents.agentruntime",
+                    ),
+                ),
+                (
+                    "workspace_product",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="agent_sessions",
+                        to="products.workspaceproduct",
+                    ),
+                ),
             ],
             options={
                 "db_table": "agent_sessions",
@@ -66,7 +130,20 @@ class Migration(migrations.Migration):
             name="AgentExecution",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("status", models.CharField(choices=[("queued", "Queued"), ("running", "Running"), ("succeeded", "Succeeded"), ("failed", "Failed"), ("cancelled", "Cancelled")], default="queued", max_length=32)),
+                (
+                    "status",
+                    models.CharField(
+                        choices=[
+                            ("queued", "Queued"),
+                            ("running", "Running"),
+                            ("succeeded", "Succeeded"),
+                            ("failed", "Failed"),
+                            ("cancelled", "Cancelled"),
+                        ],
+                        default="queued",
+                        max_length=32,
+                    ),
+                ),
                 ("command", models.JSONField(blank=True, default=list)),
                 ("exit_code", models.IntegerField(blank=True, null=True)),
                 ("started_at", models.DateTimeField(blank=True, null=True)),
@@ -74,8 +151,18 @@ class Migration(migrations.Migration):
                 ("error", models.TextField(blank=True, default="")),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
-                ("runtime", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to="agents.agentruntime")),
-                ("session", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="executions", to="agents.agentsession")),
+                (
+                    "runtime",
+                    models.ForeignKey(
+                        blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to="agents.agentruntime"
+                    ),
+                ),
+                (
+                    "session",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, related_name="executions", to="agents.agentsession"
+                    ),
+                ),
             ],
             options={
                 "db_table": "agent_executions",
@@ -86,11 +173,22 @@ class Migration(migrations.Migration):
             name="AgentMessage",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("role", models.CharField(choices=[("user", "User"), ("assistant", "Assistant"), ("system", "System"), ("tool", "Tool")], max_length=32)),
+                (
+                    "role",
+                    models.CharField(
+                        choices=[("user", "User"), ("assistant", "Assistant"), ("system", "System"), ("tool", "Tool")],
+                        max_length=32,
+                    ),
+                ),
                 ("content", models.TextField()),
                 ("metadata", models.JSONField(blank=True, default=dict)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("session", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="messages", to="agents.agentsession")),
+                (
+                    "session",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, related_name="messages", to="agents.agentsession"
+                    ),
+                ),
             ],
             options={
                 "db_table": "agent_messages",
@@ -107,15 +205,27 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="agentruntime",
-            constraint=models.UniqueConstraint(condition=models.Q(("host_type", "local")), fields=("cli_name", "host_type"), name="uniq_agent_runtime_local_cli"),
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("host_type", "local")),
+                fields=("cli_name", "host_type"),
+                name="uniq_agent_runtime_local_cli",
+            ),
         ),
         migrations.AddConstraint(
             model_name="agentruntime",
-            constraint=models.UniqueConstraint(condition=models.Q(("host_type", "ssh")), fields=("cli_name", "deployment_integration"), name="uniq_agent_runtime_ssh_cli_integration"),
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("host_type", "ssh")),
+                fields=("cli_name", "deployment_integration"),
+                name="uniq_agent_runtime_ssh_cli_integration",
+            ),
         ),
         migrations.AddConstraint(
             model_name="agentruntime",
-            constraint=models.CheckConstraint(condition=models.Q(("deployment_integration__isnull", True), ("host_type", "local"), _connector="AND") | models.Q(("deployment_integration__isnull", False), ("host_type", "ssh"), _connector="AND"), name="agent_runtime_host_binding_valid"),
+            constraint=models.CheckConstraint(
+                condition=models.Q(("deployment_integration__isnull", True), ("host_type", "local"), _connector="AND")
+                | models.Q(("deployment_integration__isnull", False), ("host_type", "ssh"), _connector="AND"),
+                name="agent_runtime_host_binding_valid",
+            ),
         ),
         migrations.AddIndex(
             model_name="agentsession",

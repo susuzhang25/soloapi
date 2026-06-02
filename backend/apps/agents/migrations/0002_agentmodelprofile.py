@@ -8,7 +8,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("agents", "0001_initial"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
@@ -29,8 +28,24 @@ class Migration(migrations.Migration):
                 ("is_active", models.BooleanField(default=False)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
-                ("created_by", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name="created_agent_model_profiles", to=settings.AUTH_USER_MODEL)),
-                ("runtime", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="model_profiles", to="agents.agentruntime")),
+                (
+                    "created_by",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="created_agent_model_profiles",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "runtime",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="model_profiles",
+                        to="agents.agentruntime",
+                    ),
+                ),
             ],
             options={
                 "db_table": "agent_model_profiles",

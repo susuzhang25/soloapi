@@ -357,15 +357,12 @@ class TestCircuitBreakerFix(TestCase):
             payload={"error": {"message": "Rate limit exceeded"}},
             retry_after=30,
         )
-        
+
         # Should mark for cooldown but not force circuit break
         self.assertEqual(decision.action, "retry_next_key")
         self.assertGreater(decision.cooldown_seconds, 0)
-        # Force circuit break should only happen if all keys exhausted
-        self.assertTrue(decision.force_circuit_break)  # This is the current behavior
-        
-        # TODO: After fix, this should be False for single key failure
-        # self.assertFalse(decision.force_circuit_break)
+        # Force circuit break should only happen if all keys are exhausted.
+        self.assertFalse(decision.force_circuit_break)
         # self.assertTrue(decision.mark_provider_failed_on_exhausted)
 
 

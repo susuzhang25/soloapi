@@ -136,9 +136,11 @@ def _detect_local_cli(cli_name: str) -> RuntimeDetection:
             executable_path=executable_path,
             error=(completed.stderr or completed.stdout or "Version check failed").strip()[:4000],
         )
-    version = (completed.stdout or completed.stderr or "").strip().splitlines()[0] if (
-        completed.stdout or completed.stderr
-    ) else ""
+    version = (
+        (completed.stdout or completed.stderr or "").strip().splitlines()[0]
+        if (completed.stdout or completed.stderr)
+        else ""
+    )
     return RuntimeDetection(cli_name=cli_name, status="available", executable_path=executable_path, version=version)
 
 
@@ -192,9 +194,9 @@ def _detect_ssh_cli(integration: DeploymentIntegration, cli_name: str) -> Runtim
             executable_path=executable_path,
             error=_completed_error(version) or "Version check failed",
         )
-    version_text = (version.stdout or version.stderr or "").strip().splitlines()[0] if (
-        version.stdout or version.stderr
-    ) else ""
+    version_text = (
+        (version.stdout or version.stderr or "").strip().splitlines()[0] if (version.stdout or version.stderr) else ""
+    )
     return RuntimeDetection(
         cli_name=cli_name,
         status="available",
@@ -204,9 +206,9 @@ def _detect_ssh_cli(integration: DeploymentIntegration, cli_name: str) -> Runtim
 
 
 def _run_ssh_detection_command(integration: DeploymentIntegration, remote_command: str) -> subprocess.CompletedProcess:
-    allowed_commands = {
-        f"command -v {cli_name}" for cli_name in AGENT_CLI_NAMES
-    } | {f"{cli_name} --version" for cli_name in AGENT_CLI_NAMES}
+    allowed_commands = {f"command -v {cli_name}" for cli_name in AGENT_CLI_NAMES} | {
+        f"{cli_name} --version" for cli_name in AGENT_CLI_NAMES
+    }
     if remote_command not in allowed_commands:
         raise ValueError("Remote Agent detection command is not allowed")
 

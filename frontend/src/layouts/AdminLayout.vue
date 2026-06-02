@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, Bot, Boxes, BriefcaseBusiness, Clock, CloudCog, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
+import { BarChart3, Bot, Boxes, BriefcaseBusiness, ChevronDown, ChevronRight, Clock, CloudCog, Database, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -12,6 +12,7 @@ const router = useRouter()
 const { t } = useI18n()
 
 const adminToken = useStorage('soloapi.admin.token', '')
+const openNavGroups = useStorage<Record<string, boolean>>('soloapi.admin.nav.openGroups', {})
 
 function handleLogout() {
   adminToken.value = ''
@@ -21,13 +22,11 @@ function handleLogout() {
 type NavIcon = typeof Boxes
 interface NavChild {
   labelKey: string
-  label?: string
   icon: NavIcon
   to: string
 }
 interface NavItem {
   labelKey: string
-  label?: string
   icon: NavIcon
   to?: string
   children?: NavChild[]
@@ -47,8 +46,15 @@ const navItems: NavItem[] = [
       { labelKey: 'layout.nav.gatewaySettings', icon: Settings2, to: '/admin/model-gateway/settings' },
     ],
   },
-  { labelKey: 'layout.nav.agents', label: 'Agent 管理', icon: Bot, to: '/admin/agents' },
-  { labelKey: 'layout.nav.deployments', label: '部署管理', icon: CloudCog, to: '/admin/deployments' },
+  { labelKey: 'layout.nav.agents', icon: Bot, to: '/admin/agents' },
+  {
+    labelKey: 'layout.nav.platformOps',
+    icon: CloudCog,
+    children: [
+      { labelKey: 'layout.nav.deployments', icon: CloudCog, to: '/admin/platform-ops/deployments' },
+      { labelKey: 'layout.nav.databases', icon: Database, to: '/admin/platform-ops/databases' },
+    ],
+  },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
   {
     labelKey: 'layout.nav.operations',
@@ -72,6 +78,17 @@ function isItemActive(item: NavItem) {
   if (item.children?.length) return item.children.some((child) => isActivePath(child.to))
   return item.to ? isActivePath(item.to) : false
 }
+
+function isGroupOpen(item: NavItem) {
+  return isItemActive(item) || openNavGroups.value[item.labelKey] === true
+}
+
+function toggleNavGroup(item: NavItem) {
+  openNavGroups.value = {
+    ...openNavGroups.value,
+    [item.labelKey]: !isGroupOpen(item),
+  }
+}
 </script>
 
 <template>
@@ -92,18 +109,22 @@ function isItemActive(item: NavItem) {
         <template v-for="item in navItems" :key="item.labelKey">
           <hr v-if="item.dividerBefore" class="mx-2 my-2 border-slate-200" />
           <div v-if="item.children?.length" class="space-y-0.5">
-            <div
+            <button
+              type="button"
               :class="cn(
-                'flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px]',
+                'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-all',
                 isItemActive(item)
                   ? 'bg-slate-100 text-slate-900 font-medium'
-                  : 'text-slate-500'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
               )"
+              @click="toggleNavGroup(item)"
             >
               <component :is="item.icon" class="size-[18px] shrink-0" />
-              <span>{{ item.label || t(item.labelKey) }}</span>
-            </div>
-            <div class="ml-5 border-l border-slate-200 pl-2">
+              <span class="min-w-0 flex-1 truncate">{{ t(item.labelKey) }}</span>
+              <ChevronDown v-if="isGroupOpen(item)" class="size-3.5 shrink-0" />
+              <ChevronRight v-else class="size-3.5 shrink-0" />
+            </button>
+            <div v-if="isGroupOpen(item)" class="ml-5 border-l border-slate-200 pl-2">
               <RouterLink
                 v-for="child in item.children"
                 :key="child.labelKey"
@@ -116,7 +137,7 @@ function isItemActive(item: NavItem) {
                 )"
               >
                 <component :is="child.icon" class="size-3.5 shrink-0" />
-                <span>{{ child.label || t(child.labelKey) }}</span>
+                <span>{{ t(child.labelKey) }}</span>
               </RouterLink>
             </div>
           </div>
@@ -131,7 +152,7 @@ function isItemActive(item: NavItem) {
             )"
           >
             <component :is="item.icon" class="size-[18px] shrink-0" />
-            <span>{{ item.label || t(item.labelKey) }}</span>
+            <span>{{ t(item.labelKey) }}</span>
           </RouterLink>
         </template>
       </nav>

@@ -19,6 +19,7 @@ import GatewaySettingsView from '@/views/GatewaySettingsView.vue'
 import AdminDashboardView from '@/views/AdminDashboardView.vue'
 import AgentManagementView from '@/views/AgentManagementView.vue'
 import BusinessManagementView from '@/views/BusinessManagementView.vue'
+import DatabaseManagementView from '@/views/DatabaseManagementView.vue'
 import DeploymentManagementView from '@/views/DeploymentManagementView.vue'
 import ForbiddenView from '@/views/ForbiddenView.vue'
 import { validateToken, hasRole, clearAuth, getToken } from '@/utils/auth'
@@ -58,7 +59,11 @@ const router = createRouter({
         { path: '/admin/model-pricing', redirect: '/admin/model-gateway/pricing' },
         { path: '/admin/model-router', redirect: '/admin/model-gateway/router' },
         { path: '/admin/agents', name: 'agents', component: AgentManagementView },
-        { path: '/admin/deployments', name: 'deployments', component: DeploymentManagementView },
+        { path: '/admin/platform-ops', redirect: '/admin/platform-ops/deployments' },
+        { path: '/admin/platform-ops/deployments', name: 'deployments', component: DeploymentManagementView },
+        { path: '/admin/platform-ops/databases', name: 'databases', component: DatabaseManagementView },
+        { path: '/admin/deployments', redirect: '/admin/platform-ops/deployments' },
+        { path: '/admin/databases', redirect: '/admin/platform-ops/databases' },
         { path: '/admin/users', name: 'users', component: UserManagementView },
         { path: '/admin/operations', redirect: '/admin/operations/dashboard' },
         { path: '/admin/operations/dashboard', name: 'operations-dashboard', component: BusinessManagementView },

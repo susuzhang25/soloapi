@@ -69,6 +69,7 @@ class ProductCreateIn(Schema):
     type: str = "app"
     source: str = "custom"
     enabled_capabilities: dict[str, bool] = {}
+    database_option: dict | None = None
 
 
 class CapabilityUpdateIn(Schema):

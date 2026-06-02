@@ -174,6 +174,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.products",
     "apps.agents",
+    "apps.databases",
     "apps.payment",
     "gateway",
     "corsheaders",

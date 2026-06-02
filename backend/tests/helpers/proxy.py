@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 from dataclasses import dataclass
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
@@ -14,14 +15,20 @@ class ProxyPostCall:
     timeout: object
 
 
-def fake_api_key(*, balance: Decimal = Decimal("100.00"), key_id: str = "fake-key-id"):
+_fake_key_counter = itertools.count(1)
+
+
+def fake_api_key(*, balance: Decimal = Decimal("100.00"), key_id: str | None = None):
     """Build a minimal mock ApiKey + User."""
+    if key_id is None:
+        key_id = f"fake-key-id-{next(_fake_key_counter)}"
     user = MagicMock()
-    user.id = ""
+    user.id = f"user-{key_id}"
+    user.pk = f"user-{key_id}"
     user.balance = balance
     key = MagicMock()
     key.id = key_id
-    key.pk = None
+    key.pk = key_id
     key.user = user
     key.daily_limit_usd = None
     key.rate_limit_per_minute = 0

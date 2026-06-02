@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -40,6 +41,7 @@ import { cn } from '@/lib/utils'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
+const { t } = useI18n()
 
 type DeployTab = 'cloudflare' | 'servers' | 'tokens'
 
@@ -73,10 +75,10 @@ const sshForm = ref({
   key_path: '',
 })
 
-const deployTabs: Array<{ id: DeployTab; label: string; icon: typeof Cloud }> = [
-  { id: 'cloudflare', label: 'Cloudflare', icon: Cloud },
-  { id: 'servers', label: '云服务器', icon: Server },
-  { id: 'tokens', label: '令牌管理', icon: KeyRound },
+const deployTabs: Array<{ id: DeployTab; labelKey: string; icon: typeof Cloud }> = [
+  { id: 'cloudflare', labelKey: 'platformOps.deployments.tabs.cloudflare', icon: Cloud },
+  { id: 'servers', labelKey: 'platformOps.deployments.tabs.servers', icon: Server },
+  { id: 'tokens', labelKey: 'platformOps.deployments.tabs.tokens', icon: KeyRound },
 ]
 
 const connection = computed(() => ({
@@ -237,13 +239,13 @@ onMounted(fetchIntegrations)
   <div class="space-y-5">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <h1 class="text-2xl font-semibold tracking-normal text-slate-900">部署管理</h1>
-        <p class="mt-1 text-sm text-slate-500">集中接入 Cloudflare、云服务器和 SSH 权限，后续备份、作品创建、部署自动化都从这里复用凭据。</p>
+        <h1 class="text-2xl font-semibold tracking-normal text-slate-900">{{ t('layout.nav.deployments') }}</h1>
+        <p class="mt-1 text-sm text-slate-500">{{ t('platformOps.deployments.description') }}</p>
       </div>
       <Button variant="outline" :disabled="isLoading" @click="fetchIntegrations">
         <LoaderCircle v-if="isLoading" class="size-4 animate-spin" />
         <RefreshCw v-else class="size-4" />
-        刷新
+        {{ t('common.refresh') }}
       </Button>
     </div>
 
@@ -289,7 +291,7 @@ onMounted(fetchIntegrations)
         @click="activeTab = tab.id"
       >
         <component :is="tab.icon" class="size-4" />
-        {{ tab.label }}
+          {{ t(tab.labelKey) }}
       </button>
     </div>
 

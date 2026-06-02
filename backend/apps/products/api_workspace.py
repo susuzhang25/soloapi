@@ -41,6 +41,14 @@ def _workspace_product_to_dict(workspace_product: WorkspaceProduct) -> dict:
     }
 
 
+def _database_option(payload: ProductCreateIn) -> dict:
+    option = payload.database_option or {"mode": "auto"}
+    mode = (option.get("mode") or "auto").strip()
+    if mode not in {"auto", "select", "none"}:
+        raise HttpError(400, "database_option.mode must be auto, select, or none")
+    return option | {"mode": mode}
+
+
 def _api_key_to_dict(key: ApiKey) -> dict:
     return {
         "id": str(key.id),
@@ -86,6 +94,19 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
         raise HttpError(404, "Workspace not found")
     if not can_manage_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
+    database_option = _database_option(payload)
+    selected_database_service = None
+    if database_option["mode"] == "select":
+        from apps.databases.models import DatabaseService
+
+        service_id = database_option.get("database_service_id")
+        if not service_id:
+            raise HttpError(400, "database_service_id is required when database_option.mode=select")
+        selected_database_service = DatabaseService.objects.filter(pk=service_id, workspace=workspace).first()
+        if not selected_database_service:
+            raise HttpError(400, "Database service not found")
+        if selected_database_service.status == "disabled":
+            raise HttpError(400, "Database service is disabled")
     try:
         capabilities = validate_capabilities(payload.type, payload.enabled_capabilities)
     except ValueError as exc:
@@ -109,7 +130,40 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             install_source="workspace_admin",
             enabled_capabilities=capabilities,
         )
-    return _workspace_product_to_dict(workspace_product)
+    result = _workspace_product_to_dict(workspace_product)
+    warnings = []
+    product_database = None
+    if database_option["mode"] != "none":
+        from apps.databases.models import DatabaseService
+        from apps.databases.services.provisioning import create_product_database
+
+        service = selected_database_service
+        if service is None:
+            service = DatabaseService.objects.filter(
+                workspace=workspace, is_default=True, status__in=["available", "pending", "error"]
+            ).first()
+        if service is None:
+            warnings.append("No default database service configured.")
+        else:
+            product_database = create_product_database(
+                workspace_product=workspace_product,
+                service=service,
+                account=request.api_user,
+                name=database_option.get("name") or None,
+                display_name=database_option.get("display_name") or "",
+            )
+            if product_database.status == "failed":
+                warnings.append(product_database.provisioning_error or "Database provisioning failed.")
+    result["warnings"] = warnings
+    if product_database is not None:
+        result["product_database"] = {
+            "id": str(product_database.id),
+            "name": product_database.name,
+            "status": product_database.status,
+            "database_service_id": str(product_database.database_service_id),
+            "provisioning_error": product_database.provisioning_error,
+        }
+    return result
 
 
 @router.get("/workspace-products/{workspace_product_id}/capabilities")

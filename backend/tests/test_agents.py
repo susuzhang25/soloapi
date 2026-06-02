@@ -25,7 +25,9 @@ def _admin_token(username: str = "agent-admin") -> str:
 
 def _workspace_product(status: str = "active") -> WorkspaceProduct:
     user = User.objects.create_user(username=f"owner-{status}", password="pw1234")
-    workspace = Workspace.objects.create(name=f"Workspace {status}", slug=f"workspace-{status}", type="team", owner_account=user)
+    workspace = Workspace.objects.create(
+        name=f"Workspace {status}", slug=f"workspace-{status}", type="team", owner_account=user
+    )
     definition = ProductDefinition.objects.create(
         publisher_workspace=workspace,
         slug=f"agent-product-{status}",
@@ -159,7 +161,9 @@ def test_ssh_detection_only_runs_against_ssh_integrations(monkeypatch):
     assert runtimes["claude"].status == "available"
     assert runtimes["claude"].deployment_integration == ssh
     assert runtimes["opencode"].status == "not_installed"
-    assert all(call[-1].startswith(("command -v ", "claude --version")) or call[-1].endswith("--version") for call in calls)
+    assert all(
+        call[-1].startswith(("command -v ", "claude --version")) or call[-1].endswith("--version") for call in calls
+    )
     with pytest.raises(ValueError):
         detect_ssh_runtimes(cloudflare)
 
@@ -217,7 +221,9 @@ def test_runtime_list_hides_secrets_and_patch_allows_only_model_fields():
 def test_runtime_list_ignores_malformed_empty_runtime_rows():
     token = _admin_token("agent-admin-malformed")
     AgentRuntime.objects.create(cli_name="", host_type="local", status="")
-    AgentRuntime.objects.create(cli_name="claude", host_type="local", status="not_installed", display_name="Claude 本机")
+    AgentRuntime.objects.create(
+        cli_name="claude", host_type="local", status="not_installed", display_name="Claude 本机"
+    )
 
     response = Client(HTTP_AUTHORIZATION=f"Bearer {token}").get("/api/admin/agents/runtimes")
 

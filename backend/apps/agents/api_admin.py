@@ -127,7 +127,9 @@ def _runtime_to_dict(runtime: AgentRuntime) -> dict[str, Any]:
         "cli_name": runtime.cli_name,
         "display_name": runtime.display_name,
         "host_type": runtime.host_type,
-        "deployment_integration_id": str(runtime.deployment_integration_id) if runtime.deployment_integration_id else None,
+        "deployment_integration_id": str(runtime.deployment_integration_id)
+        if runtime.deployment_integration_id
+        else None,
         "deployment_integration_name": integration.name if integration else None,
         "status": "disabled" if not runtime.enabled else runtime.status,
         "executable_path": runtime.executable_path,
@@ -206,10 +208,14 @@ def _session_title(session: AgentSession) -> str:
 
 
 def _valid_runtime_queryset():
-    return AgentRuntime.objects.select_related("deployment_integration").prefetch_related("model_profiles").filter(
-        cli_name__in=AGENT_CLI_NAMES,
-        host_type__in=["local", "ssh"],
-        status__in=[choice[0] for choice in AgentRuntime.STATUS_CHOICES],
+    return (
+        AgentRuntime.objects.select_related("deployment_integration")
+        .prefetch_related("model_profiles")
+        .filter(
+            cli_name__in=AGENT_CLI_NAMES,
+            host_type__in=["local", "ssh"],
+            status__in=[choice[0] for choice in AgentRuntime.STATUS_CHOICES],
+        )
     )
 
 

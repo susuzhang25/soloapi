@@ -1119,7 +1119,7 @@ async def test_stream_interruption_records_failed_status(provider_openai, api_ke
     with (
         patch("gateway.proxy.get_async_client", return_value=_InterruptedStreamClient(lines)),
         patch("gateway.proxy._record_and_bill", side_effect=_capture_billing),
-        patch("gateway.proxy.HealthService.record_failure", side_effect=_capture_provider_failure),
+        patch("gateway.services.health_async.AsyncHealthService.record_failure", side_effect=_capture_provider_failure),
     ):
         chunks = []
         async for chunk in _stream_with_failover(
