@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, Boxes, BriefcaseBusiness, Clock, CloudCog, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
+import { BarChart3, Bot, Boxes, BriefcaseBusiness, Clock, CloudCog, DollarSign, LogOut, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -47,6 +47,7 @@ const navItems: NavItem[] = [
       { labelKey: 'layout.nav.gatewaySettings', icon: Settings2, to: '/admin/model-gateway/settings' },
     ],
   },
+  { labelKey: 'layout.nav.agents', label: 'Agent 管理', icon: Bot, to: '/admin/agents' },
   { labelKey: 'layout.nav.deployments', label: '部署管理', icon: CloudCog, to: '/admin/deployments' },
   { labelKey: 'layout.nav.users', icon: Users, to: '/admin/users' },
   {
