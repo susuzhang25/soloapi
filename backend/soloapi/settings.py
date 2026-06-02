@@ -173,6 +173,7 @@ INSTALLED_APPS = [
     "apps.wallet",
     "apps.billing",
     "apps.products",
+    "apps.agents",
     "apps.payment",
     "gateway",
     "corsheaders",

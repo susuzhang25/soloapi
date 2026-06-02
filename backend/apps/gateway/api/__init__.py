@@ -21,6 +21,7 @@ from gateway.api import admin, admin_backup, admin_deployments, admin_logs, admi
 
 from apps.billing.api_admin import router as billing_admin_router  # noqa: E402
 from apps.billing.api_user import router as billing_user_router  # noqa: E402
+from apps.agents.api_admin import router as agents_admin_router  # noqa: E402
 from apps.payment.api_admin import router as payment_admin_router  # noqa: E402
 from apps.products.api_admin import router as products_admin_router  # noqa: E402
 from apps.products.api_workspace import router as products_workspace_router  # noqa: E402
@@ -28,6 +29,7 @@ from apps.users.api_admin import router as users_admin_router  # noqa: E402
 
 api.add_router("", billing_admin_router)
 api.add_router("", billing_user_router)
+api.add_router("", agents_admin_router)
 api.add_router("", payment_admin_router)
 api.add_router("", products_admin_router)
 api.add_router("", products_workspace_router)

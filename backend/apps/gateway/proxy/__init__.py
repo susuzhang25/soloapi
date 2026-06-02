@@ -75,6 +75,7 @@ from ._views import (
     anthropic_messages,
     gemini_generate,
     gemini_models,
+    model_detail,
     openai_chat_completions,
     openai_models,
     openai_responses,

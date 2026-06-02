@@ -17,6 +17,7 @@ import UserCreditsView from '@/views/UserCreditsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import GatewaySettingsView from '@/views/GatewaySettingsView.vue'
 import AdminDashboardView from '@/views/AdminDashboardView.vue'
+import AgentManagementView from '@/views/AgentManagementView.vue'
 import BusinessManagementView from '@/views/BusinessManagementView.vue'
 import DeploymentManagementView from '@/views/DeploymentManagementView.vue'
 import ForbiddenView from '@/views/ForbiddenView.vue'
@@ -56,6 +57,7 @@ const router = createRouter({
         { path: '/admin/request-logs', redirect: '/admin/model-gateway/request-logs' },
         { path: '/admin/model-pricing', redirect: '/admin/model-gateway/pricing' },
         { path: '/admin/model-router', redirect: '/admin/model-gateway/router' },
+        { path: '/admin/agents', name: 'agents', component: AgentManagementView },
         { path: '/admin/deployments', name: 'deployments', component: DeploymentManagementView },
         { path: '/admin/users', name: 'users', component: UserManagementView },
         { path: '/admin/operations', redirect: '/admin/operations/dashboard' },

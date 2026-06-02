@@ -48,6 +48,36 @@ def openai_models(request):
     return JsonResponse({"object": "list", "data": models})
 
 
+@require_GET
+def model_detail(request, model: str):
+    enabled_model_ids = ModelAvailabilityService.enabled_model_ids()
+    model_ids = set()
+    owner = "soloapi"
+    for provider in Provider.objects.filter(is_enabled=True):
+        for item in provider.supported_models or []:
+            if item.lower() in enabled_model_ids:
+                model_ids.add(item)
+                if item == model:
+                    owner = provider.provider_type or "soloapi"
+    for vm in VirtualModel.objects.filter(is_active=True, expose_to_users=True):
+        if vm.model_id.lower() in enabled_model_ids:
+            model_ids.add(vm.model_id)
+            if vm.model_id == model:
+                owner = "soloapi-virtual"
+    if model not in model_ids:
+        return JsonResponse({"error": {"type": "model_not_found", "message": f"Model not found: {model}"}}, status=404)
+    return JsonResponse(
+        {
+            "id": model,
+            "object": "model",
+            "type": "model",
+            "display_name": model,
+            "created_at": "2026-01-01T00:00:00Z",
+            "owned_by": owner,
+        }
+    )
+
+
 @csrf_exempt
 async def openai_chat_completions(request):
     if request.method != "POST":
