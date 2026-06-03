@@ -91,6 +91,14 @@ function routeAfterAuth(role: string) {
   }
 }
 
+function storeAuthToken(token: string, role: string) {
+  if (role === 'admin') {
+    localStorage.setItem('soloapi.admin.token', token)
+  } else {
+    localStorage.setItem('soloapi.user.token', token)
+  }
+}
+
 function loadGoogleScript(): Promise<void> {
   if (window.google?.accounts?.id) return Promise.resolve()
   return new Promise((resolve, reject) => {
@@ -184,7 +192,7 @@ async function handleGoogleCredential(response: { credential?: string }) {
       throw new Error(data.detail || t('login.googleFailed'))
     }
     const data = await r.json()
-    localStorage.setItem('soloapi.admin.token', data.token)
+    storeAuthToken(data.token, data.role)
     routeAfterAuth(data.role)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('login.googleFailed')
@@ -234,7 +242,7 @@ async function handleGithubCallback() {
       throw new Error(data.detail || t('login.githubFailed'))
     }
     const data = await r.json()
-    localStorage.setItem('soloapi.admin.token', data.token)
+    storeAuthToken(data.token, data.role)
     routeAfterAuth(data.role)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('login.githubFailed')
@@ -305,7 +313,7 @@ async function handleSubmit() {
     }
 
     const data = await response.json()
-    localStorage.setItem('soloapi.admin.token', data.token)
+    storeAuthToken(data.token, data.role)
     routeAfterAuth(data.role)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('login.failed')

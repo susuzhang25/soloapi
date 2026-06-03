@@ -167,6 +167,27 @@ class WorkspaceProduct(models.Model):
     enabled_capabilities = models.JSONField(default=dict, blank=True)
     capability_settings = models.JSONField(default=dict, blank=True)
     settings = models.JSONField(default=dict, blank=True)
+    draft_config_version = models.ForeignKey(
+        "products.ProductConfigVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="draft_workspace_products",
+    )
+    testing_release = models.ForeignKey(
+        "products.ProductRelease",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="testing_workspace_products",
+    )
+    live_release = models.ForeignKey(
+        "products.ProductRelease",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="live_workspace_products",
+    )
     install_source = models.CharField(max_length=32, choices=INSTALL_SOURCE_CHOICES, default="system")
     installed_by_account = models.ForeignKey(
         django_settings.AUTH_USER_MODEL,
@@ -194,6 +215,108 @@ class WorkspaceProduct(models.Model):
 
     def __str__(self) -> str:
         return self.instance_name or self.product_definition.name
+
+
+class ProductConfigVersion(models.Model):
+    CHANGE_TYPE_CHOICES = [
+        ("runtime", "Runtime"),
+        ("structural", "Structural"),
+        ("infra", "Infrastructure"),
+        ("mixed", "Mixed"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace_product = models.ForeignKey(
+        WorkspaceProduct,
+        on_delete=models.CASCADE,
+        related_name="config_versions",
+    )
+    version = models.PositiveIntegerField()
+    name = models.CharField(max_length=160, blank=True, default="")
+    config_json = models.JSONField(default=dict, blank=True)
+    config_hash = models.CharField(max_length=64, blank=True, default="")
+    change_type = models.CharField(max_length=32, choices=CHANGE_TYPE_CHOICES, default="runtime")
+    requires_code_patch = models.BooleanField(default=False)
+    diff_summary = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_product_config_versions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "product_config_versions"
+        ordering = ["workspace_product", "-version"]
+        constraints = [
+            models.UniqueConstraint(fields=["workspace_product", "version"], name="uniq_pcv_product_version"),
+        ]
+        indexes = [
+            models.Index(fields=["workspace_product", "created_at"], name="pcv_product_created_idx"),
+            models.Index(fields=["workspace_product", "change_type"], name="pcv_product_change_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_product_id}:config-v{self.version}"
+
+
+class ProductRelease(models.Model):
+    CODE_REF_TYPE_CHOICES = [
+        ("commit", "Commit"),
+        ("artifact", "Artifact"),
+        ("manual", "Manual"),
+    ]
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("testing", "Testing"),
+        ("live", "Live"),
+        ("archived", "Archived"),
+        ("rolled_back", "Rolled back"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace_product = models.ForeignKey(
+        WorkspaceProduct,
+        on_delete=models.CASCADE,
+        related_name="releases",
+    )
+    version = models.CharField(max_length=64)
+    code_ref_type = models.CharField(max_length=32, choices=CODE_REF_TYPE_CHOICES, default="manual")
+    code_ref = models.CharField(max_length=255, blank=True, default="")
+    config_version = models.ForeignKey(
+        ProductConfigVersion,
+        on_delete=models.PROTECT,
+        related_name="releases",
+    )
+    config_snapshot = models.JSONField(default=dict, blank=True)
+    config_hash = models.CharField(max_length=64, blank=True, default="")
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="draft")
+    release_notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_product_releases",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "product_releases"
+        ordering = ["workspace_product", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["workspace_product", "version"], name="uniq_pr_product_version"),
+        ]
+        indexes = [
+            models.Index(fields=["workspace_product", "status"], name="pr_product_status_idx"),
+            models.Index(fields=["config_version", "status"], name="pr_config_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_product_id}:release-{self.version}"
 
 
 class ProductDeploymentBinding(models.Model):
@@ -313,4 +436,12 @@ class ProductUser(models.Model):
         return f"{self.account_id} @ {self.workspace_product_id}"
 
 
-__all__ = ["ModelPricing", "ProductDefinition", "WorkspaceProduct", "ProductDeploymentBinding", "ProductUser"]
+__all__ = [
+    "ModelPricing",
+    "ProductDefinition",
+    "WorkspaceProduct",
+    "ProductConfigVersion",
+    "ProductRelease",
+    "ProductDeploymentBinding",
+    "ProductUser",
+]

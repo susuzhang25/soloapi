@@ -47,17 +47,24 @@ import { listDeploymentIntegrations, type DeploymentIntegration } from '@/lib/de
 import { displayProviderName } from '@/lib/provider-display'
 import {
   createProductDeploymentBinding,
+  createProductConfigVersion,
   createProductPackage,
+  createProductRelease,
   addProductUser,
   deleteProductDeploymentBinding,
+  getProductCurrentConfig,
   getProductPayment,
   getProduct,
   getProductConsole,
   getProductResources,
+  listProductConfigVersions,
   listProductModels,
   listProductPackages,
-  listProductUserCandidates,
+  listProductReleases,
   listProductUsers,
+  publishProductReleaseLive,
+  publishProductReleaseTesting,
+  rollbackProductRelease,
   updateProductModels,
   updateProductPayment,
   updateProductPackageSettings,
@@ -68,21 +75,23 @@ import {
   type DeploymentComponentType,
   type DeploymentEnvironment,
   type ProductConsoleSummary,
+  type ProductConfigVersion,
   type ProductCreditPackagePayload,
+  type ProductCurrentConfig,
   type ProductModelRecord,
   type ProductModelsResponse,
   type ProductPackagesResponse,
   type ProductPaymentResponse,
+  type ProductRelease,
   type ProductResources,
   type ProductStatus,
   type ProductType,
-  type ProductUserCandidate,
   type ProductUserRecord,
   type WorkspaceProduct,
 } from '@/lib/product-api'
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'resources' | 'settings' | 'capabilities'
+type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'resources' | 'settings' | 'capabilities' | 'versions'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -101,7 +110,9 @@ const productUsers = ref<ProductUserRecord[]>([])
 const productModels = ref<ProductModelsResponse | null>(null)
 const productPayment = ref<ProductPaymentResponse | null>(null)
 const productPackages = ref<ProductPackagesResponse | null>(null)
-const userCandidates = ref<ProductUserCandidate[]>([])
+const currentConfig = ref<ProductCurrentConfig | null>(null)
+const configVersions = ref<ProductConfigVersion[]>([])
+const releases = ref<ProductRelease[]>([])
 const integrations = ref<DeploymentIntegration[]>([])
 const loading = ref(false)
 const saving = ref(false)
@@ -119,7 +130,16 @@ const settingsForm = ref({
 })
 
 const capabilityForm = ref<Record<string, boolean>>({})
-const selectedCandidateAccountId = ref('')
+const productUserEmail = ref('')
+const productUserDisplayName = ref('')
+const configVersionName = ref('')
+const releaseForm = ref({
+  version: '',
+  config_version_id: '',
+  code_ref_type: 'manual' as ProductRelease['code_ref_type'],
+  code_ref: '',
+  release_notes: '',
+})
 
 const packageForm = ref<ProductCreditPackagePayload>({
   name: '',
@@ -155,7 +175,7 @@ const tabs = computed<Array<{ id: Tab; label: string; capability?: string }>>(()
   if (enabled.billing) items.push({ id: 'packages', label: '套餐管理', capability: 'billing' })
   if (enabled.payment) items.push({ id: 'payment', label: '支付设置', capability: 'payment' })
   if (enabled.database) items.push({ id: 'resources', label: '资源绑定', capability: 'database' })
-  items.push({ id: 'settings', label: '基础设置' }, { id: 'capabilities', label: '能力配置' })
+  items.push({ id: 'versions', label: '版本管理' }, { id: 'settings', label: '基础设置' }, { id: 'capabilities', label: '能力配置' })
   return items
 })
 const productTypes: ProductType[] = ['app', 'api', 'router', 'agent', 'workflow']
@@ -203,6 +223,34 @@ function formatMoney(value: unknown) {
 function formatCredits(value: unknown) {
   const num = Number(value || 0)
   return Number.isFinite(num) ? num.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'
+}
+
+function formatTime(value: number | null | undefined) {
+  if (!value) return '-'
+  return new Date(value * 1000).toLocaleString()
+}
+
+function shortHash(value: string | null | undefined) {
+  return value ? value.slice(0, 10) : '-'
+}
+
+function releaseStatusVariant(status: ProductRelease['status']): 'default' | 'secondary' | 'destructive' | 'outline' {
+  if (status === 'live' || status === 'testing') return 'default'
+  if (status === 'rolled_back') return 'destructive'
+  if (status === 'archived') return 'secondary'
+  return 'outline'
+}
+
+function canPublishTesting(release: ProductRelease) {
+  return release.status === 'draft'
+}
+
+function canPublishLive(release: ProductRelease) {
+  return release.status === 'testing'
+}
+
+function canRollbackTo(release: ProductRelease) {
+  return ['archived', 'rolled_back'].includes(release.status) && releases.value.some((item) => item.status === 'live')
 }
 
 function isQuestionPlaceholder(value: string | null | undefined) {
@@ -302,10 +350,110 @@ async function loadAll() {
       bindingForm.value.deployment_integration_id = integrationList[0].id
     }
     syncForms()
+    try {
+      await loadVersioning()
+    } catch (error) {
+      setFeedback('error', `版本管理加载失败：${error instanceof Error ? error.message : String(error)}`)
+    }
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     loading.value = false
+  }
+}
+
+async function loadVersioning() {
+  if (!workspaceId.value || !productId.value) return
+  const [configData, versionRows, releaseRows] = await Promise.all([
+    getProductCurrentConfig(connection.value, workspaceId.value, productId.value),
+    listProductConfigVersions(connection.value, workspaceId.value, productId.value),
+    listProductReleases(connection.value, workspaceId.value, productId.value),
+  ])
+  currentConfig.value = configData
+  configVersions.value = versionRows
+  releases.value = releaseRows
+  if (!releaseForm.value.config_version_id && versionRows[0]) {
+    releaseForm.value.config_version_id = versionRows[0].id
+  }
+}
+
+async function saveConfigVersion() {
+  if (!product.value) return
+  saving.value = true
+  feedback.value = null
+  try {
+    const created = await createProductConfigVersion(
+      connection.value,
+      workspaceId.value,
+      product.value.id,
+      configVersionName.value,
+    )
+    configVersionName.value = ''
+    releaseForm.value.config_version_id = created.id
+    await loadVersioning()
+    setFeedback('success', `配置版本 v${created.version} 已保存`)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function createReleaseForProduct() {
+  if (!product.value || !releaseForm.value.version || !releaseForm.value.config_version_id) return
+  saving.value = true
+  feedback.value = null
+  try {
+    const release = await createProductRelease(connection.value, workspaceId.value, product.value.id, {
+      ...releaseForm.value,
+    })
+    releases.value = [release, ...releases.value.filter((item) => item.id !== release.id)]
+    releaseForm.value.version = ''
+    releaseForm.value.config_version_id = ''
+    releaseForm.value.code_ref = ''
+    releaseForm.value.release_notes = ''
+    setFeedback('success', `Release ${release.version} 已创建`)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function publishRelease(release: ProductRelease, target: 'testing' | 'live') {
+  if (!product.value) return
+  if (target === 'testing' && !canPublishTesting(release)) return
+  if (target === 'live' && !canPublishLive(release)) return
+  actionId.value = `${target}-${release.id}`
+  feedback.value = null
+  try {
+    const updated = target === 'testing'
+      ? await publishProductReleaseTesting(connection.value, workspaceId.value, product.value.id, release.id)
+      : await publishProductReleaseLive(connection.value, workspaceId.value, product.value.id, release.id)
+    await loadVersioning()
+    setFeedback('success', `${updated.version} 已发布到${target === 'testing' ? '测试' : '正式'}环境`)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
+  }
+}
+
+async function rollbackLiveRelease(target: ProductRelease) {
+  if (!product.value) return
+  if (!canRollbackTo(target)) return
+  const currentLive = releases.value.find((item) => item.status === 'live')
+  if (!currentLive) return
+  actionId.value = `rollback-${target.id}`
+  feedback.value = null
+  try {
+    await rollbackProductRelease(connection.value, workspaceId.value, product.value.id, currentLive.id, target.id)
+    await loadVersioning()
+    setFeedback('success', `正式环境已回滚到 ${target.version}`)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
   }
 }
 
@@ -328,17 +476,21 @@ async function toggleProductUser(user: ProductUserRecord) {
 
 async function openAddUserDialog() {
   if (!product.value) return
-  selectedCandidateAccountId.value = ''
-  userCandidates.value = await listProductUserCandidates(connection.value, workspaceId.value, product.value.id)
+  productUserEmail.value = ''
+  productUserDisplayName.value = ''
   addUserDialogOpen.value = true
 }
 
 async function addSelectedProductUser() {
-  if (!product.value || !selectedCandidateAccountId.value) return
+  const email = productUserEmail.value.trim()
+  if (!product.value || !email) return
   saving.value = true
   feedback.value = null
   try {
-    const created = await addProductUser(connection.value, workspaceId.value, product.value.id, selectedCandidateAccountId.value)
+    const created = await addProductUser(connection.value, workspaceId.value, product.value.id, {
+      email,
+      display_name: productUserDisplayName.value.trim(),
+    })
     productUsers.value = [created, ...productUsers.value.filter((item) => item.id !== created.id)]
     addUserDialogOpen.value = false
     consoleSummary.value = await getProductConsole(connection.value, workspaceId.value, product.value.id)
@@ -915,6 +1067,171 @@ onMounted(loadAll)
       </Card>
     </section>
 
+    <section v-if="activeTab === 'versions'" class="space-y-5">
+      <div class="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
+        <Card>
+          <CardHeader><CardTitle class="text-base">保存配置版本</CardTitle></CardHeader>
+          <CardContent class="space-y-4">
+            <div class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              当前页面修改会先进入草稿；保存为配置版本并发布 Release 后，才会成为测试或正式配置。
+            </div>
+            <div class="grid gap-2">
+              <Label>版本名称</Label>
+              <Input v-model="configVersionName" placeholder="例如：新增导出任务" />
+            </div>
+            <Button :disabled="saving" class="w-full" @click="saveConfigVersion">
+              <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+              <Save v-else class="size-4" />
+              保存为配置版本
+            </Button>
+            <div class="space-y-2 border-t border-slate-200 pt-4 text-sm text-slate-600">
+              <div class="flex justify-between">
+                <span>当前草稿版本</span>
+                <span class="font-medium text-slate-900">{{ currentConfig?.draft_config_version_id ? '已保存' : '未保存' }}</span>
+              </div>
+              <div class="flex justify-between">
+                <span>测试 Release</span>
+                <span class="font-medium text-slate-900">{{ currentConfig?.testing_release_id ? '已绑定' : '-' }}</span>
+              </div>
+              <div class="flex justify-between">
+                <span>正式 Release</span>
+                <span class="font-medium text-slate-900">{{ currentConfig?.live_release_id ? '已绑定' : '-' }}</span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle class="text-base">创建 Release</CardTitle></CardHeader>
+          <CardContent class="grid gap-4 md:grid-cols-2">
+            <div class="grid gap-2">
+              <Label>Release 版本</Label>
+              <Input v-model="releaseForm.version" placeholder="0.1.0" />
+            </div>
+            <div class="grid gap-2">
+              <Label>配置版本</Label>
+              <select v-model="releaseForm.config_version_id" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+                <option value="">请选择配置版本</option>
+                <option v-for="version in configVersions" :key="version.id" :value="version.id">
+                  v{{ version.version }} / {{ version.name }}
+                </option>
+              </select>
+            </div>
+            <div class="grid gap-2">
+              <Label>代码来源</Label>
+              <select v-model="releaseForm.code_ref_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+                <option value="manual">手动</option>
+                <option value="commit">Commit</option>
+                <option value="artifact">Artifact</option>
+              </select>
+            </div>
+            <div class="grid gap-2">
+              <Label>代码引用</Label>
+              <Input v-model="releaseForm.code_ref" placeholder="commit sha / artifact id" />
+            </div>
+            <div class="grid gap-2 md:col-span-2">
+              <Label>发布说明</Label>
+              <Textarea v-model="releaseForm.release_notes" />
+            </div>
+            <div class="md:col-span-2">
+              <Button :disabled="saving || !releaseForm.version || !releaseForm.config_version_id" @click="createReleaseForProduct">
+                <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+                <PackagePlus v-else class="size-4" />
+                创建 Release
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle class="text-base">配置版本</CardTitle></CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>版本</TableHead>
+                <TableHead>名称</TableHead>
+                <TableHead>变更类型</TableHead>
+                <TableHead>变更区块</TableHead>
+                <TableHead>补丁</TableHead>
+                <TableHead>哈希</TableHead>
+                <TableHead>创建时间</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="version in configVersions" :key="version.id">
+                <TableCell class="font-medium text-slate-900">v{{ version.version }}</TableCell>
+                <TableCell>{{ version.name }}</TableCell>
+                <TableCell><Badge variant="outline">{{ version.change_type }}</Badge></TableCell>
+                <TableCell>{{ version.diff_summary.changed_sections?.join(', ') || '-' }}</TableCell>
+                <TableCell>
+                  <Badge :variant="version.requires_code_patch ? 'destructive' : 'secondary'">
+                    {{ version.requires_code_patch ? '需要' : '不需要' }}
+                  </Badge>
+                </TableCell>
+                <TableCell class="font-mono text-xs">{{ shortHash(version.config_hash) }}</TableCell>
+                <TableCell>{{ formatTime(version.created_at) }}</TableCell>
+              </TableRow>
+              <TableRow v-if="!configVersions.length">
+                <TableCell colspan="7" class="h-20 text-center text-slate-500">暂无配置版本</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle class="text-base">Release</CardTitle></CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>版本</TableHead>
+                <TableHead>配置</TableHead>
+                <TableHead>代码</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>发布时间</TableHead>
+                <TableHead class="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="release in releases" :key="release.id">
+                <TableCell>
+                  <div class="font-medium text-slate-900">{{ release.version }}</div>
+                  <div class="text-xs text-slate-500">{{ release.release_notes || '-' }}</div>
+                </TableCell>
+                <TableCell>config v{{ release.config_version_number || '-' }}</TableCell>
+                <TableCell>
+                  <div>{{ release.code_ref_type }}</div>
+                  <div class="font-mono text-xs text-slate-500">{{ release.code_ref || '-' }}</div>
+                </TableCell>
+                <TableCell><Badge :variant="releaseStatusVariant(release.status)">{{ release.status }}</Badge></TableCell>
+                <TableCell>{{ formatTime(release.published_at || release.created_at) }}</TableCell>
+                <TableCell class="text-right">
+                  <div class="flex justify-end gap-2">
+                    <Button variant="outline" size="sm" :disabled="!canPublishTesting(release) || actionId === `testing-${release.id}`" @click="publishRelease(release, 'testing')">测试</Button>
+                    <Button variant="outline" size="sm" :disabled="!canPublishLive(release) || actionId === `live-${release.id}`" @click="publishRelease(release, 'live')">正式</Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      :disabled="!canRollbackTo(release) || actionId === `rollback-${release.id}`"
+                      @click="rollbackLiveRelease(release)"
+                    >
+                      回滚
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!releases.length">
+                <TableCell colspan="6" class="h-20 text-center text-slate-500">暂无 Release</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </section>
+
     <section v-if="activeTab === 'settings'" class="max-w-3xl">
       <Card>
         <CardHeader><CardTitle class="text-base">{{ t('products.detail.tabs.settings') }}</CardTitle></CardHeader>
@@ -1120,20 +1437,21 @@ onMounted(loadAll)
       <DialogContent class="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>添加产品用户</DialogTitle>
-          <DialogDescription>从平台用户中选择一个账号加入当前产品。</DialogDescription>
+          <DialogDescription>输入终端用户邮箱。若账号不存在，系统会创建普通用户账号并加入当前产品。</DialogDescription>
         </DialogHeader>
-        <div class="grid gap-2">
-          <Label>平台用户</Label>
-          <select v-model="selectedCandidateAccountId" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
-            <option value="">请选择用户</option>
-            <option v-for="candidate in userCandidates" :key="candidate.id" :value="candidate.id">
-              {{ candidate.display_name || candidate.username }} / {{ candidate.email || candidate.username }}
-            </option>
-          </select>
+        <div class="grid gap-4">
+          <div class="grid gap-2">
+            <Label>邮箱</Label>
+            <Input v-model="productUserEmail" type="email" placeholder="user@example.com" />
+          </div>
+          <div class="grid gap-2">
+            <Label>显示名</Label>
+            <Input v-model="productUserDisplayName" placeholder="可选" />
+          </div>
         </div>
         <DialogFooter>
           <Button variant="secondary" @click="addUserDialogOpen = false">取消</Button>
-          <Button :disabled="saving || !selectedCandidateAccountId" @click="addSelectedProductUser">
+          <Button :disabled="saving || !productUserEmail.trim()" @click="addSelectedProductUser">
             <LoaderCircle v-if="saving" class="size-4 animate-spin" />
             <UserPlus v-else class="size-4" />
             添加

@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from datetime import timedelta
 from decimal import Decimal
@@ -18,10 +19,17 @@ from apps.billing.schemas import CreditPackageIn
 from apps.payment.models import PaymentSettings
 from apps.payment.services import PaymentService
 from apps.products.capabilities import CAPABILITY_KEYS, validate_capabilities
+from apps.products.config_versions import (
+    ProductConfigSnapshotService,
+    ProductConfigVersionService,
+    ProductReleaseService,
+)
 from apps.products.models import (
     ModelPricing,
+    ProductConfigVersion,
     ProductDefinition,
     ProductDeploymentBinding,
+    ProductRelease,
     ProductUser,
     WorkspaceProduct,
 )
@@ -30,12 +38,15 @@ from apps.products.schemas import (
     CapabilityUpdateIn,
     ProductBillingPatchIn,
     ProductCapabilitiesPatchIn,
+    ProductConfigVersionCreateIn,
     ProductCreateIn,
     ProductDeploymentBindingIn,
     ProductDeploymentBindingPatchIn,
     ProductModelsPatchIn,
     ProductPatchIn,
     ProductPaymentPatchIn,
+    ProductReleaseCreateIn,
+    ProductReleaseRollbackIn,
     ProductUserAddIn,
     ProductUserPatchIn,
 )
@@ -428,6 +439,48 @@ def _product_user_to_dict(product_user: ProductUser, balance_map: dict[str, Deci
     }
 
 
+def _product_user_account_allowed(account: User) -> bool:
+    return account.role == "user" and account.status == "active" and not account.is_staff and not account.is_superuser
+
+
+def _unique_product_username_from_email(email: str) -> str:
+    base = re.sub(r"[^A-Za-z0-9_@.+-]+", "-", email.split("@", 1)[0]).strip("-") or "product-user"
+    username = base[:120]
+    if not User.objects.filter(username=username).exists():
+        return username
+    suffix = secrets.token_hex(4)
+    return f"{username[:111]}-{suffix}"
+
+
+def _account_for_product_user_payload(payload: ProductUserAddIn) -> User:
+    if payload.account_id:
+        account = get_object_or_404(User, pk=payload.account_id)
+        if not _product_user_account_allowed(account):
+            raise HttpError(400, "Only active non-admin user accounts can be added as product users")
+        return account
+
+    email = (payload.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HttpError(400, "Product user email is required")
+    account = User.objects.filter(email__iexact=email).first()
+    if account:
+        if not _product_user_account_allowed(account):
+            raise HttpError(400, "Only active non-admin user accounts can be added as product users")
+        return account
+    display_name = (payload.display_name or "").strip() or email.split("@", 1)[0]
+    account = User.objects.create_user(
+        username=_unique_product_username_from_email(email),
+        email=email,
+        password=None,
+        display_name=display_name,
+        role="user",
+        status="active",
+    )
+    account.set_unusable_password()
+    account.save(update_fields=["password"])
+    return account
+
+
 def _api_key_to_dict(key: ApiKey) -> dict:
     return {
         "id": str(key.id),
@@ -445,6 +498,41 @@ def _api_key_to_dict(key: ApiKey) -> dict:
     }
 
 
+def _config_version_to_dict(config_version: ProductConfigVersion) -> dict:
+    return {
+        "id": str(config_version.id),
+        "workspace_product_id": str(config_version.workspace_product_id),
+        "version": config_version.version,
+        "name": config_version.name,
+        "config_json": config_version.config_json or {},
+        "config_hash": config_version.config_hash,
+        "change_type": config_version.change_type,
+        "requires_code_patch": config_version.requires_code_patch,
+        "diff_summary": config_version.diff_summary or {},
+        "created_by_id": str(config_version.created_by_id) if config_version.created_by_id else None,
+        "created_at": _ts(config_version.created_at),
+    }
+
+
+def _release_to_dict(release: ProductRelease) -> dict:
+    return {
+        "id": str(release.id),
+        "workspace_product_id": str(release.workspace_product_id),
+        "version": release.version,
+        "code_ref_type": release.code_ref_type,
+        "code_ref": release.code_ref,
+        "config_version_id": str(release.config_version_id),
+        "config_version_number": release.config_version.version if release.config_version_id else None,
+        "config_snapshot": release.config_snapshot or {},
+        "config_hash": release.config_hash,
+        "status": release.status,
+        "release_notes": release.release_notes,
+        "created_by_id": str(release.created_by_id) if release.created_by_id else None,
+        "created_at": _ts(release.created_at),
+        "published_at": _ts(release.published_at),
+    }
+
+
 def _active_product_user_or_403(account, workspace_product_id: str) -> ProductUser:
     product_user = (
         ProductUser.objects.select_related(
@@ -454,6 +542,10 @@ def _active_product_user_or_403(account, workspace_product_id: str) -> ProductUs
         )
         .filter(
             account=account,
+            account__role="user",
+            account__status="active",
+            account__is_staff=False,
+            account__is_superuser=False,
             workspace_product_id=workspace_product_id,
             status="active",
             workspace_product__status="active",
@@ -698,7 +790,13 @@ def list_workspace_product_users(
     since_30d = timezone.now() - timedelta(days=30)
     product_users = list(
         ProductUser.objects.select_related("account")
-        .filter(workspace_product=workspace_product)
+        .filter(
+            workspace_product=workspace_product,
+            account__role="user",
+            account__status="active",
+            account__is_staff=False,
+            account__is_superuser=False,
+        )
         .annotate(
             api_key_count=Count("api_keys", distinct=True),
             order_count=Count("recharge_orders", distinct=True),
@@ -771,7 +869,11 @@ def list_workspace_product_user_candidates(
         "account_id",
         flat=True,
     )
-    users = User.objects.exclude(pk__in=existing_account_ids).order_by("username")
+    users = (
+        User.objects.filter(role="user", status="active", is_staff=False, is_superuser=False)
+        .exclude(pk__in=existing_account_ids)
+        .order_by("username")
+    )
     if q:
         users = users.filter(Q(username__icontains=q) | Q(email__icontains=q) | Q(display_name__icontains=q))
     return [
@@ -798,7 +900,7 @@ def add_workspace_product_user(
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
     if not can_manage_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
-    account = get_object_or_404(User, pk=payload.account_id)
+    account = _account_for_product_user_payload(payload)
     product_user = ProductInstallationService.ensure_product_user(
         workspace_product=workspace_product,
         account=account,
@@ -1158,6 +1260,165 @@ def get_workspace_product_resources(request, workspace_id: str, workspace_produc
     if not can_view_usage(request.api_user, workspace_product):
         raise HttpError(403, "Workspace product permission required")
     return _product_resource_summary(workspace_product)
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/config/current")
+@_require_auth
+def get_workspace_product_current_config(request, workspace_id: str, workspace_product_id: str):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    snapshot = ProductConfigSnapshotService.build(workspace_product)
+    return {
+        "workspace_product_id": str(workspace_product.id),
+        "draft_config_version_id": str(workspace_product.draft_config_version_id)
+        if workspace_product.draft_config_version_id
+        else None,
+        "testing_release_id": str(workspace_product.testing_release_id) if workspace_product.testing_release_id else None,
+        "live_release_id": str(workspace_product.live_release_id) if workspace_product.live_release_id else None,
+        "current_draft_snapshot": snapshot,
+    }
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/config/versions")
+@_require_auth
+def create_workspace_product_config_version(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductConfigVersionCreateIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    config_version = ProductConfigVersionService.create_from_current(
+        workspace_product=workspace_product,
+        created_by=request.api_user,
+        name=payload.name,
+    )
+    return _config_version_to_dict(config_version)
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/config/versions")
+@_require_auth
+def list_workspace_product_config_versions(request, workspace_id: str, workspace_product_id: str):
+    _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    versions = workspace_product.config_versions.select_related("created_by").order_by("-version")
+    return [_config_version_to_dict(config_version) for config_version in versions]
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/config/versions/{config_version_id}")
+@_require_auth
+def get_workspace_product_config_version(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    config_version_id: str,
+):
+    _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    config_version = get_object_or_404(
+        ProductConfigVersion.objects.select_related("created_by"),
+        pk=config_version_id,
+        workspace_product=workspace_product,
+    )
+    return _config_version_to_dict(config_version)
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/releases")
+@_require_auth
+def create_workspace_product_release(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductReleaseCreateIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    config_version = get_object_or_404(
+        ProductConfigVersion,
+        pk=payload.config_version_id,
+        workspace_product=workspace_product,
+    )
+    try:
+        release = ProductReleaseService.create_release(
+            workspace_product=workspace_product,
+            config_version=config_version,
+            version=payload.version,
+            code_ref_type=payload.code_ref_type,
+            code_ref=payload.code_ref,
+            release_notes=payload.release_notes,
+            created_by=request.api_user,
+        )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _release_to_dict(release)
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/releases")
+@_require_auth
+def list_workspace_product_releases(request, workspace_id: str, workspace_product_id: str):
+    _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    releases = (
+        workspace_product.releases.select_related("config_version", "created_by")
+        .order_by("-published_at", "-created_at")
+    )
+    return [_release_to_dict(release) for release in releases]
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/releases/{release_id}/publish-testing")
+@_require_auth
+def publish_workspace_product_release_testing(request, workspace_id: str, workspace_product_id: str, release_id: str):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
+    try:
+        release = ProductReleaseService.publish_testing(release)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _release_to_dict(release)
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/releases/{release_id}/publish-live")
+@_require_auth
+def publish_workspace_product_release_live(request, workspace_id: str, workspace_product_id: str, release_id: str):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
+    try:
+        release = ProductReleaseService.publish_live(release)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _release_to_dict(release)
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/releases/{release_id}/rollback")
+@_require_auth
+def rollback_workspace_product_release(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    release_id: str,
+    payload: ProductReleaseRollbackIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    current_release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
+    target_release = get_object_or_404(ProductRelease, pk=payload.target_release_id, workspace_product=workspace_product)
+    try:
+        release = ProductReleaseService.rollback_live(current_release=current_release, target_release=target_release)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return _release_to_dict(release)
 
 
 def _workspace_product_for_resource(workspace_id: str, workspace_product_id: str) -> tuple[Workspace, WorkspaceProduct]:

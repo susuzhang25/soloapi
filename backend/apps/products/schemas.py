@@ -1,5 +1,6 @@
 from gateway.api.schemas import ProviderRef
 from ninja import Schema
+from pydantic import Field
 
 
 class ModelPricingOut(Schema):
@@ -113,7 +114,9 @@ class ProductUserPatchIn(Schema):
 
 
 class ProductUserAddIn(Schema):
-    account_id: str
+    account_id: str | None = None
+    email: str | None = None
+    display_name: str | None = None
 
 
 class ProductModelsPatchIn(Schema):
@@ -152,3 +155,19 @@ class CapabilityUpdateIn(Schema):
 class ApiKeyCreateIn(Schema):
     name: str
     daily_limit_usd: str = ""
+
+
+class ProductConfigVersionCreateIn(Schema):
+    name: str = Field(default="", max_length=160)
+
+
+class ProductReleaseCreateIn(Schema):
+    version: str = Field(min_length=1, max_length=64, pattern=r"^[0-9A-Za-z][0-9A-Za-z._-]*$")
+    config_version_id: str
+    code_ref_type: str = Field(default="manual", max_length=32)
+    code_ref: str = Field(default="", max_length=255)
+    release_notes: str = ""
+
+
+class ProductReleaseRollbackIn(Schema):
+    target_release_id: str

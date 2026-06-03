@@ -11,10 +11,10 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
-const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
 
 function handleLogout() {
-  adminToken.value = ''
+  userToken.value = ''
   router.replace('/user/login')
 }
 

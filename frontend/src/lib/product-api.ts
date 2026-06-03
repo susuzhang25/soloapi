@@ -67,6 +67,50 @@ export interface ProductResources {
   deployment_binding_count: number
 }
 
+export interface ProductConfigVersion {
+  id: string
+  workspace_product_id: string
+  version: number
+  name: string
+  config_json: Record<string, unknown>
+  config_hash: string
+  change_type: 'runtime' | 'structural' | 'infra' | 'mixed'
+  requires_code_patch: boolean
+  diff_summary: {
+    changed_sections?: string[]
+    section_count?: number
+    old_hash?: string
+    new_hash?: string
+  }
+  created_by_id: string | null
+  created_at: number | null
+}
+
+export interface ProductRelease {
+  id: string
+  workspace_product_id: string
+  version: string
+  code_ref_type: 'commit' | 'artifact' | 'manual'
+  code_ref: string
+  config_version_id: string
+  config_version_number: number | null
+  config_snapshot: Record<string, unknown>
+  config_hash: string
+  status: 'draft' | 'testing' | 'live' | 'archived' | 'rolled_back'
+  release_notes: string
+  created_by_id: string | null
+  created_at: number | null
+  published_at: number | null
+}
+
+export interface ProductCurrentConfig {
+  workspace_product_id: string
+  draft_config_version_id: string | null
+  testing_release_id: string | null
+  live_release_id: string | null
+  current_draft_snapshot: Record<string, unknown>
+}
+
 export interface WorkspaceProduct {
   id: string
   workspace_id: string
@@ -521,12 +565,12 @@ export async function addProductUser(
   config: AdminConnectionConfig,
   workspaceId: string,
   productId: string,
-  accountId: string,
+  payload: { account_id?: string; email?: string; display_name?: string },
 ): Promise<ProductUserRecord> {
   try {
     const r = await apiClient(config).post<ProductUserRecord>(
       `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users`,
-      { account_id: accountId },
+      payload,
     )
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
@@ -586,6 +630,139 @@ export async function getProductResources(
   try {
     const r = await apiClient(config).get<ProductResources>(
       `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/resources`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getProductCurrentConfig(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductCurrentConfig> {
+  try {
+    const r = await apiClient(config).get<ProductCurrentConfig>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/config/current`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createProductConfigVersion(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  name = '',
+): Promise<ProductConfigVersion> {
+  try {
+    const r = await apiClient(config).post<ProductConfigVersion>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/config/versions`,
+      { name },
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductConfigVersions(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductConfigVersion[]> {
+  try {
+    const r = await apiClient(config).get<ProductConfigVersion[]>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/config/versions`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getProductConfigVersion(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  configVersionId: string,
+): Promise<ProductConfigVersion> {
+  try {
+    const r = await apiClient(config).get<ProductConfigVersion>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/config/versions/${encodeURIComponent(configVersionId)}`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createProductRelease(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: {
+    version: string
+    config_version_id: string
+    code_ref_type: ProductRelease['code_ref_type']
+    code_ref?: string
+    release_notes?: string
+  },
+): Promise<ProductRelease> {
+  try {
+    const r = await apiClient(config).post<ProductRelease>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/releases`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductReleases(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductRelease[]> {
+  try {
+    const r = await apiClient(config).get<ProductRelease[]>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/releases`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function publishProductReleaseTesting(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  releaseId: string,
+): Promise<ProductRelease> {
+  try {
+    const r = await apiClient(config).post<ProductRelease>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/releases/${encodeURIComponent(releaseId)}/publish-testing`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function publishProductReleaseLive(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  releaseId: string,
+): Promise<ProductRelease> {
+  try {
+    const r = await apiClient(config).post<ProductRelease>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/releases/${encodeURIComponent(releaseId)}/publish-live`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function rollbackProductRelease(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  releaseId: string,
+  targetReleaseId: string,
+): Promise<ProductRelease> {
+  try {
+    const r = await apiClient(config).post<ProductRelease>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/releases/${encodeURIComponent(releaseId)}/rollback`,
+      { target_release_id: targetReleaseId },
     )
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }

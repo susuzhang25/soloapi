@@ -30,7 +30,7 @@ import { copyTextToClipboard } from '@/lib/clipboard'
 import { listMyKeys, createMyKey, deleteMyKey, type UserApiKey, type UserApiKeyCreated } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
-const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
 const { t, locale } = useI18n()
 
 const keys = ref<UserApiKey[]>([])
@@ -49,7 +49,7 @@ const revealedKeyIds = ref<Set<string>>(new Set())
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
-  token: adminToken.value.trim(),
+  token: userToken.value.trim(),
 }))
 
 function setFeedback(type: 'success' | 'error', message: string) {

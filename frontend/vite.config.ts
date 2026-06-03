@@ -16,6 +16,7 @@ export default defineConfig({
   },
   server: {
     port: devPort,
+    allowedHosts: true,
     // All backend paths are proxied to the FastAPI dev server.
     // The frontend itself is served by Vite on :5173.
     proxy: {

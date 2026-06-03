@@ -22,7 +22,7 @@ import { displayProviderName } from '@/lib/provider-display'
 import { listUserModels, listMyKeys, type UserModelRecord, type UserApiKey } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
-const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
 const { t } = useI18n()
 
 const allModels = ref<UserModelRecord[]>([])
@@ -36,7 +36,7 @@ const useKeys = ref<{ id: string; name: string | null; key_value: string | null 
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
-  token: adminToken.value.trim(),
+  token: userToken.value.trim(),
 }))
 
 const filteredModels = computed(() => {

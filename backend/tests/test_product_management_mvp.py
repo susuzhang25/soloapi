@@ -9,6 +9,7 @@ from django.test import Client
 from django.utils import timezone
 from gateway.api.deps import _store_token
 from gateway.models import ApiKey, DeploymentIntegration, RequestLog
+from ninja.errors import HttpError
 
 from apps.billing.models import CreditPackage
 from apps.billing.schemas import CreditPackageIn
@@ -329,6 +330,14 @@ def test_product_level_models_payment_packages_and_users():
         email="product-config-member@example.com",
         password="pw",
     )
+    admin_member = User.objects.create_user(
+        username="product-config-admin-member",
+        email="product-config-admin-member@example.com",
+        password="pw",
+        role="admin",
+        is_staff=True,
+        is_superuser=True,
+    )
     enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
     workspace_product = WorkspaceProduct.objects.get(pk=enabled["workspace_product_id"])
     ModelPricing.objects.create(model_id="alpha-model", display_name="Alpha", is_active=True)
@@ -444,6 +453,7 @@ def test_product_level_models_payment_packages_and_users():
         str(workspace_product.pk),
     )
     assert any(candidate["id"] == str(member.pk) for candidate in candidates)
+    assert all(candidate["id"] != str(admin_member.pk) for candidate in candidates)
 
     product_user = add_workspace_product_user.__wrapped__(
         SimpleNamespace(api_user=user),
@@ -453,6 +463,25 @@ def test_product_level_models_payment_packages_and_users():
     )
     assert product_user["account_id"] == str(member.pk)
     assert product_user["status"] == "active"
+
+    created_product_user = add_workspace_product_user.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductUserAddIn(email="new-product-user@example.com", display_name="New Product User"),
+    )
+    created_account = User.objects.get(email="new-product-user@example.com")
+    assert created_product_user["account_id"] == str(created_account.pk)
+    assert created_product_user["account_role"] == "user"
+    assert created_account.has_usable_password() is False
+
+    with pytest.raises(HttpError):
+        add_workspace_product_user.__wrapped__(
+            SimpleNamespace(api_user=user),
+            str(workspace.pk),
+            str(workspace_product.pk),
+            ProductUserAddIn(account_id=str(admin_member.pk)),
+        )
 
 
 @pytest.mark.django_db(transaction=True)

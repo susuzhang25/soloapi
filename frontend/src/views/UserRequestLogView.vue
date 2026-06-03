@@ -14,7 +14,7 @@ import { formatRoutedModel } from '@/lib/request-log-display'
 import { listMyLogs, getUserDashboard, type UserRequestLog, type UserDashboardStats } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
-const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
 const { t, locale } = useI18n()
 
 const logs = ref<UserRequestLog[]>([])
@@ -30,7 +30,7 @@ const dashStats = ref<UserDashboardStats | null>(null)
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
-  token: adminToken.value.trim(),
+  token: userToken.value.trim(),
 }))
 
 const totalPages = computed(() => Math.ceil(totalLogs.value / pageSize.value))

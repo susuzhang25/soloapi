@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { getUserDashboard, listMyRequestQuotas, type UserDashboardStats, type UserRequestQuota } from '@/lib/user-api'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
-const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
 const { t } = useI18n()
 const router = useRouter()
 
@@ -29,7 +29,7 @@ const isLoading = ref(false)
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
-  token: adminToken.value.trim(),
+  token: userToken.value.trim(),
 }))
 
 async function fetchDashboard() {

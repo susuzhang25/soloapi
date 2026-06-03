@@ -31,7 +31,7 @@ import {
 import { cn } from '@/lib/utils'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
-const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
 const { t, locale } = useI18n()
 const route = useRoute()
 
@@ -57,7 +57,7 @@ let checkoutPollTimer: number | null = null
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
-  token: adminToken.value.trim(),
+  token: userToken.value.trim(),
 }))
 
 const showOrders = computed(() => route.path.includes('/recharge-orders'))

@@ -12,6 +12,7 @@ import { useStorage } from '@vueuse/core'
 import { LoaderCircle, ShieldCheck } from 'lucide-vue-next'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,13 +25,16 @@ import {
 } from '@/lib/user-api'
 
 const { t, locale } = useI18n()
+const route = useRoute()
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
+const userToken = useStorage('soloapi.user.token', '')
+const currentToken = computed(() => route.path.startsWith('/user') ? userToken.value : adminToken.value)
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
-  token: adminToken.value.trim(),
+  token: currentToken.value.trim(),
 }))
 
 const profile = ref<UserProfile | null>(null)
