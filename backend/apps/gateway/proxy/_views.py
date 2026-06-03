@@ -12,7 +12,13 @@ from django.views.decorators.http import require_GET
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
 from gateway.models import Provider, VirtualModel
-from gateway.proxy._dispatch import _dispatch, _normalize_client_model, _pkg
+from gateway.proxy._dispatch import (
+    _apply_product_fallback_context,
+    _dispatch,
+    _normalize_client_model,
+    _pkg,
+    _product_fallback_model,
+)
 from gateway.proxy._routing import _has_configured_provider, _select_providers
 from gateway.proxy._upstream import (
     _attach_request_id,
@@ -145,6 +151,7 @@ async def openai_responses(request):
         return JsonResponse(resp_data, safe=False)
 
     if isinstance(result, StreamingHttpResponse) and bool(chat_body.get("stream", False)):
+
         async def _chat_lines():
             async for chunk in result.streaming_content:
                 text = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
@@ -207,6 +214,29 @@ async def gemini_generate(request, model: str):
     auth_ms = int((time.monotonic() - auth_started) * 1000)
     if err:
         return _attach_request_id(err, request_id)
+    api_key = await sync_to_async(_pkg()._full_api_key, thread_sensitive=False)(api_key)
+    gateway_context, context_err = await sync_to_async(_pkg()._gateway_request_context, thread_sensitive=False)(
+        request,
+        api_key,
+    )
+    if context_err:
+        return _attach_request_id(context_err, request_id)
+    from gateway.models import ApiKey
+
+    if isinstance(api_key, ApiKey) and getattr(api_key, "workspace_product_id", None):
+        from apps.products.services import product_model_policy_snapshot
+
+        gateway_context["product_model_policy"] = await sync_to_async(
+            product_model_policy_snapshot,
+            thread_sensitive=False,
+        )(api_key.workspace_product)
+    policy_err = await sync_to_async(_pkg()._product_model_policy_error, thread_sensitive=False)(
+        api_key,
+        model,
+        gateway_context,
+    )
+    if policy_err:
+        return _attach_request_id(policy_err, request_id)
 
     try:
         route_decision = await sync_to_async(ModelRouterService.resolve, thread_sensitive=False)(
@@ -215,10 +245,34 @@ async def gemini_generate(request, model: str):
             protocol="gemini",
         )
     except ModelRouteError as exc:
-        return _attach_request_id(
-            JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
-            request_id,
+        fallback_model = await sync_to_async(_product_fallback_model, thread_sensitive=False)(
+            api_key,
+            model,
+            gateway_context,
+            exc.error_type,
         )
+        if not fallback_model:
+            return _attach_request_id(
+                JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
+                request_id,
+            )
+        try:
+            route_decision = await sync_to_async(ModelRouterService.resolve, thread_sensitive=False)(
+                fallback_model,
+                body=body,
+                protocol="gemini",
+            )
+            _apply_product_fallback_context(
+                gateway_context,
+                failed_model=model,
+                fallback_model=fallback_model,
+                reason=exc.error_type,
+            )
+        except ModelRouteError:
+            return _attach_request_id(
+                JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
+                request_id,
+            )
 
     requested_model = route_decision.requested_model or model
     route_model = route_decision.route_model or model
@@ -228,12 +282,53 @@ async def gemini_generate(request, model: str):
     balance_err = await sync_to_async(_pkg()._check_balance, thread_sensitive=False)(api_key, billing_model)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
+    budget_err = await sync_to_async(_pkg()._max_credits_per_call_error, thread_sensitive=False)(
+        api_key,
+        billing_model,
+        body,
+    )
+    if budget_err:
+        return _attach_request_id(budget_err, request_id)
 
     select_started = time.monotonic()
     providers = await sync_to_async(_select_providers, thread_sensitive=False)(route_model, route_decision.provider_id)
     select_ms = int((time.monotonic() - select_started) * 1000)
     if not providers:
-        if await sync_to_async(_has_configured_provider, thread_sensitive=False)(route_model, route_decision.provider_id):
+        fallback_model = await sync_to_async(_product_fallback_model, thread_sensitive=False)(
+            api_key,
+            requested_model,
+            gateway_context,
+            "provider_unavailable",
+        )
+        if fallback_model:
+            try:
+                route_decision = await sync_to_async(ModelRouterService.resolve, thread_sensitive=False)(
+                    fallback_model,
+                    body=body,
+                    protocol="gemini",
+                )
+                requested_model = route_decision.requested_model or fallback_model
+                route_model = route_decision.route_model or fallback_model
+                billing_model = route_decision.billing_model or route_model
+                trace_model = requested_model if route_decision.is_virtual else route_model
+                providers = await sync_to_async(_select_providers, thread_sensitive=False)(
+                    route_model,
+                    route_decision.provider_id,
+                )
+                _apply_product_fallback_context(
+                    gateway_context,
+                    failed_model=model,
+                    fallback_model=fallback_model,
+                    reason="provider_unavailable",
+                )
+            except ModelRouteError:
+                providers = []
+        if providers:
+            pass
+        elif await sync_to_async(_has_configured_provider, thread_sensitive=False)(
+            route_model,
+            route_decision.provider_id,
+        ):
             return _attach_request_id(
                 JsonResponse(
                     {
@@ -303,7 +398,9 @@ async def gemini_generate(request, model: str):
 
                 await sync_to_async(_pkg()._key_success)(key)
                 await sync_to_async(_pkg().HealthService.record_success)(str(provider.id), latency)
-                await sync_to_async(_pkg().HealthService.record_model_success)(str(provider.id), route_model, upstream_ms)
+                await sync_to_async(_pkg().HealthService.record_model_success)(
+                    str(provider.id), route_model, upstream_ms
+                )
 
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = extract_usage_tokens(
                     resp_data, "gemini"
@@ -318,9 +415,24 @@ async def gemini_generate(request, model: str):
                     requested_model=requested_model,
                     resolved_model=route_model,
                     routing_mode=route_decision.routing_mode,
-                    routing_metadata=route_decision.routing_metadata,
+                    routing_metadata=_pkg()._with_gateway_metadata(
+                        route_decision.routing_metadata,
+                        api_key,
+                        gateway_context,
+                    ),
                     app_type="gemini",
                     trace_id=trace_id,
+                    source=gateway_context.get("source", ""),
+                    task_id=gateway_context.get("task_id", ""),
+                    run_id=gateway_context.get("run_id", ""),
+                    agent_id=gateway_context.get("agent_id", ""),
+                    conversation_id=gateway_context.get("conversation_id", ""),
+                    context_trace_id=gateway_context.get("context_trace_id", ""),
+                    step_id=gateway_context.get("step_id", ""),
+                    model_selection_source=gateway_context.get("model_selection_source", ""),
+                    model_purpose=gateway_context.get("model_purpose", ""),
+                    fallback_used=bool(gateway_context.get("fallback_used", False)),
+                    fallback_reason=gateway_context.get("fallback_reason", ""),
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cache_read_tokens=cache_read_tokens,
@@ -354,7 +466,9 @@ async def gemini_generate(request, model: str):
             except Exception as exc:
                 last_error = str(exc)[:200]
                 await sync_to_async(_pkg().HealthService.record_failure)(str(provider.id), last_error)
-                await sync_to_async(_pkg().HealthService.record_model_failure)(str(provider.id), route_model, last_error)
+                await sync_to_async(_pkg().HealthService.record_model_failure)(
+                    str(provider.id), route_model, last_error
+                )
 
     response = JsonResponse({"error": {"type": "upstream_error", "message": last_error}}, status=503)
     _emit_request_trace(

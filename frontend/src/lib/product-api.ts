@@ -2,7 +2,7 @@ import { apiClient, normalizeAxiosError, type AdminConnectionConfig } from './ht
 
 export type { AdminConnectionConfig }
 
-export type ProductStatus = 'draft' | 'active' | 'suspended' | 'archived'
+export type ProductStatus = 'draft' | 'active' | 'suspended' | 'archived' | 'not_installed'
 export type ProductType = 'router' | 'agent' | 'api' | 'app' | 'workflow'
 export type DeploymentEnvironment = 'dev' | 'staging' | 'production'
 export type DeploymentComponentType = 'frontend' | 'backend' | 'worker' | 'storage' | 'domain' | 'other'
@@ -92,6 +92,191 @@ export interface WorkspaceProduct {
   resources?: ProductResources
   warnings?: string[]
   product_database?: ProductDatabaseSummary
+  builtin?: boolean
+  installed?: boolean
+  workspace_product_id?: string | null
+}
+
+export interface ProductModelRecord {
+  model_id: string
+  display_name: string
+  input_cost_per_million: string
+  output_cost_per_million: string
+  cache_read_cost_per_million: string
+  cache_creation_cost_per_million: string
+  fixed_request_cost_usd: string
+  context_length: number | null
+  max_output_tokens: number | null
+  supports_streaming: boolean
+  supports_vision: boolean
+  supports_function_calling: boolean
+  supports_json_mode: boolean
+  is_active: boolean
+  product_enabled: boolean
+  explicitly_enabled: boolean
+  explicitly_disabled: boolean
+  is_virtual: boolean
+  providers: { id: string; name: string }[]
+}
+
+export interface ProductModelsResponse {
+  config: {
+    inherit_platform_models: boolean
+    include_virtual_models: boolean
+    enabled_model_ids: string[]
+    disabled_model_ids: string[]
+  }
+  models: ProductModelRecord[]
+}
+
+export interface ProductPaymentResponse {
+  config: {
+    inherit_platform_payment: boolean
+    enabled_payment_providers: string[]
+    disabled_payment_providers: string[]
+  }
+  available_platform_providers: string[]
+  platform_payment_providers?: Array<{
+    key: string
+    label: string
+    source: string
+    system_enabled: boolean
+    available: boolean
+    product_enabled: boolean
+  }>
+  enabled_providers: string[]
+}
+
+export interface ProductCreditPackage {
+  id: string
+  workspace_product_id: string | null
+  name: string
+  description: string
+  package_type: 'credit' | 'request_quota' | 'mixed'
+  price_amount: string
+  price_currency: string
+  credit_amount: string
+  request_count: number
+  model_scope: string
+  valid_days: number | null
+  is_active: boolean
+  sort_order: number
+  created_at: number | null
+  updated_at: number | null
+  source: 'platform' | 'product'
+  inherited: boolean
+  product_enabled: boolean
+}
+
+export interface ProductPackagesResponse {
+  config: {
+    inherit_platform_packages: boolean
+    enabled_platform_package_ids: string[]
+    disabled_platform_package_ids: string[]
+  }
+  packages: ProductCreditPackage[]
+}
+
+export type ProductCreditPackagePayload = Omit<
+  ProductCreditPackage,
+  'id' | 'workspace_product_id' | 'created_at' | 'updated_at' | 'source' | 'inherited' | 'product_enabled'
+>
+
+export interface ProductUserCandidate {
+  id: string
+  username: string
+  email: string
+  display_name: string
+  role: string
+  status: string
+}
+
+export interface BuiltinProduct {
+  slug: string
+  name: string
+  description: string
+  type: ProductType
+  is_official: boolean
+  installed: boolean
+  workspace_product_id: string | null
+  status: ProductStatus | 'not_installed'
+  default_capabilities: Record<string, boolean>
+  workspace_product?: WorkspaceProduct
+}
+
+export interface ProductConsoleTopModel {
+  model: string
+  requests: number
+  charged_credits: string
+  revenue_amount_usd: string
+  total_cost_usd: string
+}
+
+export interface ProductConsoleSummary {
+  workspace_product: WorkspaceProduct
+  is_tokenrouter: boolean
+  usage: {
+    last_24h: UsageSummary24h
+    last_7d: UsageSummary24h
+    last_30d: UsageSummary24h
+    top_models_30d: ProductConsoleTopModel[]
+  }
+  users: {
+    total: number
+    active: number
+    disabled: number
+    suspended: number
+  }
+  api_keys: {
+    total: number
+    active: number
+  }
+  orders: {
+    total: number
+    paid: number
+  }
+  models: {
+    inherited: boolean
+    provider_count: number
+    enabled_provider_count: number
+    model_pricing_count: number
+    active_model_count: number
+    virtual_model_count: number
+    active_virtual_model_count: number
+  }
+  payment: {
+    inherited: boolean
+    enabled_providers: string[]
+    email_login_enabled: boolean
+    email_registration_enabled: boolean
+    email_code_login_enabled: boolean
+  }
+  packages: {
+    inherited: boolean
+    package_count: number
+    active_package_count: number
+  }
+  resources: ProductResources
+}
+
+export interface ProductUserRecord {
+  id: string
+  account_id: string
+  username: string
+  email: string
+  display_name: string
+  account_status: string
+  account_role: string
+  status: 'active' | 'disabled' | 'suspended'
+  source: string
+  balance: string
+  api_key_count: number
+  order_count: number
+  requests_30d: number
+  charged_credits_30d: string
+  joined_at: number | null
+  last_used_at: number | null
+  updated_at: number | null
 }
 
 export interface ProductCreatePayload {
@@ -135,6 +320,20 @@ export async function listProducts(
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function listBuiltinProducts(config: AdminConnectionConfig, workspaceId: string): Promise<BuiltinProduct[]> {
+  try {
+    const r = await apiClient(config).get<BuiltinProduct[]>(`/workspaces/${encodeURIComponent(workspaceId)}/builtin-products`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function enableTokenRouter(config: AdminConnectionConfig, workspaceId: string): Promise<BuiltinProduct> {
+  try {
+    const r = await apiClient(config).post<BuiltinProduct>(`/workspaces/${encodeURIComponent(workspaceId)}/builtin-products/tokenrouter/enable`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export async function createProduct(
   config: AdminConnectionConfig,
   workspaceId: string,
@@ -157,6 +356,193 @@ export async function getProduct(
   try {
     const r = await apiClient(config).get<WorkspaceProduct>(
       `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getProductConsole(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductConsoleSummary> {
+  try {
+    const r = await apiClient(config).get<ProductConsoleSummary>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/console`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductModels(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductModelsResponse> {
+  try {
+    const r = await apiClient(config).get<ProductModelsResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/models`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductModels(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: ProductModelsResponse['config'],
+): Promise<ProductModelsResponse> {
+  try {
+    const r = await apiClient(config).patch<ProductModelsResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/models`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getProductPayment(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductPaymentResponse> {
+  try {
+    const r = await apiClient(config).get<ProductPaymentResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/payment`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductPayment(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: ProductPaymentResponse['config'],
+): Promise<ProductPaymentResponse> {
+  try {
+    const r = await apiClient(config).patch<ProductPaymentResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/payment`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductPackages(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductPackagesResponse> {
+  try {
+    const r = await apiClient(config).get<ProductPackagesResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/packages`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductPackageSettings(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: ProductPackagesResponse['config'],
+): Promise<ProductPackagesResponse> {
+  try {
+    const r = await apiClient(config).patch<ProductPackagesResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/packages/settings`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createProductPackage(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: ProductCreditPackagePayload,
+): Promise<ProductCreditPackage> {
+  try {
+    const r = await apiClient(config).post<ProductCreditPackage>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/packages`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductPackage(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  packageId: string,
+  payload: ProductCreditPackagePayload,
+): Promise<ProductCreditPackage> {
+  try {
+    const r = await apiClient(config).put<ProductCreditPackage>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/packages/${encodeURIComponent(packageId)}`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductUsers(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductUserRecord[]> {
+  try {
+    const r = await apiClient(config).get<ProductUserRecord[]>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductUserCandidates(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  q = '',
+): Promise<ProductUserCandidate[]> {
+  try {
+    const r = await apiClient(config).get<ProductUserCandidate[]>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/user-candidates`,
+      { params: { q: q || undefined } },
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function addProductUser(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  accountId: string,
+): Promise<ProductUserRecord> {
+  try {
+    const r = await apiClient(config).post<ProductUserRecord>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users`,
+      { account_id: accountId },
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductUserStatus(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  productUserId: string,
+  status: ProductUserRecord['status'],
+): Promise<ProductUserRecord> {
+  try {
+    const r = await apiClient(config).patch<ProductUserRecord>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users/${encodeURIComponent(productUserId)}`,
+      { status },
     )
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }

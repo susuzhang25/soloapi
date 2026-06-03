@@ -6,10 +6,12 @@ import logging
 import sys
 import time
 from collections.abc import AsyncGenerator
+from decimal import Decimal
 
 import httpx
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.http import JsonResponse, StreamingHttpResponse
 from gateway.adapters.anthropic_adapter import AnthropicAdapter
 from gateway.adapters.openai_adapter import OpenAIAdapter
@@ -23,6 +25,9 @@ from gateway.services.key_pool import KeyPool
 from gateway.services.model_availability import ModelAvailabilityService
 from gateway.services.model_mapping import ModelMappingService
 from gateway.services.model_router import ModelRouteError, ModelRouterService
+
+from apps.billing.calculators import CostService
+from apps.products.services import product_enabled_model_ids, product_model_config, product_model_policy_snapshot
 
 GATEWAY = settings.GATEWAY_SETTINGS
 logger = logging.getLogger(__name__)
@@ -67,6 +72,219 @@ def _run_sync_background(func, *args, **kwargs) -> None:
     task.add_done_callback(_log_task_error)
 
 
+def _full_api_key(api_key) -> ApiKey | None:
+    if api_key is None:
+        return None
+    if isinstance(api_key, ApiKey):
+        return api_key
+    api_key_id = getattr(api_key, "pk", None)
+    if not api_key_id:
+        return None
+    try:
+        return ApiKey.objects.select_related(
+            "user",
+            "account",
+            "product_user",
+            "workspace_product",
+            "workspace_product__workspace",
+            "workspace_product__product_definition",
+        ).get(pk=api_key_id, is_active=True)
+    except (ApiKey.DoesNotExist, TypeError, ValueError, ValidationError):
+        return api_key
+
+
+def _solo_header(request, name: str) -> str:
+    return (request.headers.get(name, "") or "").strip()
+
+
+def _gateway_request_context(request, api_key: ApiKey | None) -> tuple[dict, JsonResponse | None]:
+    idempotency_key = _solo_header(request, "Idempotency-Key")
+    if getattr(api_key, "key_type", "") != "internal_product_user":
+        return {
+            "source": "external",
+            "task_id": "",
+            "run_id": "",
+            "agent_id": "",
+            "conversation_id": "",
+            "context_trace_id": "",
+            "step_id": "",
+            "model_selection_source": "",
+            "model_purpose": "",
+            "fallback_used": False,
+            "fallback_reason": "",
+            "idempotency_key": idempotency_key,
+        }, None
+
+    scopes = set(getattr(api_key, "scopes", None) or [])
+    if "model_gateway.invoke" not in scopes:
+        return {}, JsonResponse(
+            {"error": {"type": "forbidden", "message": "Internal key is missing model_gateway.invoke scope"}},
+            status=403,
+        )
+    header_workspace_product_id = _solo_header(request, "X-SoloAPI-Workspace-Product-Id")
+    if header_workspace_product_id and header_workspace_product_id.lower() != str(api_key.workspace_product_id).lower():
+        return {}, JsonResponse(
+            {"error": {"type": "forbidden", "message": "Workspace product context does not match API key"}},
+            status=403,
+        )
+    header_user_id = _solo_header(request, "X-SoloAPI-User-Id")
+    if header_user_id and header_user_id.lower() != str(api_key.user_id).lower():
+        return {}, JsonResponse(
+            {"error": {"type": "forbidden", "message": "User context does not match API key"}},
+            status=403,
+        )
+    return {
+        "source": _solo_header(request, "X-SoloAPI-Source") or "internal",
+        "task_id": _solo_header(request, "X-SoloAPI-Task-Id"),
+        "run_id": _solo_header(request, "X-SoloAPI-Run-Id"),
+        "agent_id": _solo_header(request, "X-SoloAPI-Agent-Id"),
+        "conversation_id": _solo_header(request, "X-SoloAPI-Conversation-Id"),
+        "context_trace_id": _solo_header(request, "X-SoloAPI-Trace-Id"),
+        "step_id": _solo_header(request, "X-SoloAPI-Step-Id"),
+        "model_selection_source": _solo_header(request, "X-SoloAPI-Model-Selection-Source"),
+        "model_purpose": _solo_header(request, "X-SoloAPI-Model-Purpose"),
+        "fallback_used": False,
+        "fallback_reason": "",
+        "idempotency_key": idempotency_key,
+    }, None
+
+
+def _with_gateway_metadata(routing_metadata: dict | None, api_key: ApiKey | None, context: dict) -> dict:
+    metadata = dict(routing_metadata or {})
+    if context.get("idempotency_key"):
+        metadata["idempotency_key"] = context["idempotency_key"]
+    if context.get("product_model_policy"):
+        metadata["product_model_policy"] = context["product_model_policy"]
+    if context.get("source") and context.get("source") != "external":
+        metadata["gateway_context"] = {
+            key: context.get(key, "")
+            for key in (
+                "source",
+                "task_id",
+                "run_id",
+                "agent_id",
+                "conversation_id",
+                "context_trace_id",
+                "step_id",
+                "model_selection_source",
+                "model_purpose",
+            )
+            if context.get(key)
+        }
+    if context.get("fallback_used"):
+        metadata["fallback_used"] = True
+        metadata["fallback_reason"] = context.get("fallback_reason", "")
+        metadata["fallback_from_model"] = context.get("fallback_from_model", "")
+        metadata["fallback_to_model"] = context.get("fallback_to_model", "")
+    return metadata
+
+
+def _product_fallback_model(api_key: ApiKey | None, failed_model: str, context: dict, reason: str) -> str:
+    if not isinstance(api_key, ApiKey):
+        return ""
+    if getattr(api_key, "key_type", "") != "internal_product_user":
+        return ""
+    workspace_product = getattr(api_key, "workspace_product", None)
+    if not workspace_product:
+        return ""
+    config = product_model_config(workspace_product)
+    if not config["allow_fallback"]:
+        return ""
+    if context.get("model_selection_source") == "user" and config["user_selection_strictness"] == "strict":
+        return ""
+    fallback_model = (config["fallback_model_id"] or "").strip().lower()
+    failed_model = (failed_model or "").strip().lower()
+    if not fallback_model or fallback_model == failed_model:
+        return ""
+    if fallback_model not in product_enabled_model_ids(workspace_product):
+        return ""
+    if context.get("fallback_used"):
+        return ""
+    return fallback_model
+
+
+def _apply_product_fallback_context(context: dict, *, failed_model: str, fallback_model: str, reason: str) -> None:
+    context["fallback_used"] = True
+    context["fallback_reason"] = (reason or "product_fallback")[:100]
+    context["fallback_from_model"] = failed_model
+    context["fallback_to_model"] = fallback_model
+
+
+def _product_model_policy_error(api_key: ApiKey | None, requested_model: str, context: dict) -> JsonResponse | None:
+    if not isinstance(api_key, ApiKey):
+        return None
+    workspace_product = getattr(api_key, "workspace_product", None)
+    if not workspace_product:
+        return None
+    model_id = (requested_model or "").strip().lower()
+    allowed_model_ids = product_enabled_model_ids(workspace_product)
+    if model_id not in allowed_model_ids:
+        return JsonResponse(
+            {"error": {"type": "model_disabled", "message": f"Model is disabled for product: {requested_model}"}},
+            status=403,
+        )
+    config = product_model_config(workspace_product)
+    user_selectable = set(config["user_selectable_model_ids"])
+    if context.get("model_selection_source") == "user" and user_selectable and model_id not in user_selectable:
+        return JsonResponse(
+            {"error": {"type": "model_not_allowed", "message": f"User cannot select model: {requested_model}"}},
+            status=403,
+        )
+    return None
+
+
+def _max_credits_per_call_error(api_key: ApiKey | None, model: str, body: dict) -> JsonResponse | None:
+    if not isinstance(api_key, ApiKey):
+        return None
+    workspace_product = getattr(api_key, "workspace_product", None)
+    if not workspace_product:
+        return None
+    raw_limit = product_model_config(workspace_product).get("max_credits_per_call")
+    if raw_limit in (None, ""):
+        return None
+    try:
+        limit = Decimal(str(raw_limit))
+    except Exception:
+        return None
+    if limit <= 0:
+        return None
+    input_tokens = _pkg()._estimate_input_tokens(body)
+    costs = CostService.calculate(model, input_tokens=input_tokens)
+    estimated_credits = costs.get("charged_credits", Decimal("0"))
+    if estimated_credits > limit:
+        return JsonResponse(
+            {
+                "error": {
+                    "type": "budget_exceeded",
+                    "message": "Estimated request credits exceed product max_credits_per_call",
+                    "estimated_credits": str(estimated_credits),
+                    "max_credits_per_call": str(limit),
+                }
+            },
+            status=402,
+        )
+    return None
+
+
+def _first_product_disabled(api_key: ApiKey | None, models: list[str]) -> str:
+    if not isinstance(api_key, ApiKey):
+        return ""
+    workspace_product = getattr(api_key, "workspace_product", None)
+    if not workspace_product:
+        return ""
+    enabled_model_ids = product_enabled_model_ids(workspace_product)
+    seen: set[str] = set()
+    for model in models:
+        model_id = (model or "").strip()
+        key = model_id.lower()
+        if not model_id or key in seen:
+            continue
+        seen.add(key)
+        if key not in enabled_model_ids:
+            return model_id
+    return ""
+
+
 def _normalize_client_model(model: str) -> str:
     """Strip client-local prefixes that are not real upstream model IDs."""
     prefix = "custom-local:"
@@ -96,6 +314,7 @@ async def _stream_with_failover(
     request_id: str,
     request=None,
     trace_id: str = "",
+    gateway_context: dict | None = None,
     auth_ms: int = 0,
     select_ms: int = 0,
     request_started: float | None = None,
@@ -113,12 +332,13 @@ async def _stream_with_failover(
     """
     # Import AsyncHealthService at function scope to avoid circular imports
     from gateway.services.health_async import AsyncHealthService
-    
+
     last_error = "All providers failed"
     request_started = request_started or start
     billing_model = billing_model or model
     trace_model = requested_model or model
     routing_metadata = routing_metadata or {}
+    gateway_context = gateway_context or {}
 
     for provider in providers[:max_attempts]:
         effective_protocol, url = _select_protocol_and_url(provider, client_protocol)
@@ -230,9 +450,7 @@ async def _stream_with_failover(
                                 yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await AsyncHealthService.record_success(
-                                        str(provider.id), first_token_ms
-                                    )
+                                    await AsyncHealthService.record_success(str(provider.id), first_token_ms)
                                     await AsyncHealthService.record_model_success(
                                         str(provider.id), model, first_token_ms
                                     )
@@ -255,9 +473,7 @@ async def _stream_with_failover(
                                 yield evt.encode("utf-8")
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await AsyncHealthService.record_success(
-                                        str(provider.id), first_token_ms
-                                    )
+                                    await AsyncHealthService.record_success(str(provider.id), first_token_ms)
                                     await AsyncHealthService.record_model_success(
                                         str(provider.id), model, first_token_ms
                                     )
@@ -303,9 +519,7 @@ async def _stream_with_failover(
                                 event_lines = []
                                 if not success_recorded:
                                     await sync_to_async(_pkg()._key_success)(key)
-                                    await AsyncHealthService.record_success(
-                                        str(provider.id), first_token_ms
-                                    )
+                                    await AsyncHealthService.record_success(str(provider.id), first_token_ms)
                                     await AsyncHealthService.record_model_success(
                                         str(provider.id), model, first_token_ms
                                     )
@@ -320,9 +534,7 @@ async def _stream_with_failover(
                                     yield _encode_sse_event(event_lines)
                                     if not success_recorded:
                                         await sync_to_async(_pkg()._key_success)(key)
-                                        await AsyncHealthService.record_success(
-                                            str(provider.id), first_token_ms
-                                        )
+                                        await AsyncHealthService.record_success(str(provider.id), first_token_ms)
                                         await AsyncHealthService.record_model_success(
                                             str(provider.id), model, first_token_ms
                                         )
@@ -342,16 +554,12 @@ async def _stream_with_failover(
                             latency = int((time.monotonic() - start) * 1000)
                             await sync_to_async(_pkg()._key_success)(key)
                             await AsyncHealthService.record_success(str(provider.id), latency)
-                            await AsyncHealthService.record_model_success(
-                                str(provider.id), model, latency
-                            )
+                            await AsyncHealthService.record_model_success(str(provider.id), model, latency)
                             success_recorded = True
                         if not stream_ok:
                             await sync_to_async(_pkg()._key_error)(key, stream_error)
                             await AsyncHealthService.record_failure(str(provider.id), stream_error)
-                            await AsyncHealthService.record_model_failure(
-                                str(provider.id), model, stream_error
-                            )
+                            await AsyncHealthService.record_model_failure(str(provider.id), model, stream_error)
                         # Always record billing for what was received
                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens = _extract_usage_from_sse(
                             collected_lines, effective_protocol
@@ -366,10 +574,21 @@ async def _stream_with_failover(
                             requested_model=requested_model or model,
                             resolved_model=model,
                             routing_mode=routing_mode,
-                            routing_metadata=routing_metadata,
+                            routing_metadata=_with_gateway_metadata(routing_metadata, api_key, gateway_context),
                             app_type=app_type,
                             user_agent=user_agent,
                             trace_id=trace_id,
+                            source=gateway_context.get("source", ""),
+                            task_id=gateway_context.get("task_id", ""),
+                            run_id=gateway_context.get("run_id", ""),
+                            agent_id=gateway_context.get("agent_id", ""),
+                            conversation_id=gateway_context.get("conversation_id", ""),
+                            context_trace_id=gateway_context.get("context_trace_id", ""),
+                            step_id=gateway_context.get("step_id", ""),
+                            model_selection_source=gateway_context.get("model_selection_source", ""),
+                            model_purpose=gateway_context.get("model_purpose", ""),
+                            fallback_used=bool(gateway_context.get("fallback_used", False)),
+                            fallback_reason=gateway_context.get("fallback_reason", ""),
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,
                             cache_read_tokens=cache_read_tokens,
@@ -455,6 +674,7 @@ async def _stream_route_attempts_with_failover(
     user_agent: str,
     request_id: str,
     trace_id: str,
+    gateway_context: dict | None,
     auth_ms: int,
     request_started: float,
     start: float,
@@ -464,10 +684,10 @@ async def _stream_route_attempts_with_failover(
     timeout: int,
 ) -> AsyncGenerator[bytes, None]:
     # Import AsyncHealthService at function scope to avoid circular imports
-    from gateway.services.health_async import AsyncHealthService
-    
+
     last_error = "All virtual model candidates failed"
     last_index = len(route_attempts) - 1
+    gateway_context = gateway_context or {}
 
     for index, route_decision in enumerate(route_attempts):
         requested_model = route_decision.requested_model or body.get("model", "")
@@ -493,6 +713,13 @@ async def _stream_route_attempts_with_failover(
         if disabled_model:
             last_error = f"Model is disabled: {disabled_model}"
             continue
+        product_disabled_model = await sync_to_async(_first_product_disabled, thread_sensitive=False)(
+            api_key,
+            [requested_model],
+        )
+        if product_disabled_model:
+            last_error = f"Model is disabled for product: {product_disabled_model}"
+            continue
 
         balance_err = await sync_to_async(_pkg()._check_balance, thread_sensitive=False)(api_key, billing_model)
         if balance_err:
@@ -500,9 +727,9 @@ async def _stream_route_attempts_with_failover(
             return
 
         # ── Credit reservation (prevents race conditions) ──────────────────────
-        reserved_amount, reservation_err = await sync_to_async(_pkg()._reserve_credits_for_request, thread_sensitive=False)(
-            api_key, billing_model, body, request_id
-        )
+        reserved_amount, reservation_err = await sync_to_async(
+            _pkg()._reserve_credits_for_request, thread_sensitive=False
+        )(api_key, billing_model, body, request_id)
         if reservation_err:
             yield _stream_error_chunk("billing_error", "Insufficient balance for reservation")
             return
@@ -523,6 +750,7 @@ async def _stream_route_attempts_with_failover(
             request_id=request_id,
             request=request,
             trace_id=trace_id,
+            gateway_context=gateway_context,
             auth_ms=auth_ms,
             select_ms=select_ms,
             request_started=request_started,
@@ -556,13 +784,13 @@ async def _dispatch(
     request_started = time.monotonic()
     trace_id = _trace_id_from_request(request, request_id)
     client_ip = request.META.get("REMOTE_ADDR", "")
-    
+
     # Import AsyncHealthService at function scope to avoid circular imports
     from gateway.services.health_async import AsyncHealthService
-    
+
     # ── Rate limiting (before authentication) ──────────────────────────────
     from gateway.services.rate_limiter import RateLimiterService
-    
+
     # IP-based rate limiting (first line of defense)
     ip_limit_result = await sync_to_async(RateLimiterService.check_ip_rate_limit, thread_sensitive=False)(
         client_ip, limit=1000, window_seconds=60
@@ -582,14 +810,33 @@ async def _dispatch(
         response["X-RateLimit-Reset"] = str(ip_limit_result.reset_at)
         response["Retry-After"] = str(ip_limit_result.retry_after)
         return _attach_request_id(response, request_id)
-    
+
     # ── Authentication ──────────────────────────────────────────────────────
     auth_started = request_started
     api_key, err = await sync_to_async(_pkg()._authenticate, thread_sensitive=False)(request)
     auth_ms = int((time.monotonic() - auth_started) * 1000)
     if err:
         return _attach_request_id(err, request_id)
-    
+    api_key = await sync_to_async(_full_api_key, thread_sensitive=False)(api_key)
+    gateway_context, context_err = await sync_to_async(_gateway_request_context, thread_sensitive=False)(
+        request,
+        api_key,
+    )
+    if context_err:
+        return _attach_request_id(context_err, request_id)
+    if isinstance(api_key, ApiKey) and getattr(api_key, "workspace_product_id", None):
+        gateway_context["product_model_policy"] = await sync_to_async(
+            product_model_policy_snapshot,
+            thread_sensitive=False,
+        )(api_key.workspace_product)
+    policy_err = await sync_to_async(_product_model_policy_error, thread_sensitive=False)(
+        api_key,
+        model,
+        gateway_context,
+    )
+    if policy_err:
+        return _attach_request_id(policy_err, request_id)
+
     # ── User/API key rate limiting (after authentication) ──────────────────
     if api_key:
         api_key_limit_result = await sync_to_async(RateLimiterService.check_api_key_rate_limit, thread_sensitive=False)(
@@ -610,7 +857,7 @@ async def _dispatch(
             response["X-RateLimit-Reset"] = str(api_key_limit_result.reset_at)
             response["Retry-After"] = str(api_key_limit_result.retry_after)
             return _attach_request_id(response, request_id)
-        
+
         user = getattr(api_key, "user", None)
         if user:
             user_limit_result = await sync_to_async(RateLimiterService.check_user_rate_limit, thread_sensitive=False)(
@@ -642,10 +889,35 @@ async def _dispatch(
             protocol=protocol,
         )
     except ModelRouteError as exc:
-        return _attach_request_id(
-            JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
-            request_id,
+        fallback_model = await sync_to_async(_product_fallback_model, thread_sensitive=False)(
+            api_key,
+            model,
+            gateway_context,
+            exc.error_type,
         )
+        if fallback_model:
+            try:
+                route_attempts = await sync_to_async(ModelRouterService.resolve_attempts, thread_sensitive=False)(
+                    fallback_model,
+                    body=body,
+                    protocol=protocol,
+                )
+                _apply_product_fallback_context(
+                    gateway_context,
+                    failed_model=model,
+                    fallback_model=fallback_model,
+                    reason=exc.error_type,
+                )
+            except ModelRouteError:
+                return _attach_request_id(
+                    JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
+                    request_id,
+                )
+        else:
+            return _attach_request_id(
+                JsonResponse({"error": {"type": exc.error_type, "message": exc.message}}, status=exc.status_code),
+                request_id,
+            )
     route_decision = route_attempts[0]
 
     max_attempts = GatewayConfigService.get("max_provider_attempts", 4)
@@ -673,6 +945,7 @@ async def _dispatch(
             max_attempts=max_attempts,
             max_key_attempts=max_key_attempts,
             timeout=stream_timeout,
+            gateway_context=gateway_context,
         )
         response = StreamingHttpResponse(gen, content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
@@ -688,6 +961,67 @@ async def _dispatch(
     select_started = time.monotonic()
     providers = await sync_to_async(_select_providers, thread_sensitive=False)(route_model, route_decision.provider_id)
     select_ms = int((time.monotonic() - select_started) * 1000)
+    if not providers:
+        fallback_model = await sync_to_async(_product_fallback_model, thread_sensitive=False)(
+            api_key,
+            requested_model,
+            gateway_context,
+            "provider_unavailable",
+        )
+        if fallback_model:
+            try:
+                route_attempts = await sync_to_async(ModelRouterService.resolve_attempts, thread_sensitive=False)(
+                    fallback_model,
+                    body=body,
+                    protocol=protocol,
+                )
+                route_decision = route_attempts[0]
+                requested_model = route_decision.requested_model or fallback_model
+                route_model = route_decision.route_model or fallback_model
+                billing_model = route_decision.billing_model or route_model
+                trace_model = requested_model if route_decision.is_virtual else route_model
+                providers = await sync_to_async(_select_providers, thread_sensitive=False)(
+                    route_model, route_decision.provider_id
+                )
+                _apply_product_fallback_context(
+                    gateway_context,
+                    failed_model=model,
+                    fallback_model=fallback_model,
+                    reason="provider_unavailable",
+                )
+            except ModelRouteError:
+                providers = []
+        if providers:
+            disabled_model = await sync_to_async(ModelAvailabilityService.first_disabled, thread_sensitive=False)(
+                [route_model, requested_model, billing_model] if route_decision.is_virtual else [route_model]
+            )
+            if disabled_model:
+                providers = []
+        if providers:
+            pass
+        elif await sync_to_async(_has_configured_provider, thread_sensitive=False)(
+            route_model, route_decision.provider_id
+        ):
+            return _attach_request_id(
+                JsonResponse(
+                    {
+                        "error": {
+                            "type": "provider_unavailable",
+                            "message": f"No available provider for model: {requested_model}",
+                        }
+                    },
+                    status=503,
+                ),
+                request_id,
+            )
+        else:
+            return _attach_request_id(
+                JsonResponse(
+                    {"error": {"type": "model_not_found", "message": f"No provider for model: {requested_model}"}},
+                    status=404,
+                ),
+                request_id,
+            )
     if not providers:
         if await sync_to_async(_has_configured_provider, thread_sensitive=False)(
             route_model, route_decision.provider_id
@@ -726,10 +1060,31 @@ async def _dispatch(
             ),
             request_id,
         )
+    product_disabled_model = await sync_to_async(_first_product_disabled, thread_sensitive=False)(
+        api_key,
+        [requested_model],
+    )
+    if product_disabled_model:
+        return _attach_request_id(
+            JsonResponse(
+                {
+                    "error": {
+                        "type": "model_disabled",
+                        "message": f"Model is disabled for product: {product_disabled_model}",
+                    }
+                },
+                status=403,
+            ),
+            request_id,
+        )
 
     balance_err = await sync_to_async(_pkg()._check_balance, thread_sensitive=False)(api_key, billing_model)
     if balance_err:
         return _attach_request_id(balance_err, request_id)
+
+    budget_err = await sync_to_async(_max_credits_per_call_error, thread_sensitive=False)(api_key, billing_model, body)
+    if budget_err:
+        return _attach_request_id(budget_err, request_id)
 
     # ── Credit reservation (prevents race conditions) ──────────────────────
     reserved_amount, reservation_err = await sync_to_async(_pkg()._reserve_credits_for_request, thread_sensitive=False)(
@@ -757,6 +1112,7 @@ async def _dispatch(
             request_id=request_id,
             request=request,
             trace_id=trace_id,
+            gateway_context=gateway_context,
             auth_ms=auth_ms,
             select_ms=select_ms,
             request_started=request_started,
@@ -874,10 +1230,21 @@ async def _dispatch(
                     requested_model=requested_model,
                     resolved_model=route_model,
                     routing_mode=route_decision.routing_mode,
-                    routing_metadata=route_decision.routing_metadata,
+                    routing_metadata=_with_gateway_metadata(route_decision.routing_metadata, api_key, gateway_context),
                     app_type=detected_app_type,
                     user_agent=user_agent,
                     trace_id=trace_id,
+                    source=gateway_context.get("source", ""),
+                    task_id=gateway_context.get("task_id", ""),
+                    run_id=gateway_context.get("run_id", ""),
+                    agent_id=gateway_context.get("agent_id", ""),
+                    conversation_id=gateway_context.get("conversation_id", ""),
+                    context_trace_id=gateway_context.get("context_trace_id", ""),
+                    step_id=gateway_context.get("step_id", ""),
+                    model_selection_source=gateway_context.get("model_selection_source", ""),
+                    model_purpose=gateway_context.get("model_purpose", ""),
+                    fallback_used=bool(gateway_context.get("fallback_used", False)),
+                    fallback_reason=gateway_context.get("fallback_reason", ""),
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cache_read_tokens=cache_read_tokens,
@@ -916,9 +1283,7 @@ async def _dispatch(
                 await sync_to_async(_pkg()._key_error)(key, "timeout")
                 if key_attempt + 1 >= max_key_attempts:
                     await AsyncHealthService.record_failure(str(provider.id), "timeout")
-                    await AsyncHealthService.record_model_failure(
-                        str(provider.id), route_model, "timeout"
-                    )
+                    await AsyncHealthService.record_model_failure(str(provider.id), route_model, "timeout")
                     break
                 continue
             except Exception as exc:
@@ -933,9 +1298,7 @@ async def _dispatch(
                 await sync_to_async(_pkg()._key_error)(key, last_error)
                 if key_attempt + 1 >= max_key_attempts:
                     await AsyncHealthService.record_failure(str(provider.id), last_error)
-                    await AsyncHealthService.record_model_failure(
-                        str(provider.id), route_model, last_error
-                    )
+                    await AsyncHealthService.record_model_failure(str(provider.id), route_model, last_error)
                     break
                 continue
 

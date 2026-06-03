@@ -2,12 +2,16 @@ import hashlib
 import hmac
 import json
 import os
+import platform
 import subprocess
 import tempfile
 import time
+import uuid
+from base64 import b64encode
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from django.utils import timezone
@@ -20,7 +24,7 @@ MASK_PREFIX = "****"
 class ProbeResult:
     status: str
     permissions: list[dict[str, Any]]
-    capabilities: list[dict[str, Any]]
+    capabilities: Any
     metadata: dict[str, Any]
     error: str = ""
 
@@ -44,6 +48,7 @@ def integration_to_dict(integration: DeploymentIntegration) -> dict[str, Any]:
         "id": str(integration.id),
         "provider": integration.provider,
         "name": integration.name,
+        "environment": integration.environment,
         "status": integration.status,
         "public_config": integration.public_config or {},
         "secret_preview": secret_preview,
@@ -270,6 +275,101 @@ def probe_tencent(secret_id: str, secret_key: str, region: str = "ap-guangzhou")
     )
 
 
+def _aliyun_percent_encode(value: Any) -> str:
+    return quote(str(value), safe="~-_.")
+
+
+def _aliyun_rpc_request(
+    *,
+    access_key_id: str,
+    access_key_secret: str,
+    action: str,
+    version: str = "2014-05-26",
+    region: str = "cn-hangzhou",
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    query: dict[str, Any] = {
+        "Action": action,
+        "Version": version,
+        "Format": "JSON",
+        "AccessKeyId": access_key_id,
+        "SignatureMethod": "HMAC-SHA1",
+        "Timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "SignatureVersion": "1.0",
+        "SignatureNonce": str(uuid.uuid4()),
+    }
+    query.update(params or {})
+    canonical_query = "&".join(
+        f"{_aliyun_percent_encode(key)}={_aliyun_percent_encode(query[key])}" for key in sorted(query)
+    )
+    string_to_sign = "GET&%2F&" + _aliyun_percent_encode(canonical_query)
+    signature = b64encode(
+        hmac.new(
+            (access_key_secret + "&").encode("utf-8"),
+            string_to_sign.encode("utf-8"),
+            hashlib.sha1,
+        ).digest()
+    ).decode("utf-8")
+    response = httpx.get(
+        f"https://ecs.{region}.aliyuncs.com/",
+        params={**query, "Signature": signature},
+        timeout=20,
+    )
+    try:
+        data = response.json()
+    except ValueError:
+        data = {"Code": str(response.status_code), "Message": response.text[:1000]}
+    return data
+
+
+def _aliyun_error(data: dict[str, Any]) -> str:
+    code = data.get("Code")
+    if code and code != "200":
+        return f"{code}: {data.get('Message') or data.get('Recommend') or 'Aliyun API error'}"
+    return ""
+
+
+def probe_aliyun(access_key_id: str, access_key_secret: str, region: str = "cn-hangzhou") -> ProbeResult:
+    metadata: dict[str, Any] = {}
+    permissions: list[dict[str, Any]] = []
+    capabilities: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    checks = [
+        ("DescribeRegions", {}),
+        ("DescribeInstances", {"RegionId": region, "PageSize": 1}),
+    ]
+    for action, params in checks:
+        data = _aliyun_rpc_request(
+            access_key_id=access_key_id,
+            access_key_secret=access_key_secret,
+            action=action,
+            region=region,
+            params=params,
+        )
+        metadata[action] = data
+        error = _aliyun_error(data)
+        if error:
+            errors.append(f"{action}: {error}")
+            capabilities.append({"name": action, "status": "error", "detail": error})
+            continue
+        permissions.append(
+            {
+                "name": action,
+                "scope": "ecs",
+                "label": f"ecs:{action}",
+                "effect": "allow",
+                "resources": {"region": region if params.get("RegionId") else "*"},
+            }
+        )
+        capabilities.append({"name": action, "status": "ok", "detail": region})
+
+    status = "healthy" if permissions else "error"
+    return ProbeResult(
+        status=status, permissions=permissions, capabilities=capabilities, metadata=metadata, error="\n".join(errors)
+    )
+
+
 def probe_ssh(
     *,
     host: str,
@@ -295,14 +395,101 @@ def probe_ssh(
                 os.chmod(temp_key_path, 0o600)
             identity_path = temp_key_path
 
-        remote = (
-            "printf '__SOLOAPI__\\n'; "
-            "id -un; "
-            "uname -a; "
-            "command -v docker >/dev/null 2>&1 && echo docker || true; "
-            "command -v systemctl >/dev/null 2>&1 && echo systemctl || true; "
-            "sudo -n true >/dev/null 2>&1 && echo sudo || true"
-        )
+        remote = r"""
+printf '__SOLOAPI_JSON__\n'
+PYTHON_BIN="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)"
+if [ -z "$PYTHON_BIN" ]; then
+printf "{\"user\":\"%s\",\"uname\":\"%s\",\"docker_available\":%s,\"docker_version\":\"%s\",\"docker_compose\":%s,\"systemctl\":%s,\"sudo\":%s,\"disk_free_gb\":%s,\"memory_gb\":%s,\"postgres_containers\":[],\"postgres_ports\":[]}\n" \
+  "$(id -un 2>/dev/null)" "$(uname -a 2>/dev/null)" \
+  "$(command -v docker >/dev/null 2>&1 && echo true || echo false)" \
+  "$(docker --version 2>/dev/null | sed "s/\"/'\''/g" || true)" \
+  "$(docker compose version >/dev/null 2>&1 && echo true || echo false)" \
+  "$(command -v systemctl >/dev/null 2>&1 && echo true || echo false)" \
+  "$(sudo -n true >/dev/null 2>&1 && echo true || echo false)" \
+  "$(df -Pk / 2>/dev/null | awk "NR==2 {printf \"%.1f\", \$4/1024/1024}" || echo 0)" \
+  "$(awk "/MemTotal/ {printf \"%.1f\", \$2/1024/1024}" /proc/meminfo 2>/dev/null || echo 0)"
+else
+"$PYTHON_BIN" - <<'PY'
+import json
+import os
+import platform
+import shutil
+import subprocess
+
+def run(command):
+    try:
+        return subprocess.run(command, shell=True, check=False, capture_output=True, text=True, timeout=6)
+    except Exception as exc:
+        return type("Result", (), {"returncode": 1, "stdout": "", "stderr": str(exc)})()
+
+def first_line(text):
+    return (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+
+docker_available = shutil.which("docker") is not None
+docker_version = first_line(run("docker --version").stdout) if docker_available else ""
+docker_compose = docker_available and run("docker compose version").returncode == 0
+postgres_containers = []
+postgres_ports = []
+if docker_available:
+    ps = run("docker ps --format '{{.Names}}|{{.Image}}|{{.Ports}}'")
+    for line in ps.stdout.splitlines():
+        parts = line.split("|", 2)
+        if len(parts) != 3:
+            continue
+        name, image, ports = parts
+        if "postgres" not in image.lower() and "postgres" not in name.lower():
+            continue
+        postgres_containers.append(name)
+        for token in ports.replace(",", " ").split():
+            if "->5432" in token:
+                left = token.split("->", 1)[0]
+                port = left.rsplit(":", 1)[-1]
+                if port.isdigit():
+                    postgres_ports.append(int(port))
+
+disk_free_gb = 0
+try:
+    usage = shutil.disk_usage("/")
+    disk_free_gb = round(usage.free / 1024 / 1024 / 1024, 1)
+except Exception:
+    pass
+
+memory_gb = 0
+try:
+    with open("/proc/meminfo", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("MemTotal:"):
+                memory_gb = round(int(line.split()[1]) / 1024 / 1024, 1)
+                break
+except Exception:
+    pass
+
+agent_cli = {}
+for cli in ("claude", "codex", "opencode"):
+    path = shutil.which(cli) or ""
+    version = ""
+    if path:
+        result = run(f"{cli} --version")
+        version = first_line(result.stdout or result.stderr)
+    agent_cli[cli] = {"installed": bool(path), "path": path, "version": version}
+
+print(json.dumps({
+    "user": first_line(run("id -un").stdout),
+    "uname": platform.platform(),
+    "docker_available": docker_available,
+    "docker_version": docker_version,
+    "docker_compose": docker_compose,
+    "systemctl": shutil.which("systemctl") is not None,
+    "sudo": run("sudo -n true").returncode == 0,
+    "disk_free_gb": disk_free_gb,
+    "memory_gb": memory_gb,
+    "agent_cli": agent_cli,
+    "postgres_containers": postgres_containers,
+    "postgres_ports": sorted(set(postgres_ports)),
+}))
+PY
+fi
+"""
         cmd = [
             "ssh",
             "-o",
@@ -329,23 +516,32 @@ def probe_ssh(
             )
 
         lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-        marker_index = lines.index("__SOLOAPI__") if "__SOLOAPI__" in lines else -1
+        marker_index = lines.index("__SOLOAPI_JSON__") if "__SOLOAPI_JSON__" in lines else -1
         data_lines = lines[marker_index + 1 :] if marker_index >= 0 else lines
-        login_user = data_lines[0] if data_lines else username
-        uname = data_lines[1] if len(data_lines) > 1 else ""
-        feature_lines = set(data_lines[2:])
-        capabilities = [
-            {"name": "SSH login", "status": "ok", "detail": login_user},
-            {"name": "System", "status": "ok", "detail": uname},
-        ]
-        for feature in ("docker", "systemctl", "sudo"):
-            capabilities.append(
-                {
-                    "name": feature,
-                    "status": "ok" if feature in feature_lines else "missing",
-                    "detail": feature,
-                }
-            )
+        probe_data = json.loads(data_lines[0]) if data_lines else {}
+        login_user = str(probe_data.get("user") or username)
+        uname = str(probe_data.get("uname") or platform.platform())
+        agent_cli = probe_data.get("agent_cli") if isinstance(probe_data.get("agent_cli"), dict) else {}
+        capabilities = {
+            "ssh": {"available": True, "user": login_user},
+            "docker": {
+                "available": bool(probe_data.get("docker_available")),
+                "version": str(probe_data.get("docker_version") or ""),
+                "compose": bool(probe_data.get("docker_compose")),
+            },
+            "agent_cli": agent_cli,
+            "system": {
+                "os": uname,
+                "systemctl": bool(probe_data.get("systemctl")),
+                "sudo": bool(probe_data.get("sudo")),
+                "disk_free_gb": probe_data.get("disk_free_gb") or 0,
+                "memory_gb": probe_data.get("memory_gb") or 0,
+            },
+            "postgresql": {
+                "containers": probe_data.get("postgres_containers") or [],
+                "ports": probe_data.get("postgres_ports") or [],
+            },
+        }
         permissions = [
             {
                 "name": "SSH command execution",
@@ -359,7 +555,7 @@ def probe_ssh(
             status="healthy",
             permissions=permissions,
             capabilities=capabilities,
-            metadata={"user": login_user, "uname": uname},
+            metadata={"user": login_user, "uname": uname, "capability_schema": "ssh_host_v1"},
         )
     finally:
         if temp_key_path:

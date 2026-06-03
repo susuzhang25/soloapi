@@ -4,13 +4,19 @@ from types import SimpleNamespace
 import pytest
 from django.db import IntegrityError
 from django.test import RequestFactory, override_settings
-from gateway.models import ApiKey
+from gateway.models import ApiKey, VirtualModel
 from gateway.proxy._auth import _authenticate
+from gateway.proxy._dispatch import (
+    _apply_product_fallback_context,
+    _gateway_request_context,
+    _product_fallback_model,
+    _with_gateway_metadata,
+)
 from gateway.services.product_context import GatewayContextService, ProductContextError
 
 from apps.products.capabilities import default_capabilities_for_product_type, validate_capabilities
-from apps.products.models import ProductDefinition, ProductUser, WorkspaceProduct
-from apps.products.services import ProductInstallationService
+from apps.products.models import ModelPricing, ProductDefinition, ProductUser, WorkspaceProduct
+from apps.products.services import ProductInstallationService, product_enabled_model_ids
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
 from apps.wallet.models import CreditAccount, CreditLedgerEntry
@@ -119,6 +125,7 @@ def test_cached_auth_validates_existing_product_context_even_when_not_strict(mon
             "balance": "9",
         },
     )
+    monkeypatch.setitem(_authenticate.__globals__["GATEWAY"], "require_auth", True)
     request = RequestFactory().post("/v1/chat/completions", HTTP_AUTHORIZATION=f"Bearer {raw_key}")
 
     with override_settings(GATEWAY_USE_PRODUCT_CONTEXT=True, GATEWAY_PRODUCT_CONTEXT_STRICT=False):
@@ -142,6 +149,7 @@ def test_cached_auth_returns_cached_balance(monkeypatch):
             "balance": "9.5",
         },
     )
+    monkeypatch.setitem(_authenticate.__globals__["GATEWAY"], "require_auth", True)
     request = RequestFactory().post("/v1/chat/completions", HTTP_AUTHORIZATION=f"Bearer {raw_key}")
 
     with override_settings(GATEWAY_USE_PRODUCT_CONTEXT=False):
@@ -236,6 +244,200 @@ def test_workspace_product_api_key_does_not_store_plaintext_key_value():
     api_key = ApiKey.objects.get(pk=response["id"])
     assert response["raw_key"].startswith("sk-solo-")
     assert api_key.key_value == ""
+    assert api_key.key_type == "external_user"
+    assert api_key.visibility == "user_visible"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_internal_product_user_api_key_is_lazy_unique_and_internal():
+    user = User.objects.create_user(username="internal-key-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+
+    first = ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=context.workspace_product,
+        account=user,
+        source="test",
+    )
+    second = ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=context.workspace_product,
+        account=user,
+        source="test",
+    )
+
+    assert first.pk == second.pk
+    assert first.product_user == context.product_user
+    assert first.workspace_product == context.workspace_product
+    assert first.key_type == "internal_product_user"
+    assert first.visibility == "internal"
+    assert "model_gateway.invoke" in first.scopes
+    assert first.key_value == ""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_workspace_product_api_key_list_hides_internal_keys():
+    from gateway.api import api as _api  # noqa: F401
+
+    from apps.products.api_workspace import list_my_workspace_product_api_keys
+
+    user = User.objects.create_user(username="workspace-api-key-list-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    visible = ApiKey.objects.create(
+        key_hash="visible-key-hash",
+        key_prefix="visible",
+        user=user,
+        account=user,
+        workspace_product=context.workspace_product,
+        product_user=context.product_user,
+        key_type="external_user",
+        visibility="user_visible",
+    )
+    internal = ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=context.workspace_product,
+        account=user,
+        source="test",
+    )
+
+    response = list_my_workspace_product_api_keys.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(context.workspace_product.pk),
+    )
+
+    assert [item["id"] for item in response] == [str(visible.pk)]
+    assert str(internal.pk) not in [item["id"] for item in response]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_legacy_user_api_key_endpoints_hide_internal_keys_and_do_not_store_plaintext():
+    from gateway.api import api as _api  # noqa: F401
+    from gateway.api.user import create_my_key, delete_my_key, list_my_keys
+
+    user = User.objects.create_user(username="legacy-api-key-list-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    internal = ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=context.workspace_product,
+        account=user,
+        source="test",
+    )
+
+    created = create_my_key.__wrapped__(SimpleNamespace(api_user=user), name="Legacy key")
+    key = ApiKey.objects.get(pk=created["id"])
+    listed = list_my_keys.__wrapped__(SimpleNamespace(api_user=user))
+
+    assert created["raw_key"].startswith("sk-solo-")
+    assert key.key_value == ""
+    assert key.key_type == "external_user"
+    assert key.visibility == "user_visible"
+    assert [item["id"] for item in listed] == [str(key.pk)]
+
+    delete_my_key.__wrapped__(SimpleNamespace(api_user=user), str(internal.pk))
+    internal.refresh_from_db()
+    assert internal.is_active is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_gateway_context_trusts_soloapi_headers_only_for_internal_keys():
+    user = User.objects.create_user(username="internal-context-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    external_key = ApiKey.objects.create(
+        key_hash="external-context-hash",
+        key_prefix="external",
+        user=user,
+        account=user,
+        workspace_product=context.workspace_product,
+        product_user=context.product_user,
+    )
+    internal_key = ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=context.workspace_product,
+        account=user,
+        source="test",
+    )
+    request = RequestFactory().post(
+        "/v1/chat/completions",
+        HTTP_X_SOLOAPI_SOURCE="agent_runtime",
+        HTTP_X_SOLOAPI_TASK_ID="task-123",
+        HTTP_X_SOLOAPI_MODEL_PURPOSE="planner",
+        HTTP_IDEMPOTENCY_KEY="run-1:planner",
+    )
+
+    external_context, external_error = _gateway_request_context(request, external_key)
+    internal_context, internal_error = _gateway_request_context(request, internal_key)
+
+    assert external_error is None
+    assert external_context["source"] == "external"
+    assert external_context["task_id"] == ""
+    assert internal_error is None
+    assert internal_context["source"] == "agent_runtime"
+    assert internal_context["task_id"] == "task-123"
+    assert internal_context["model_purpose"] == "planner"
+    assert internal_context["idempotency_key"] == "run-1:planner"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_product_model_access_modes_resolve_realtime_models():
+    user = User.objects.create_user(username="model-policy-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    ModelPricing.objects.create(model_id="alpha", is_active=True)
+    ModelPricing.objects.create(model_id="beta", is_active=True)
+    VirtualModel.objects.create(model_id="solo.smart", is_active=True, expose_to_users=True)
+
+    context.workspace_product.capability_settings = {
+        "ai_gateway": {
+            "model_access_mode": "inherit",
+            "include_virtual_models": True,
+            "enabled_model_ids": ["extra"],
+            "disabled_model_ids": ["beta"],
+        }
+    }
+    context.workspace_product.save(update_fields=["capability_settings", "updated_at"])
+
+    assert product_enabled_model_ids(context.workspace_product) >= {"alpha", "solo.smart", "extra"}
+    assert "beta" not in product_enabled_model_ids(context.workspace_product)
+
+    context.workspace_product.capability_settings["ai_gateway"]["model_access_mode"] = "explicit"
+    context.workspace_product.capability_settings["ai_gateway"]["enabled_model_ids"] = ["alpha"]
+    context.workspace_product.save(update_fields=["capability_settings", "updated_at"])
+
+    assert product_enabled_model_ids(context.workspace_product) == {"alpha"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_product_fallback_respects_strict_user_selection_and_records_metadata():
+    user = User.objects.create_user(username="product-fallback-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    context.workspace_product.capability_settings = {
+        "ai_gateway": {
+            "model_access_mode": "explicit",
+            "enabled_model_ids": ["solo.smart", "solo.fast"],
+            "allow_fallback": True,
+            "fallback_model_id": "solo.fast",
+            "user_selection_strictness": "strict",
+        }
+    }
+    context.workspace_product.save(update_fields=["capability_settings", "updated_at"])
+    internal = ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=context.workspace_product,
+        account=user,
+        source="test",
+    )
+
+    user_context = {"model_selection_source": "user"}
+    step_context = {"model_selection_source": "agent_step"}
+
+    assert _product_fallback_model(internal, "solo.smart", user_context, "provider_unavailable") == ""
+    assert _product_fallback_model(internal, "solo.smart", step_context, "provider_unavailable") == "solo.fast"
+
+    _apply_product_fallback_context(
+        step_context,
+        failed_model="solo.smart",
+        fallback_model="solo.fast",
+        reason="provider_unavailable",
+    )
+    metadata = _with_gateway_metadata({}, internal, step_context)
+
+    assert metadata["fallback_used"] is True
+    assert metadata["fallback_reason"] == "provider_unavailable"
+    assert metadata["fallback_from_model"] == "solo.smart"
+    assert metadata["fallback_to_model"] == "solo.fast"
 
 
 @pytest.mark.django_db(transaction=True)

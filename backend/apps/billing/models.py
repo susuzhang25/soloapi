@@ -87,6 +87,13 @@ class CreditPackage(models.Model):
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="credit_packages",
+    )
     name = models.CharField(max_length=120, verbose_name="Name")
     description = models.TextField(blank=True, default="", verbose_name="Description")
     package_type = models.CharField(max_length=30, choices=PACKAGE_TYPE_CHOICES, default="credit")
@@ -106,6 +113,7 @@ class CreditPackage(models.Model):
         ordering = ["sort_order", "price_amount", "created_at"]
         indexes = [
             models.Index(fields=["is_active", "sort_order"], name="pkg_active_sort_idx"),
+            models.Index(fields=["workspace_product", "is_active"], name="pkg_product_active_idx"),
         ]
         constraints = [
             models.CheckConstraint(condition=Q(price_amount__gte=0), name="credit_pkg_price_nonneg"),

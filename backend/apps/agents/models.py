@@ -144,6 +144,9 @@ class AgentSession(models.Model):
     goal = models.TextField(blank=True, default="")
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="draft")
     workdir = models.CharField(max_length=500, blank=True, default="")
+    requested_model_id = models.CharField(max_length=200, blank=True, default="")
+    model_selection_source = models.CharField(max_length=32, blank=True, default="product_default")
+    model_selection_scope = models.CharField(max_length=32, blank=True, default="final_answer_only")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

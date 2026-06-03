@@ -1,19 +1,34 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 from gateway.api.deps import _store_token
-from gateway.models import DeploymentIntegration
+from gateway.models import ApiKey, DeploymentIntegration, RequestLog
 
+from apps.billing.models import CreditPackage
+from apps.billing.schemas import CreditPackageIn
 from apps.databases.models import DatabaseService, ProductDatabase
 from apps.databases.services import provisioning
 from apps.databases.services.provisioning import CommandResult
-from apps.products.models import ProductDeploymentBinding, WorkspaceProduct
-from apps.products.schemas import ProductCreateIn, ProductDeploymentBindingIn
+from apps.payment.models import PaymentSettings
+from apps.products.models import ModelPricing, ProductDeploymentBinding, ProductUser, WorkspaceProduct
+from apps.products.schemas import (
+    ProductBillingPatchIn,
+    ProductCreateIn,
+    ProductDeploymentBindingIn,
+    ProductModelsPatchIn,
+    ProductPaymentPatchIn,
+    ProductUserAddIn,
+    ProductUserPatchIn,
+)
+from apps.products.services import ProductInstallationService
 from apps.users.models import User
+from apps.users.schemas import UserCreateIn
 from apps.workspaces.models import Workspace, WorkspaceMember
 
 
@@ -141,9 +156,10 @@ def test_product_list_allows_workspace_viewer_read_only(monkeypatch):
 
     response = list_workspace_products.__wrapped__(SimpleNamespace(api_user=viewer), str(workspace.pk))
 
-    assert len(response) == 1
-    assert response[0]["name"] == "Viewer App"
-    assert response[0]["database_status"] == "available"
+    viewer_app = next(item for item in response if item["slug"] == "viewer-app")
+    assert viewer_app["name"] == "Viewer App"
+    assert viewer_app["database_status"] == "available"
+    assert any(item["slug"] == "tokenrouter" and item["status"] == "not_installed" for item in response)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -182,3 +198,282 @@ def test_product_deployment_binding_creates_record_without_remote_deploy(monkeyp
         ).count()
         == 1
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_builtin_tokenrouter_enable_and_console_summary():
+    from apps.products.api_workspace import (
+        enable_tokenrouter_product,
+        get_workspace_product_console,
+        list_builtin_products,
+        list_workspace_product_users,
+        update_workspace_product_user,
+    )
+
+    user, workspace = _workspace_with_member("builtin-tokenrouter")
+
+    products = list_builtin_products.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    assert products[0]["slug"] == "tokenrouter"
+    assert products[0]["installed"] is False
+
+    enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    workspace_product = WorkspaceProduct.objects.get(pk=enabled["workspace_product_id"])
+    product_user = ProductUser.objects.get(workspace_product=workspace_product, account=user)
+    ApiKey.objects.create(
+        key_hash="builtin-tokenrouter-hash",
+        key_prefix="builtin",
+        name="TokenRouter key",
+        user=user,
+        account=user,
+        workspace_product=workspace_product,
+        product_user=product_user,
+    )
+    RequestLog.objects.create(
+        request_id="builtin-tokenrouter-request",
+        user=user,
+        account=user,
+        workspace_product=workspace_product,
+        product_user=product_user,
+        model="gpt-4o-mini",
+        status_code=200,
+        input_tokens=10,
+        output_tokens=20,
+        total_cost_usd=Decimal("0.01000000"),
+        revenue_amount_usd=Decimal("0.02000000"),
+        gross_profit_usd=Decimal("0.01000000"),
+        charged_credits=Decimal("2.000000"),
+        created_at=timezone.now(),
+    )
+    ModelPricing.objects.create(model_id="gpt-4o-mini", display_name="GPT 4o mini", is_active=True)
+    CreditPackage.objects.create(
+        name="Starter",
+        package_type="credit",
+        price_amount=Decimal("9.90"),
+        credit_amount=Decimal("100"),
+        is_active=True,
+    )
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.save(update_fields=["mbd_enabled", "updated_at"])
+
+    console = get_workspace_product_console.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+    )
+
+    assert console["is_tokenrouter"] is True
+    assert console["usage"]["last_30d"]["requests"] == 1
+    assert console["usage"]["top_models_30d"][0]["model"] == "gpt-4o-mini"
+    assert console["users"]["active"] == 1
+    assert console["api_keys"]["active"] == 1
+    assert console["models"]["active_model_count"] == 1
+    assert console["payment"]["enabled_providers"] == ["mbd"]
+    assert console["packages"]["active_package_count"] == 1
+
+    users = list_workspace_product_users.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+    )
+    assert users[0]["requests_30d"] == 1
+    assert users[0]["api_key_count"] == 1
+
+    updated_user = update_workspace_product_user.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        users[0]["id"],
+        ProductUserPatchIn(status="disabled"),
+    )
+    assert updated_user["status"] == "disabled"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_builtin_tokenrouter_appears_in_product_list_before_enable():
+    from apps.products.api_workspace import enable_tokenrouter_product, list_workspace_products
+
+    user, workspace = _workspace_with_member("builtin-tokenrouter-list")
+
+    products = list_workspace_products.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    placeholder = next(item for item in products if item["slug"] == "tokenrouter")
+    assert placeholder["builtin"] is True
+    assert placeholder["installed"] is False
+    assert placeholder["status"] == "not_installed"
+    assert placeholder["workspace_product_id"] is None
+
+    enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    products = list_workspace_products.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    installed = next(item for item in products if item["slug"] == "tokenrouter")
+    assert installed["installed"] is True
+    assert installed["id"] == enabled["workspace_product_id"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_product_level_models_payment_packages_and_users():
+    from apps.products.api_workspace import (
+        add_workspace_product_user,
+        create_workspace_product_package,
+        enable_tokenrouter_product,
+        get_workspace_product_payment,
+        list_workspace_product_models,
+        list_workspace_product_user_candidates,
+        update_workspace_product_models,
+        update_workspace_product_package_settings,
+        update_workspace_product_payment,
+    )
+
+    user, workspace = _workspace_with_member("product-config-owner")
+    member = User.objects.create_user(
+        username="product-config-member",
+        email="product-config-member@example.com",
+        password="pw",
+    )
+    enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    workspace_product = WorkspaceProduct.objects.get(pk=enabled["workspace_product_id"])
+    ModelPricing.objects.create(model_id="alpha-model", display_name="Alpha", is_active=True)
+    ModelPricing.objects.create(model_id="beta-model", display_name="Beta", is_active=True)
+    platform_package = CreditPackage.objects.create(
+        name="Platform Starter",
+        package_type="credit",
+        price_amount=Decimal("9.90"),
+        credit_amount=Decimal("100"),
+        is_active=True,
+    )
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "key"
+    settings.save(update_fields=["mbd_enabled", "mbd_app_id", "mbd_app_key", "updated_at"])
+
+    models = list_workspace_product_models.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+    )
+    assert {item["model_id"]: item["product_enabled"] for item in models["models"]} == {
+        "alpha-model": True,
+        "beta-model": True,
+    }
+
+    models = update_workspace_product_models.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductModelsPatchIn(
+            inherit_platform_models=True,
+            include_virtual_models=True,
+            enabled_model_ids=[],
+            disabled_model_ids=["beta-model"],
+        ),
+    )
+    assert next(item for item in models["models"] if item["model_id"] == "alpha-model")["product_enabled"] is True
+    assert next(item for item in models["models"] if item["model_id"] == "beta-model")["product_enabled"] is False
+
+    payment = get_workspace_product_payment.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+    )
+    assert payment["enabled_providers"] == ["wx", "alipay"]
+    assert payment["platform_payment_providers"] == [
+        {
+            "key": "wx",
+            "label": "微信支付",
+            "source": "MBD Pay / 微信支付",
+            "system_enabled": True,
+            "available": True,
+            "product_enabled": True,
+        },
+        {
+            "key": "alipay",
+            "label": "支付宝",
+            "source": "MBD Pay / 支付宝",
+            "system_enabled": True,
+            "available": True,
+            "product_enabled": True,
+        },
+    ]
+
+    payment = update_workspace_product_payment.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductPaymentPatchIn(
+            inherit_platform_payment=True,
+            enabled_payment_providers=[],
+            disabled_payment_providers=["wx"],
+        ),
+    )
+    assert payment["enabled_providers"] == ["alipay"]
+
+    package = create_workspace_product_package.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        CreditPackageIn(
+            name="Product Starter",
+            package_type="credit",
+            price_amount="19.90",
+            credit_amount="300",
+            is_active=True,
+        ),
+    )
+    assert package["source"] == "product"
+    assert package["workspace_product_id"] == str(workspace_product.pk)
+
+    packages = update_workspace_product_package_settings.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductBillingPatchIn(
+            inherit_platform_packages=True,
+            enabled_platform_package_ids=[],
+            disabled_platform_package_ids=[str(platform_package.pk)],
+        ),
+    )
+    platform_item = next(item for item in packages["packages"] if item["id"] == str(platform_package.pk))
+    product_item = next(item for item in packages["packages"] if item["id"] == package["id"])
+    assert platform_item["product_enabled"] is False
+    assert product_item["source"] == "product"
+    assert product_item["product_enabled"] is True
+
+    candidates = list_workspace_product_user_candidates.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+    )
+    assert any(candidate["id"] == str(member.pk) for candidate in candidates)
+
+    product_user = add_workspace_product_user.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductUserAddIn(account_id=str(member.pk)),
+    )
+    assert product_user["account_id"] == str(member.pk)
+    assert product_user["status"] == "active"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_admin_create_user_defaults_to_tokenrouter_product():
+    from apps.users.api_admin import create_user
+
+    admin = User.objects.create_user(username="creator-admin", password="pw", role="admin")
+    created = create_user.__wrapped__(
+        SimpleNamespace(api_user=admin),
+        UserCreateIn(
+            username="created-tokenrouter-user",
+            password="pw",
+            email="created-tokenrouter-user@example.com",
+            role="user",
+        ),
+    )
+
+    user = User.objects.get(pk=created["id"])
+    context = ProductInstallationService.bootstrap_account(user)
+
+    assert context.workspace_product.product_definition.slug == "tokenrouter"
+    assert ProductUser.objects.filter(
+        account=user, workspace_product=context.workspace_product, status="active"
+    ).exists()

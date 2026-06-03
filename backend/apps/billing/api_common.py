@@ -17,6 +17,7 @@ def _ts(dt) -> int | None:
 def credit_package_to_dict(package: CreditPackage) -> dict:
     return {
         "id": str(package.id),
+        "workspace_product_id": str(package.workspace_product_id) if package.workspace_product_id else None,
         "name": package.name,
         "description": package.description,
         "package_type": package.package_type,

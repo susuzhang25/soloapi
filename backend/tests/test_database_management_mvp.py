@@ -306,22 +306,50 @@ def test_postgresql_service_create_defaults_endpoint_and_host_port(monkeypatch):
         return service
 
     monkeypatch.setattr(api_workspace, "check_database_service", fake_check)
+    integration = DeploymentIntegration.objects.create(
+        provider="ssh",
+        name="Localhost SSH",
+        public_config={"host": "localhost", "port": 22, "username": "dev"},
+        status="healthy",
+    )
     response = api_workspace.create_database_service.__wrapped__(
         SimpleNamespace(api_user=user),
         str(workspace.pk),
         api_workspace.DatabaseServiceIn(
-            name="Local PG",
+            name="SSH PG",
             service_type="postgresql",
-            source_type="local_docker",
+            source_type="ssh_docker",
             provisioning_mode="isolated_container",
+            integration_id=str(integration.id),
             docker_config={},
             is_default=True,
         ),
     )
 
-    assert response["host"] == "127.0.0.1"
+    assert response["host"] == "localhost"
     assert response["port"] == 5432
     assert response["docker_config"]["host_port"] == "5432"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgresql_service_create_rejects_local_docker():
+    from apps.databases import api_workspace
+
+    user, workspace = _workspace_with_admin("pg-service-local-rejected-admin")
+
+    with pytest.raises(Exception, match="Local Docker is deprecated"):
+        api_workspace.create_database_service.__wrapped__(
+            SimpleNamespace(api_user=user),
+            str(workspace.pk),
+            api_workspace.DatabaseServiceIn(
+                name="Local PG",
+                service_type="postgresql",
+                source_type="local_docker",
+                provisioning_mode="isolated_container",
+                docker_config={},
+                is_default=True,
+            ),
+        )
 
 
 @pytest.mark.django_db(transaction=True)

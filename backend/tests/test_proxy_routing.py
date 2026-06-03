@@ -267,8 +267,11 @@ async def test_unavailable_model_does_not_fallback_to_unrelated_provider(transac
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_invalid_key_returns_401(provider_openai):
+async def test_invalid_key_returns_401(provider_openai, monkeypatch):
     """No/bad API key -> 401 (real auth path, no mock)."""
+    from gateway.proxy import _authenticate
+
+    monkeypatch.setitem(_authenticate.__globals__["GATEWAY"], "require_auth", True)
     client = AsyncClient()
     resp = await client.post(
         "/v1/chat/completions",

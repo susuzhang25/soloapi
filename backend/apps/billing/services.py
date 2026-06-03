@@ -44,7 +44,19 @@ class PackageGrantService:
         if not package.is_active:
             raise ValueError("Package is not active")
         cls.expire_pending_orders(user_id=str(user.pk))
-        product_context = ProductInstallationService.bootstrap_account(user)
+        if package.workspace_product_id:
+            product_user = ProductInstallationService.ensure_product_user(
+                workspace_product=package.workspace_product,
+                account=user,
+                source="auto",
+            )
+            credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
+            workspace_product = package.workspace_product
+        else:
+            product_context = ProductInstallationService.bootstrap_account(user)
+            product_user = product_context.product_user
+            credit_account = product_context.credit_account
+            workspace_product = product_context.workspace_product
 
         expires_at = timezone.now() + timezone.timedelta(minutes=cls.ORDER_EXPIRE_MINUTES)
         last_error: IntegrityError | None = None
@@ -62,9 +74,9 @@ class PackageGrantService:
                         user=locked_user,
                         account=locked_user,
                         legacy_user=locked_user,
-                        workspace_product=product_context.workspace_product,
-                        product_user=product_context.product_user,
-                        credit_account=product_context.credit_account,
+                        workspace_product=workspace_product,
+                        product_user=product_user,
+                        credit_account=credit_account,
                         package=package,
                         package_name=package.name,
                         package_type=package.package_type,

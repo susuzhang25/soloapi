@@ -137,6 +137,56 @@ def test_admin_cloudflare_connect_masks_secret_and_saves_permissions(monkeypatch
 
 
 @pytest.mark.django_db(transaction=True)
+def test_admin_aliyun_connect_masks_secret_and_saves_permissions(monkeypatch):
+    def fake_probe(access_key_id, access_key_secret, region):
+        assert access_key_id == "aliyun-key-id"
+        assert access_key_secret == "aliyun-secret-value"
+        assert region == "cn-hangzhou"
+        return ProbeResult(
+            status="healthy",
+            permissions=[
+                {
+                    "name": "DescribeInstances",
+                    "scope": "ecs",
+                    "label": "ecs:DescribeInstances",
+                    "effect": "allow",
+                    "resources": {"region": "cn-hangzhou"},
+                }
+            ],
+            capabilities=[{"name": "DescribeInstances", "status": "ok", "detail": "cn-hangzhou"}],
+            metadata={"RequestId": "req_1"},
+        )
+
+    monkeypatch.setattr("gateway.api.admin_deployments.probe_aliyun", fake_probe)
+    token = _admin_token()
+    client = Client()
+
+    response = client.post(
+        "/api/admin/deployments/aliyun",
+        data=json.dumps(
+            {
+                "name": "Aliyun",
+                "access_key_id": "aliyun-key-id",
+                "access_key_secret": "aliyun-secret-value",
+                "region": "cn-hangzhou",
+            }
+        ),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {token}",
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["provider"] == "aliyun"
+    assert payload["secret_preview"]["access_key_id"] == "****y-id"
+    assert payload["secret_preview"]["access_key_secret"] == "****alue"
+    assert "aliyun-secret-value" not in json.dumps(payload)
+    assert payload["permissions"][0]["label"] == "ecs:DescribeInstances"
+    integration = DeploymentIntegration.objects.get(id=payload["id"])
+    assert integration.secret_config["access_key_secret"] == "aliyun-secret-value"
+
+
+@pytest.mark.django_db(transaction=True)
 def test_integration_to_dict_never_returns_raw_secret():
     integration = DeploymentIntegration.objects.create(
         provider="tencent",

@@ -19,6 +19,7 @@ class CreditPackageIn(Schema):
 
 class CreditPackageOut(Schema):
     id: str
+    workspace_product_id: str | None = None
     name: str
     description: str = ""
     package_type: str

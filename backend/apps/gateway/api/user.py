@@ -20,7 +20,7 @@ from ninja.errors import HttpError
 from apps.billing.models import UserRequestQuota
 from apps.billing.schemas import RequestQuotaOut
 from apps.products.models import ModelPricing
-from apps.products.services import ProductInstallationService
+from apps.products.services import ProductInstallationService, product_enabled_model_ids
 
 
 def _usage_period_stats(logs):
@@ -50,7 +50,7 @@ def _usage_period_stats(logs):
 @api.get("/user/api-keys", response=list[UserApiKeyOut], tags=["User"])
 @_require_auth
 def list_my_keys(request):
-    keys = request.api_user.api_keys.all()
+    keys = request.api_user.api_keys.filter(visibility="user_visible")
     return [
         {
             "id": str(k.id),
@@ -87,7 +87,7 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
     key = ApiKey.objects.create(
         name=name,
         key_hash=key_hash,
-        key_value=raw,
+        key_value="",
         key_prefix=prefix,
         user=request.api_user,
         account=request.api_user,
@@ -95,6 +95,8 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
         legacy_user=request.api_user,
         workspace_product=product_context.workspace_product,
         product_user=product_context.product_user,
+        key_type="external_user",
+        visibility="user_visible",
         daily_limit_usd=dl,
     )
     return {
@@ -116,7 +118,7 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
 @api.delete("/user/api-keys/{key_id}", tags=["User"])
 @_require_auth
 def delete_my_key(request, key_id: str):
-    key = ApiKey.objects.filter(pk=key_id, user=request.api_user).first()
+    key = ApiKey.objects.filter(pk=key_id, user=request.api_user, visibility="user_visible").first()
     if key:
         key.delete()
     return {"detail": "已删除"}
@@ -128,7 +130,9 @@ def delete_my_key(request, key_id: str):
 @api.get("/user/models", response=list[UserModelOut], tags=["User"])
 @_require_auth
 def list_user_models(request):
-    pricing = list(ModelPricing.objects.filter(is_active=True))
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    enabled_model_ids = product_enabled_model_ids(product_context.workspace_product)
+    pricing = list(ModelPricing.objects.filter(is_active=True, model_id__in=enabled_model_ids))
     mappings = ModelMapping.objects.select_related("provider").filter(is_active=True)
     provider_map: dict[str, list[dict]] = {}
     for m in mappings:

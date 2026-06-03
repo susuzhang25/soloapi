@@ -107,7 +107,14 @@ def _docker_config(service: DatabaseService) -> dict[str, Any]:
 
 def check_database_service(service: DatabaseService) -> DatabaseService:
     try:
-        if service.service_type == "postgresql":
+        if service.source_type == "external":
+            snapshot = {
+                "connectable": bool(service.connection_config or service.host),
+                "can_create_database": False,
+                "managed_by": "external",
+                "provisioning_mode": "placeholder",
+            }
+        elif service.service_type == "postgresql":
             _run_docker(service, ["docker", "info"], timeout=20)
             snapshot = {
                 "connectable": True,
@@ -274,6 +281,24 @@ def provision_product_database(product_database: ProductDatabase) -> ProductData
 
 def _provision_postgresql(product_database: ProductDatabase) -> dict[str, Any]:
     service = product_database.database_service
+    if service.source_type == "external":
+        preview = dict(service.connection_config or {})
+        for key, value in list(preview.items()):
+            if isinstance(value, str) and any(
+                word in str(key).lower() for word in ("password", "secret", "token", "key", "connection", "url", "dsn")
+            ):
+                preview[key] = mask_secret(value)
+        if service.host:
+            preview.setdefault("host", service.host)
+        if service.port:
+            preview.setdefault("port", service.port)
+        preview.setdefault("database", product_database.name)
+        return {
+            "external_database_id": str(service.connection_config.get("external_id") or product_database.name),
+            "connection_preview": preview,
+            "secret_config": service.connection_config or {},
+            "schema_snapshot": {"real_created": False, "engine": service.service_type, "mode": "external"},
+        }
     config = _docker_config(service)
     image = str(config.get("image") or POSTGRES_IMAGE)
     username = f"u_{product_database.name}"[:63]

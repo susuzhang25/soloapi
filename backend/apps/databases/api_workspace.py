@@ -137,6 +137,10 @@ def _validate_service_payload(
         raise HttpError(400, "Cloudflare D1 service requires a Cloudflare integration")
     if service_type == "cloudflare_d1" and not integration:
         raise HttpError(400, "Cloudflare D1 service requires a Cloudflare integration")
+    if source_type == "local_docker":
+        raise HttpError(400, "Local Docker is deprecated; add localhost as an SSH host instead")
+    if source_type == "external" and provisioning_mode not in {None, "placeholder"}:
+        raise HttpError(400, "External database services must use placeholder provisioning")
     if service_type == "postgresql" and source_type == "cloudflare":
         raise HttpError(400, "PostgreSQL Docker service cannot use Cloudflare as source")
     if service_type == "postgresql" and provisioning_mode == "cloudflare_d1":
@@ -155,6 +159,17 @@ def _normalized_service_create_payload(
             "provisioning_mode": "cloudflare_d1",
             "host": "",
             "port": None,
+            "docker_config": {},
+            "connection_config": payload.connection_config or {},
+            "region": payload.region.strip(),
+        }
+    if payload.source_type == "external":
+        return {
+            "service_type": payload.service_type,
+            "source_type": "external",
+            "provisioning_mode": "placeholder",
+            "host": payload.host.strip(),
+            "port": payload.port,
             "docker_config": {},
             "connection_config": payload.connection_config or {},
             "region": payload.region.strip(),
@@ -178,6 +193,20 @@ def _normalized_service_create_payload(
         "connection_config": payload.connection_config or {},
         "region": payload.region.strip(),
     }
+
+
+def _masked_config(config: dict[str, Any]) -> dict[str, Any]:
+    sensitive_words = ("password", "secret", "token", "key", "connection", "url", "dsn")
+    masked: dict[str, Any] = {}
+    for key, value in (config or {}).items():
+        key_text = str(key).lower()
+        if isinstance(value, str) and any(word in key_text for word in sensitive_words):
+            masked[key] = mask_secret(value)
+        elif isinstance(value, dict):
+            masked[key] = _masked_config(value)
+        else:
+            masked[key] = value
+    return masked
 
 
 def _product_summary(workspace_product: WorkspaceProduct | None) -> dict[str, Any] | None:
@@ -225,7 +254,7 @@ def _service_to_dict(service: DatabaseService) -> dict[str, Any]:
         "port": None if is_cloudflare_d1 else service.port,
         "region": service.region,
         "docker_config": {} if is_cloudflare_d1 else service.docker_config or {},
-        "connection_config": service.connection_config or {},
+        "connection_config": _masked_config(service.connection_config or {}),
         "capability_snapshot": service.capability_snapshot or {},
         "is_default": service.is_default,
         "status": service.status,

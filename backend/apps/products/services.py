@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import logging
+import secrets
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -9,7 +11,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.products.capabilities import default_capabilities_for_product_type, validate_capabilities
-from apps.products.models import ProductDefinition, ProductUser, WorkspaceProduct
+from apps.products.models import ModelPricing, ProductDefinition, ProductUser, WorkspaceProduct
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
 from apps.wallet.models import CreditAccount
@@ -20,6 +22,142 @@ logger = logging.getLogger(__name__)
 OFFICIAL_WORKSPACE_SLUG = "soloapi-official"
 TOKENROUTER_SLUG = "tokenrouter"
 TOKENROUTER_CREDIT_TYPE = "tokenrouter_credit"
+
+
+def product_capability_config(workspace_product: WorkspaceProduct, capability_key: str) -> dict:
+    settings = dict(workspace_product.capability_settings or {})
+    value = settings.get(capability_key) or {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def set_product_capability_config(
+    workspace_product: WorkspaceProduct,
+    capability_key: str,
+    config: dict,
+) -> WorkspaceProduct:
+    settings = dict(workspace_product.capability_settings or {})
+    settings[capability_key] = dict(config or {})
+    workspace_product.capability_settings = settings
+    workspace_product.save(update_fields=["capability_settings", "updated_at"])
+    return workspace_product
+
+
+def _normalized_model_ids(values) -> list[str]:
+    return sorted({str(item).strip().lower() for item in values or [] if str(item).strip()})
+
+
+def product_model_config(workspace_product: WorkspaceProduct) -> dict:
+    config = product_capability_config(workspace_product, "ai_gateway")
+    model_access_mode = str(config.get("model_access_mode") or "").strip().lower()
+    if model_access_mode not in {"inherit", "explicit"}:
+        model_access_mode = "explicit" if config.get("inherit_platform_models") is False else "inherit"
+    step_defaults = config.get("step_defaults") if isinstance(config.get("step_defaults"), dict) else {}
+    return {
+        "model_access_mode": model_access_mode,
+        "inherit_platform_models": bool(config.get("inherit_platform_models", True)),
+        "include_virtual_models": bool(config.get("include_virtual_models", True)),
+        "enabled_model_ids": _normalized_model_ids(config.get("enabled_model_ids", [])),
+        "disabled_model_ids": _normalized_model_ids(config.get("disabled_model_ids", [])),
+        "default_model_id": str(config.get("default_model_id") or "auto").strip().lower(),
+        "user_selectable_model_ids": _normalized_model_ids(config.get("user_selectable_model_ids", [])),
+        "step_defaults": {
+            str(key).strip(): str(value).strip().lower()
+            for key, value in step_defaults.items()
+            if str(key).strip() and str(value).strip()
+        },
+        "user_selection_scope": str(config.get("user_selection_scope") or "final_answer_only").strip()
+        or "final_answer_only",
+        "user_selection_strictness": str(config.get("user_selection_strictness") or "strict").strip() or "strict",
+        "allow_fallback": bool(config.get("allow_fallback", True)),
+        "fallback_model_id": str(config.get("fallback_model_id") or "").strip().lower(),
+        "max_credits_per_call": config.get("max_credits_per_call"),
+    }
+
+
+def product_enabled_model_ids(workspace_product: WorkspaceProduct) -> set[str]:
+    config = product_model_config(workspace_product)
+    model_ids: set[str] = set()
+    if config["model_access_mode"] == "explicit":
+        model_ids.update(config["enabled_model_ids"])
+        return model_ids
+
+    if config["inherit_platform_models"]:
+        model_ids.update(
+            model_id.lower()
+            for model_id in ModelPricing.objects.filter(is_active=True).values_list("model_id", flat=True)
+        )
+    if config["include_virtual_models"]:
+        from gateway.models import VirtualModel
+
+        model_ids.update(
+            model_id.lower()
+            for model_id in VirtualModel.objects.filter(is_active=True, expose_to_users=True).values_list(
+                "model_id", flat=True
+            )
+        )
+    model_ids.update(config["enabled_model_ids"])
+    model_ids.difference_update(config["disabled_model_ids"])
+    return model_ids
+
+
+def product_model_policy_snapshot(workspace_product: WorkspaceProduct) -> dict:
+    config = product_model_config(workspace_product)
+    allowed_model_ids = sorted(product_enabled_model_ids(workspace_product))
+    snapshot: dict = {
+        "model_access_mode": config["model_access_mode"],
+        "include_virtual_models": config["include_virtual_models"],
+        "allowed_model_count": len(allowed_model_ids),
+    }
+    if len(allowed_model_ids) <= 50:
+        snapshot["allowed_model_ids"] = allowed_model_ids
+    return snapshot
+
+
+def product_default_model_for_purpose(
+    workspace_product: WorkspaceProduct,
+    *,
+    purpose: str = "",
+    user_requested_model: str = "",
+) -> tuple[str, str]:
+    config = product_model_config(workspace_product)
+    purpose = (purpose or "").strip()
+    user_requested_model = (user_requested_model or "").strip().lower()
+    if user_requested_model and config["user_selection_scope"] == "final_answer_only" and purpose == "final_answer":
+        return user_requested_model, "user"
+    if user_requested_model and config["user_selection_scope"] == "all_agent_calls":
+        return user_requested_model, "user"
+    step_defaults = config["step_defaults"]
+    if purpose and step_defaults.get(purpose):
+        return step_defaults[purpose], "agent_step"
+    if step_defaults.get("*"):
+        return step_defaults["*"], "agent_step"
+    return config["default_model_id"], "product_default"
+
+
+def product_payment_config(workspace_product: WorkspaceProduct) -> dict:
+    config = product_capability_config(workspace_product, "payment")
+    return {
+        "inherit_platform_payment": bool(config.get("inherit_platform_payment", True)),
+        "enabled_payment_providers": sorted(
+            {str(item).strip() for item in config.get("enabled_payment_providers", []) if str(item).strip()}
+        ),
+        "disabled_payment_providers": sorted(
+            {str(item).strip() for item in config.get("disabled_payment_providers", []) if str(item).strip()}
+        ),
+    }
+
+
+def product_billing_config(workspace_product: WorkspaceProduct) -> dict:
+    config = product_capability_config(workspace_product, "billing")
+    return {
+        "inherit_platform_packages": bool(config.get("inherit_platform_packages", True)),
+        "enabled_platform_package_ids": sorted(
+            {str(item).strip() for item in config.get("enabled_platform_package_ids", []) if str(item).strip()}
+        ),
+        "disabled_platform_package_ids": sorted(
+            {str(item).strip() for item in config.get("disabled_platform_package_ids", []) if str(item).strip()}
+        ),
+    }
 
 
 @dataclass(frozen=True)
@@ -210,6 +348,50 @@ class ProductInstallationService:
             except ValueError:
                 logger.warning("Opening balance failed for product_user=%s", product_user.pk, exc_info=True)
         return credit_account
+
+    @staticmethod
+    def ensure_internal_product_user_api_key(
+        *,
+        workspace_product: WorkspaceProduct,
+        account: User,
+        source: str = "auto",
+    ):
+        from gateway.models import ApiKey
+
+        with db_transaction.atomic():
+            product_user = ProductInstallationService.ensure_product_user(
+                workspace_product=workspace_product,
+                account=account,
+                source=source,
+            )
+            if product_user.status != "active":
+                product_user.status = "active"
+                product_user.save(update_fields=["status", "updated_at"])
+            ProductInstallationService.ensure_credit_account(product_user=product_user)
+            existing = (
+                ApiKey.objects.select_for_update()
+                .filter(product_user=product_user, key_type="internal_product_user", is_active=True)
+                .first()
+            )
+            if existing:
+                return existing
+
+            raw = f"sk-internal-{secrets.token_hex(24)}"
+            return ApiKey.objects.create(
+                name=f"{workspace_product} internal key",
+                key_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                key_value="",
+                key_prefix=raw[:20],
+                user=account,
+                account=account,
+                created_by_account=account,
+                workspace_product=workspace_product,
+                product_user=product_user,
+                key_type="internal_product_user",
+                visibility="internal",
+                scopes=["model_gateway.invoke"],
+                metadata={"source": source},
+            )
 
     @classmethod
     def bootstrap_account(cls, account: User, *, source: str = "auto") -> BootstrapResult:

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { Boxes, CheckCircle2, LoaderCircle, PackagePlus, RefreshCw, Search } from 'lucide-vue-next'
+import { Boxes, CheckCircle2, LoaderCircle, PackagePlus, RefreshCw, Search, ShieldCheck } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -8,6 +8,14 @@ import { useRouter } from 'vue-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -20,7 +28,13 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { listDatabaseServices, listWorkspaces, type DatabaseService, type WorkspaceRef } from '@/lib/database-api'
-import { createProduct, listProducts, type ProductType, type WorkspaceProduct } from '@/lib/product-api'
+import {
+  createProduct,
+  enableTokenRouter,
+  listProducts,
+  type ProductType,
+  type WorkspaceProduct,
+} from '@/lib/product-api'
 import { cn } from '@/lib/utils'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -30,11 +44,13 @@ const { t } = useI18n()
 const router = useRouter()
 
 const workspaces = ref<WorkspaceRef[]>([])
-const selectedWorkspaceId = ref('')
+const selectedWorkspaceId = useStorage('soloapi.products.workspace-id', '')
 const products = ref<WorkspaceProduct[]>([])
 const databaseServices = ref<DatabaseService[]>([])
 const loading = ref(false)
 const saving = ref(false)
+const builtinAction = ref('')
+const createDialogOpen = ref(false)
 const statusFilter = ref('')
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
@@ -100,6 +116,31 @@ function formatMoney(value: unknown) {
   return Number.isFinite(num) ? `$${num.toFixed(4)}` : '$0.0000'
 }
 
+function resetProductForm() {
+  productForm.value = {
+    name: '',
+    slug: '',
+    type: 'app',
+    description: '',
+    database_service_id: activeDatabaseServices.value.find((item) => item.is_default)?.id || activeDatabaseServices.value[0]?.id || '',
+    enabled_capabilities: {
+      ai_gateway: false,
+      usage_metering: false,
+      billing: false,
+      payment: false,
+      api_management: false,
+      product_user_management: true,
+      agent_task: false,
+      database: true,
+    },
+  }
+}
+
+function openCreateProductDialog() {
+  resetProductForm()
+  createDialogOpen.value = true
+}
+
 async function loadWorkspaceData() {
   if (!selectedWorkspaceId.value) return
   const workspaceId = selectedWorkspaceId.value
@@ -120,7 +161,10 @@ async function loadAll() {
   try {
     const workspaceList = await listWorkspaces(connection.value)
     workspaces.value = workspaceList
-    if (!selectedWorkspaceId.value && workspaceList.length) selectedWorkspaceId.value = workspaceList[0].id
+    const preferredWorkspace = workspaceList.find((item) => item.type !== 'official') || workspaceList[0]
+    if (!selectedWorkspaceId.value || !workspaceList.some((item) => item.id === selectedWorkspaceId.value)) {
+      selectedWorkspaceId.value = preferredWorkspace?.id || ''
+    }
     await loadWorkspaceData()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -158,6 +202,7 @@ async function handleCreateProduct() {
     productForm.value.name = ''
     productForm.value.slug = ''
     productForm.value.description = ''
+    createDialogOpen.value = false
     setFeedback(created.product_database?.status === 'failed' ? 'error' : 'success', created.warnings?.[0] || t('products.feedback.created'))
     await loadWorkspaceData()
     router.push({ path: `/admin/products/${created.id}`, query: { workspace_id: selectedWorkspaceId.value } })
@@ -165,6 +210,30 @@ async function handleCreateProduct() {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     saving.value = false
+  }
+}
+
+async function handleBuiltinAction(item: WorkspaceProduct) {
+  if (!selectedWorkspaceId.value) {
+    setFeedback('error', t('products.feedback.selectWorkspace'))
+    return
+  }
+  builtinAction.value = item.slug
+  feedback.value = null
+  try {
+    let workspaceProductId = item.status !== 'not_installed' ? item.id : ''
+    if (!workspaceProductId) {
+      const enabled = await enableTokenRouter(connection.value, selectedWorkspaceId.value)
+      workspaceProductId = enabled.workspace_product_id || enabled.workspace_product?.id || ''
+    }
+    if (workspaceProductId) {
+      await loadWorkspaceData()
+      router.push({ path: `/admin/products/${workspaceProductId}`, query: { workspace_id: selectedWorkspaceId.value } })
+    }
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    builtinAction.value = ''
   }
 }
 
@@ -191,6 +260,10 @@ onMounted(loadAll)
         <select v-model="selectedWorkspaceId" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
           <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }}</option>
         </select>
+        <Button :disabled="!selectedWorkspaceId" @click="openCreateProductDialog">
+          <PackagePlus class="size-4" />
+          {{ t('products.create.title') }}
+        </Button>
         <Button variant="outline" :disabled="loading" @click="loadAll">
           <LoaderCircle v-if="loading" class="size-4 animate-spin" />
           <RefreshCw v-else class="size-4" />
@@ -212,54 +285,7 @@ onMounted(loadAll)
       <span>{{ feedback.message }}</span>
     </div>
 
-    <section class="grid gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
-      <Card>
-        <CardHeader><CardTitle class="text-base">{{ t('products.create.title') }}</CardTitle></CardHeader>
-        <CardContent class="space-y-4">
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.name') }}</Label>
-            <Input v-model="productForm.name" :placeholder="t('products.create.namePlaceholder')" />
-          </div>
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.slug') }}</Label>
-            <Input v-model="productForm.slug" placeholder="soloppt" />
-          </div>
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.type') }}</Label>
-            <select v-model="productForm.type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
-              <option v-for="type in productTypes" :key="type" :value="type">{{ t(`products.types.${type}`) }}</option>
-            </select>
-          </div>
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.description') }}</Label>
-            <Textarea v-model="productForm.description" :placeholder="t('products.create.descriptionPlaceholder')" />
-          </div>
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.databaseService') }}</Label>
-            <select v-model="productForm.database_service_id" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
-              <option value="">{{ t('products.create.selectDatabaseService') }}</option>
-              <option v-for="service in activeDatabaseServices" :key="service.id" :value="service.id">
-                {{ service.name }} / {{ service.service_type }}
-              </option>
-            </select>
-          </div>
-          <div class="space-y-2">
-            <Label>{{ t('products.fields.capabilities') }}</Label>
-            <div class="grid grid-cols-2 gap-2">
-              <label v-for="key in capabilityKeys" :key="key" class="flex items-center gap-2 rounded border border-slate-200 px-2 py-1.5 text-xs">
-                <input v-model="productForm.enabled_capabilities[key]" type="checkbox" class="size-3.5" />
-                <span>{{ t(`products.capabilities.${key}`) }}</span>
-              </label>
-            </div>
-          </div>
-          <Button class="w-full" :disabled="saving || !activeDatabaseServices.length" @click="handleCreateProduct">
-            <LoaderCircle v-if="saving" class="size-4 animate-spin" />
-            <PackagePlus v-else class="size-4" />
-            {{ t('products.create.submit') }}
-          </Button>
-        </CardContent>
-      </Card>
-
+    <section>
       <Card>
         <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle class="text-base">{{ t('products.list.title') }}</CardTitle>
@@ -292,11 +318,16 @@ onMounted(loadAll)
                 v-for="product in products"
                 :key="product.id"
                 class="cursor-pointer"
-                @click="router.push({ path: `/admin/products/${product.id}`, query: { workspace_id: selectedWorkspaceId } })"
+                @click="product.status === 'not_installed' ? undefined : router.push({ path: `/admin/products/${product.id}`, query: { workspace_id: selectedWorkspaceId } })"
               >
                 <TableCell>
-                  <div class="font-medium text-slate-900">{{ product.name }}</div>
-                  <div class="text-xs text-slate-500">{{ product.slug }}</div>
+                  <div class="flex items-center gap-2">
+                    <ShieldCheck v-if="product.builtin || product.slug === 'tokenrouter'" class="size-4 text-slate-500" />
+                    <div>
+                      <div class="font-medium text-slate-900">{{ product.name }}</div>
+                      <div class="text-xs text-slate-500">{{ product.slug }}</div>
+                    </div>
+                  </div>
                 </TableCell>
                 <TableCell>{{ t(`products.types.${product.type}`) }}</TableCell>
                 <TableCell>
@@ -308,7 +339,21 @@ onMounted(loadAll)
                 <TableCell>{{ formatNumber(product.usage_24h?.requests) }}</TableCell>
                 <TableCell>{{ formatMoney(product.usage_24h?.total_cost_usd) }}</TableCell>
                 <TableCell>
-                  <Badge :variant="statusVariant(product.status)">{{ t(`products.status.${product.status}`) }}</Badge>
+                  <div class="flex items-center gap-2">
+                    <Badge :variant="statusVariant(product.status)">
+                      {{ product.status === 'not_installed' ? '未开启' : t(`products.status.${product.status}`) }}
+                    </Badge>
+                    <Button
+                      v-if="product.status === 'not_installed'"
+                      size="sm"
+                      :disabled="builtinAction === product.slug"
+                      @click.stop="handleBuiltinAction(product)"
+                    >
+                      <LoaderCircle v-if="builtinAction === product.slug" class="size-4 animate-spin" />
+                      <PackagePlus v-else class="size-4" />
+                      开启
+                    </Button>
+                  </div>
                 </TableCell>
               </TableRow>
               <TableRow v-if="!products.length">
@@ -322,5 +367,60 @@ onMounted(loadAll)
         </CardContent>
       </Card>
     </section>
+
+    <Dialog v-model:open="createDialogOpen">
+      <DialogContent class="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{{ t('products.create.title') }}</DialogTitle>
+          <DialogDescription>{{ t('products.create.descriptionPlaceholder') }}</DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-4 md:grid-cols-2">
+          <div class="grid gap-2">
+            <Label>{{ t('products.fields.name') }}</Label>
+            <Input v-model="productForm.name" :placeholder="t('products.create.namePlaceholder')" />
+          </div>
+          <div class="grid gap-2">
+            <Label>{{ t('products.fields.slug') }}</Label>
+            <Input v-model="productForm.slug" placeholder="soloppt" />
+          </div>
+          <div class="grid gap-2">
+            <Label>{{ t('products.fields.type') }}</Label>
+            <select v-model="productForm.type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+              <option v-for="type in productTypes" :key="type" :value="type">{{ t(`products.types.${type}`) }}</option>
+            </select>
+          </div>
+          <div class="grid gap-2">
+            <Label>{{ t('products.fields.databaseService') }}</Label>
+            <select v-model="productForm.database_service_id" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+              <option value="">{{ t('products.create.selectDatabaseService') }}</option>
+              <option v-for="service in activeDatabaseServices" :key="service.id" :value="service.id">
+                {{ service.name }} / {{ service.service_type }}
+              </option>
+            </select>
+          </div>
+          <div class="grid gap-2 md:col-span-2">
+            <Label>{{ t('products.fields.description') }}</Label>
+            <Textarea v-model="productForm.description" :placeholder="t('products.create.descriptionPlaceholder')" />
+          </div>
+          <div class="space-y-2 md:col-span-2">
+            <Label>{{ t('products.fields.capabilities') }}</Label>
+            <div class="grid grid-cols-2 gap-2 md:grid-cols-4">
+              <label v-for="key in capabilityKeys" :key="key" class="flex items-center gap-2 rounded border border-slate-200 px-2 py-1.5 text-xs">
+                <input v-model="productForm.enabled_capabilities[key]" type="checkbox" class="size-3.5" />
+                <span>{{ t(`products.capabilities.${key}`) }}</span>
+              </label>
+            </div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" @click="createDialogOpen = false">{{ t('common.cancel') }}</Button>
+          <Button :disabled="saving || !activeDatabaseServices.length" @click="handleCreateProduct">
+            <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+            <PackagePlus v-else class="size-4" />
+            {{ t('products.create.submit') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>

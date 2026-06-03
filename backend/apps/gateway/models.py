@@ -2,11 +2,11 @@ import uuid
 from decimal import Decimal
 
 from django.db import models
+
 from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
 from apps.products.models import ModelPricing
 from apps.users.models import User
 from apps.wallet.models import Transaction
-
 
 # Domain models live in apps.users/apps.wallet/apps.products/apps.billing.
 # Imports above keep old gateway.models import paths working during transition.
@@ -321,6 +321,16 @@ class VirtualModelCandidate(models.Model):
 
 
 class ApiKey(models.Model):
+    KEY_TYPE_CHOICES = [
+        ("external_user", "External user key"),
+        ("internal_product_user", "Internal product user key"),
+        ("admin", "Admin / testing key"),
+    ]
+    VISIBILITY_CHOICES = [
+        ("user_visible", "User visible"),
+        ("internal", "Internal"),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
     provider = models.ForeignKey(
         Provider, on_delete=models.SET_NULL, null=True, blank=True, related_name="api_keys", verbose_name="提供商"
@@ -367,12 +377,36 @@ class ApiKey(models.Model):
         blank=True,
         related_name="api_keys",
     )
+    key_type = models.CharField(max_length=32, choices=KEY_TYPE_CHOICES, default="external_user")
+    visibility = models.CharField(max_length=32, choices=VISIBILITY_CHOICES, default="user_visible")
+    scopes = models.JSONField(default=list, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "api_keys"
         ordering = ["-created_at"]
         verbose_name = "API 密钥"
         verbose_name_plural = "API 密钥"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product_user", "key_type"],
+                condition=models.Q(is_active=True, key_type="internal_product_user", product_user_id__isnull=False),
+                name="uniq_active_internal_key_product_user",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(key_type="internal_product_user")
+                    | (
+                        models.Q(visibility="internal")
+                        & models.Q(user_id__isnull=False)
+                        & models.Q(account_id__isnull=False)
+                        & models.Q(workspace_product_id__isnull=False)
+                        & models.Q(product_user_id__isnull=False)
+                    )
+                ),
+                name="internal_key_context_valid",
+            ),
+        ]
 
     def __str__(self):
         return self.name or self.key_prefix
@@ -468,6 +502,17 @@ class RequestLog(models.Model):
     )
     owner_workspace_id_snapshot = models.UUIDField(null=True, blank=True)
     product_definition_id_snapshot = models.UUIDField(null=True, blank=True)
+    source = models.CharField(max_length=32, blank=True, default="")
+    task_id = models.CharField(max_length=100, blank=True, default="")
+    run_id = models.CharField(max_length=100, blank=True, default="")
+    agent_id = models.CharField(max_length=100, blank=True, default="")
+    conversation_id = models.CharField(max_length=100, blank=True, default="")
+    trace_id = models.CharField(max_length=100, blank=True, default="")
+    step_id = models.CharField(max_length=100, blank=True, default="")
+    model_selection_source = models.CharField(max_length=32, blank=True, default="")
+    model_purpose = models.CharField(max_length=64, blank=True, default="")
+    fallback_used = models.BooleanField(default=False)
+    fallback_reason = models.CharField(max_length=100, blank=True, default="")
 
     class Meta:
         db_table = "request_logs"
@@ -478,6 +523,11 @@ class RequestLog(models.Model):
             models.Index(fields=["api_key_id", "created_at"], name="rl_api_key_created_idx"),
             models.Index(fields=["user", "created_at"], name="rl_user_created_idx"),
             models.Index(fields=["created_at"], name="rl_created_at_idx"),
+            models.Index(fields=["workspace_product", "created_at"], name="rl_product_created_idx"),
+            models.Index(fields=["product_user", "created_at"], name="rl_product_user_created_idx"),
+            models.Index(fields=["task_id"], name="rl_task_id_idx"),
+            models.Index(fields=["run_id"], name="rl_run_id_idx"),
+            models.Index(fields=["trace_id"], name="rl_trace_id_idx"),
         ]
 
     def __str__(self):
@@ -573,6 +623,7 @@ class DeploymentIntegration(models.Model):
     PROVIDER_CHOICES = [
         ("cloudflare", "Cloudflare"),
         ("tencent", "Tencent Cloud"),
+        ("aliyun", "Alibaba Cloud"),
         ("ssh", "SSH"),
     ]
     STATUS_CHOICES = [
@@ -580,10 +631,22 @@ class DeploymentIntegration(models.Model):
         ("healthy", "Healthy"),
         ("error", "Error"),
     ]
+    ENVIRONMENT_CHOICES = [
+        ("shared", "Shared"),
+        ("dev", "Development"),
+        ("staging", "Staging"),
+        ("production", "Production"),
+    ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
     provider = models.CharField(max_length=30, choices=PROVIDER_CHOICES, verbose_name="Provider")
     name = models.CharField(max_length=200, blank=True, default="", verbose_name="Name")
+    environment = models.CharField(
+        max_length=32,
+        choices=ENVIRONMENT_CHOICES,
+        default="shared",
+        verbose_name="Default environment",
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="unknown", verbose_name="Status")
     public_config = models.JSONField(default=dict, blank=True, verbose_name="Public config")
     secret_config = models.JSONField(default=dict, blank=True, verbose_name="Secret config")
@@ -797,7 +860,9 @@ class GatewaySettings(models.Model):
     backup_cloudflare_integration_id = models.UUIDField(null=True, blank=True, verbose_name="Cloudflare integration ID")
     backup_server_integration_id = models.UUIDField(null=True, blank=True, verbose_name="Server integration ID")
     backup_server_directory = models.CharField(max_length=500, blank=True, default="", verbose_name="Server backup dir")
-    backup_server_last_upload_path = models.CharField(max_length=700, blank=True, default="", verbose_name="Last server path")
+    backup_server_last_upload_path = models.CharField(
+        max_length=700, blank=True, default="", verbose_name="Last server path"
+    )
     backup_server_last_upload_at = models.DateTimeField(null=True, blank=True, verbose_name="Last server upload at")
     backup_server_last_error = models.TextField(blank=True, default="", verbose_name="Last server upload error")
 

@@ -67,6 +67,11 @@ from ._billing import (
 from ._dispatch import (
     GATEWAY,
     _dispatch,
+    _full_api_key,
+    _gateway_request_context,
+    _max_credits_per_call_error,
+    _product_model_policy_error,
+    _with_gateway_metadata,
     _normalize_client_model,
     _stream_error_chunk,
     _stream_with_failover,

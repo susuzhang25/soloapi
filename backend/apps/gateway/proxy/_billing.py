@@ -1,51 +1,27 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
-import random
-import sys
-import time
 import uuid
-from collections.abc import AsyncGenerator
-from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import UTC
 from decimal import Decimal
 
-# Python 3.10 兼容性
-UTC = timezone.utc
-
-import httpx
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db.models import Sum
-from django.http import JsonResponse, StreamingHttpResponse
+from django.http import JsonResponse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET
-
-from gateway.adapters.anthropic_adapter import AnthropicAdapter
-from gateway.adapters.openai_adapter import OpenAIAdapter
-from apps.billing.calculators import CostService
-from apps.wallet.cache import AccountStateService
-from gateway.models import ApiKey, Provider, ProviderKey, ProviderModelHealth, RequestLog
-from gateway.services.auth_state import AuthStateService
-from gateway.services.error_utils import (
-    classify_upstream_error,
-    extract_usage_tokens,
-)
-from gateway.services.gateway_config import GatewayConfigService
-from gateway.services.health import HealthService
-from gateway.services.http_client import get_async_client
-from gateway.services.key_pool import KeyPool
-from gateway.services.model_mapping import ModelMappingService
+from gateway.models import ApiKey, Provider, RequestLog
 from gateway.services.product_context import GatewayContextService
-from gateway.services.provider_state import ProviderStateManager
 from gateway.services.quota import has_usable_request_quota
 from gateway.services.quota_state import QuotaStateService
 
+from apps.billing.calculators import CostService
+from apps.wallet.cache import AccountStateService
+
 GATEWAY = settings.GATEWAY_SETTINGS
 logger = logging.getLogger(__name__)
+
 
 def _write_dead_letter(payload: dict) -> None:
     import json
@@ -66,6 +42,7 @@ def _write_dead_letter(payload: dict) -> None:
             f.write(json.dumps(entry, default=str, ensure_ascii=False) + "\n")
     except Exception:
         pass
+
 
 def _valid_uuid(value) -> str:
     if value in (None, ""):
@@ -225,7 +202,7 @@ def _reserve_credits_for_request(
 ) -> tuple[Decimal | None, JsonResponse | None]:
     """Reserve credits for a request. Returns (reserved_amount, error_response)."""
     from apps.wallet.ledger import CreditAccountLedgerService, CreditLedgerService
-    
+
     user = getattr(api_key, "user", None) if api_key else None
     if user is None:
         return None, None
@@ -243,12 +220,12 @@ def _reserve_credits_for_request(
     input_tokens = _estimate_input_tokens(body)
     costs = CostService.calculate(model, input_tokens=input_tokens)
     estimated_credits = costs.get("charged_credits", Decimal("0"))
-    
+
     # Add 20% buffer for output tokens
     reserve_amount = estimated_credits * Decimal("1.2")
     if reserve_amount <= 0:
         return None, None
-    
+
     try:
         if _use_credit_account_primary():
             credit_account = GatewayContextService.ensure_credit_account(api_key)
@@ -297,6 +274,17 @@ async def _record_and_bill(
     app_type: str,
     user_agent: str = "",
     trace_id: str = "",
+    source: str = "",
+    task_id: str = "",
+    run_id: str = "",
+    agent_id: str = "",
+    conversation_id: str = "",
+    context_trace_id: str = "",
+    step_id: str = "",
+    model_selection_source: str = "",
+    model_purpose: str = "",
+    fallback_used: bool = False,
+    fallback_reason: str = "",
     input_tokens: int,
     output_tokens: int,
     cache_read_tokens: int = 0,
@@ -351,6 +339,17 @@ async def _record_and_bill(
         app_type=app_type,
         user_agent=user_agent,
         trace_id=trace_id,
+        source=source,
+        task_id=task_id,
+        run_id=run_id,
+        agent_id=agent_id,
+        conversation_id=conversation_id,
+        context_trace_id=context_trace_id,
+        step_id=step_id,
+        model_selection_source=model_selection_source,
+        model_purpose=model_purpose,
+        fallback_used=fallback_used,
+        fallback_reason=fallback_reason,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         cache_read_tokens=cache_read_tokens,

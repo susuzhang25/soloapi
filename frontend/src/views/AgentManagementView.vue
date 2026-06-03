@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useStorage } from '@vueuse/core'
-import { Bot, CheckCircle2, Download, Play, RefreshCw, Save, Server, Settings2, Terminal, X } from 'lucide-vue-next'
+import { Bot, CheckCircle2, Play, RefreshCw, Save, Server, Settings2, X } from 'lucide-vue-next'
 
 import {
   activateAgentModelProfile,
@@ -10,8 +10,6 @@ import {
   createAgentMessage,
   createAgentSession,
   detectDeploymentAgents,
-  detectLocalAgents,
-  installLocalAgent,
   listAgentModelProfiles,
   listAgentRuntimes,
   listAgentSessions,
@@ -69,7 +67,7 @@ function mergeRuntimeRows(current: AgentRuntime[], incoming: AgentRuntime[]) {
 
 async function loadRuntimes() {
   const runtimeRows = await listAgentRuntimes(config.value)
-  runtimes.value = runtimeRows
+  runtimes.value = runtimeRows.filter((item) => item.host_type === 'ssh')
 }
 
 async function loadSupportingData() {
@@ -103,20 +101,6 @@ async function loadAll() {
   }
 }
 
-async function runDetectLocal() {
-  actionLoading.value = 'local'
-  error.value = ''
-  try {
-    const detected = await detectLocalAgents(config.value)
-    runtimes.value = mergeRuntimeRows(runtimes.value, detected)
-    void loadSupportingData()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '检测失败'
-  } finally {
-    actionLoading.value = ''
-  }
-}
-
 async function runDetectSsh() {
   if (!selectedSshId.value) return
   actionLoading.value = 'ssh'
@@ -140,19 +124,6 @@ async function runCheck(runtime: AgentRuntime) {
     runtimes.value = runtimes.value.map((item) => item.id === updated.id ? updated : item)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '检查失败'
-  } finally {
-    actionLoading.value = ''
-  }
-}
-
-async function runInstallLocal(runtime: AgentRuntime) {
-  actionLoading.value = `install-${runtime.id}`
-  error.value = ''
-  try {
-    const updated = await installLocalAgent(config.value, runtime.cli_name)
-    runtimes.value = runtimes.value.map((item) => item.id === updated.id ? updated : item)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '安装失败'
   } finally {
     actionLoading.value = ''
   }
@@ -286,10 +257,6 @@ onMounted(loadAll)
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-base font-semibold text-slate-900">Runtime 列表</h2>
         <div class="flex flex-wrap items-center gap-2">
-          <button class="inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60" :disabled="actionLoading === 'local'" @click="runDetectLocal">
-            <Terminal class="size-4" />
-            检测本机
-          </button>
           <select v-model="selectedSshId" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700">
             <option value="">选择 SSH 服务器</option>
             <option v-for="item in sshIntegrations" :key="item.id" :value="item.id">{{ item.name }}</option>
@@ -324,7 +291,7 @@ onMounted(loadAll)
                 <div class="font-medium text-slate-900">{{ runtime.display_name || runtime.cli_name }}</div>
                 <div class="text-xs text-slate-500">{{ runtime.executable_path || '-' }}</div>
               </td>
-              <td class="px-4 py-3 text-slate-600">{{ runtime.host_type === 'local' ? 'SoloAPI 本机' : runtime.deployment_integration_name }}</td>
+              <td class="px-4 py-3 text-slate-600">{{ runtime.deployment_integration_name || '-' }}</td>
               <td class="px-4 py-3">
                 <span :class="['inline-flex rounded-full border px-2 py-0.5 text-xs font-medium', statusClass[runtime.status]]">{{ runtime.status }}</span>
                 <div v-if="runtime.last_error" class="mt-1 max-w-[220px] truncate text-xs text-slate-400">{{ runtime.last_error }}</div>
@@ -342,9 +309,6 @@ onMounted(loadAll)
                 <div class="flex justify-end gap-2">
                   <button class="inline-flex size-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50" :disabled="actionLoading === runtime.id" title="重新检测" @click="runCheck(runtime)">
                     <RefreshCw class="size-4" />
-                  </button>
-                  <button v-if="runtime.host_type === 'local' && runtime.status === 'not_installed'" class="inline-flex size-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-60" :disabled="actionLoading === `install-${runtime.id}`" title="安装 CLI" @click="runInstallLocal(runtime)">
-                    <Download class="size-4" />
                   </button>
                   <button v-if="profileReadyCliNames.has(runtime.cli_name)" class="inline-flex h-8 items-center rounded-md border border-slate-200 px-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60" :disabled="actionLoading === `soloapi-${runtime.id}`" title="配置 SoloAPI 模型" @click="runConfigureSoloAPI(runtime)">
                     SoloAPI

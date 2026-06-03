@@ -65,12 +65,13 @@ const backups = ref<DatabaseBackup[]>([])
 const serviceForm = ref({
   name: 'PostgreSQL Docker',
   service_type: 'postgresql',
-  source_type: 'local_docker',
+  source_type: 'ssh_docker',
   provisioning_mode: 'isolated_container',
   integration_id: '',
-  host: '127.0.0.1',
+  host: '',
   port: '5432',
   docker_config: '{\n  "image": "postgres:16",\n  "host_port": "5432"\n}',
+  connection_config: '{\n  "connection_string": ""\n}',
   is_default: true,
 })
 
@@ -91,6 +92,7 @@ const cloudflareIntegrations = computed(() => integrations.value.filter((item) =
 const sshIntegrations = computed(() => integrations.value.filter((item) => item.provider === 'ssh'))
 const activeServices = computed(() => services.value.filter((item) => item.status !== 'disabled'))
 const isCloudflareService = computed(() => serviceForm.value.service_type === 'cloudflare_d1')
+const isExternalService = computed(() => serviceForm.value.source_type === 'external')
 const selectedSshIntegration = computed(() => sshIntegrations.value.find((item) => item.id === serviceForm.value.integration_id) || null)
 
 function integrationConfigString(integration: DeploymentIntegration | null, key: string): string {
@@ -111,10 +113,8 @@ function currentDockerConfig(): Record<string, unknown> {
 }
 
 function applyPostgresEndpointDefaults() {
-  if (isCloudflareService.value) return
-  if (serviceForm.value.source_type === 'local_docker') {
-    serviceForm.value.host = '127.0.0.1'
-  } else if (serviceForm.value.source_type === 'ssh_docker') {
+  if (isCloudflareService.value || isExternalService.value) return
+  if (serviceForm.value.source_type === 'ssh_docker') {
     serviceForm.value.host = integrationConfigString(selectedSshIntegration.value, 'host')
   }
   serviceForm.value.port = serviceForm.value.port || '5432'
@@ -136,7 +136,7 @@ function applyCloudflareDefaults() {
 
 function applyPostgresDefaults() {
   serviceForm.value.service_type = 'postgresql'
-  if (serviceForm.value.source_type === 'cloudflare') serviceForm.value.source_type = 'local_docker'
+  if (serviceForm.value.source_type === 'cloudflare') serviceForm.value.source_type = 'ssh_docker'
   if (serviceForm.value.provisioning_mode === 'cloudflare_d1') {
     serviceForm.value.provisioning_mode = 'isolated_container'
   }
@@ -224,6 +224,11 @@ watch(() => serviceForm.value.service_type, (value) => {
 watch(() => serviceForm.value.source_type, (value) => {
   if (value === 'cloudflare') {
     applyCloudflareDefaults()
+  } else if (value === 'external') {
+    serviceForm.value.service_type = 'postgresql'
+    serviceForm.value.provisioning_mode = 'placeholder'
+    serviceForm.value.integration_id = ''
+    serviceForm.value.docker_config = ''
   } else if (serviceForm.value.service_type === 'cloudflare_d1') {
     applyPostgresDefaults()
   } else {
@@ -252,8 +257,14 @@ async function handleCreateService() {
   feedback.value = null
   try {
     const cloudflareService = serviceForm.value.service_type === 'cloudflare_d1'
-    const dockerConfig = cloudflareService ? {} : parseJsonObject(serviceForm.value.docker_config)
-    if (!cloudflareService) {
+    const externalService = serviceForm.value.source_type === 'external'
+    if (!cloudflareService && !externalService && !serviceForm.value.integration_id) {
+      setFeedback('error', '请选择 SSH 连接器；如需使用本机，请先在运维部署里添加本机 SSH')
+      return
+    }
+    const dockerConfig = cloudflareService || externalService ? {} : parseJsonObject(serviceForm.value.docker_config)
+    const connectionConfig = externalService ? parseJsonObject(serviceForm.value.connection_config) : {}
+    if (!cloudflareService && !externalService) {
       dockerConfig.image = dockerConfig.image || 'postgres:16'
       if (serviceForm.value.port) dockerConfig.host_port = String(serviceForm.value.port)
     }
@@ -261,11 +272,12 @@ async function handleCreateService() {
       name: serviceForm.value.name,
       service_type: serviceForm.value.service_type,
       source_type: cloudflareService ? 'cloudflare' : serviceForm.value.source_type,
-      provisioning_mode: cloudflareService ? 'cloudflare_d1' : serviceForm.value.provisioning_mode,
-      integration_id: serviceForm.value.integration_id || null,
+      provisioning_mode: cloudflareService ? 'cloudflare_d1' : externalService ? 'placeholder' : serviceForm.value.provisioning_mode,
+      integration_id: externalService ? null : serviceForm.value.integration_id || null,
       host: cloudflareService ? '' : serviceForm.value.host,
       port: cloudflareService || !serviceForm.value.port ? null : Number(serviceForm.value.port),
       docker_config: dockerConfig,
+      connection_config: connectionConfig,
       is_default: serviceForm.value.is_default,
     })
     setFeedback('success', '数据库服务已创建并完成检测')
@@ -400,16 +412,17 @@ onMounted(loadAll)
             <div class="space-y-1.5">
               <Label>来源</Label>
               <select v-model="serviceForm.source_type" :disabled="isCloudflareService" class="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50 disabled:text-slate-500">
-                <option v-if="!isCloudflareService" value="local_docker">本机 Docker</option>
-                <option v-if="!isCloudflareService" value="ssh_docker">SSH Docker</option>
+                <option v-if="!isCloudflareService" value="ssh_docker">SSH Docker PostgreSQL</option>
+                <option v-if="!isCloudflareService" value="external">外部连接</option>
                 <option value="cloudflare">Cloudflare</option>
               </select>
             </div>
             <div class="space-y-1.5">
               <Label>创建模式</Label>
-              <select v-model="serviceForm.provisioning_mode" :disabled="isCloudflareService" class="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50 disabled:text-slate-500">
-                <option v-if="!isCloudflareService" value="isolated_container">每产品独立容器</option>
-                <option v-if="!isCloudflareService" value="shared_container_database">共享容器建库</option>
+              <select v-model="serviceForm.provisioning_mode" :disabled="isCloudflareService || isExternalService" class="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50 disabled:text-slate-500">
+                <option v-if="!isCloudflareService && !isExternalService" value="isolated_container">每产品独立容器</option>
+                <option v-if="!isCloudflareService && !isExternalService" value="shared_container_database">共享容器建库</option>
+                <option v-if="isExternalService" value="placeholder">只记录连接</option>
                 <option value="cloudflare_d1">Cloudflare D1</option>
               </select>
             </div>
@@ -438,9 +451,14 @@ onMounted(loadAll)
               <Input v-model="serviceForm.port" placeholder="可选" />
             </div>
           </div>
-          <div v-if="!isCloudflareService" class="space-y-1.5">
+          <div v-if="!isCloudflareService && !isExternalService" class="space-y-1.5">
             <Label>Docker 配置 JSON</Label>
             <Textarea v-model="serviceForm.docker_config" class="min-h-28 font-mono text-xs" />
+          </div>
+          <div v-if="isExternalService" class="space-y-1.5">
+            <Label>连接配置 JSON</Label>
+            <Textarea v-model="serviceForm.connection_config" class="min-h-28 font-mono text-xs" placeholder="{&quot;connection_string&quot;:&quot;postgres://...&quot;}" />
+            <p class="text-xs text-slate-500">外部连接只记录 masked 预览，不创建、不删除远端数据库。</p>
           </div>
           <label class="flex items-center gap-2 text-sm">
             <input v-model="serviceForm.is_default" type="checkbox" />

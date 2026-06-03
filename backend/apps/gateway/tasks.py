@@ -49,6 +49,17 @@ def process_record_and_bill(
     app_type: str,
     user_agent: str = "",
     trace_id: str = "",
+    source: str = "",
+    task_id: str = "",
+    run_id: str = "",
+    agent_id: str = "",
+    conversation_id: str = "",
+    context_trace_id: str = "",
+    step_id: str = "",
+    model_selection_source: str = "",
+    model_purpose: str = "",
+    fallback_used: bool = False,
+    fallback_reason: str = "",
     input_tokens: int,
     output_tokens: int,
     cache_read_tokens: int = 0,
@@ -114,6 +125,20 @@ def process_record_and_bill(
         if RequestLog.objects.filter(request_id=request_id).exists():
             return
 
+        billing_metadata = {
+            "model": model,
+            "api_key_id": str(api_key.pk) if api_key else "",
+            "key_type": getattr(api_key, "key_type", "") if api_key else "",
+            "workspace_product_id": str(api_key.workspace_product_id)
+            if api_key and api_key.workspace_product_id
+            else "",
+            "product_user_id": str(api_key.product_user_id) if api_key and api_key.product_user_id else "",
+            "task_id": task_id,
+            "run_id": run_id,
+            "step_id": step_id,
+            "requested_model": requested_model or model,
+            "resolved_model": resolved_model or model,
+        }
         charge = _settle_usage_charge(
             api_key=api_key,
             model=model,
@@ -122,6 +147,7 @@ def process_record_and_bill(
             request_quota_supported=request_quota_supported,
             status_code=status_code,
             has_measured_usage=has_measured_usage,
+            billing_metadata=billing_metadata,
         )
         revenue_amount_usd = CostService.calculate_revenue_usd_from_credits(
             model,
@@ -152,6 +178,17 @@ def process_record_and_bill(
             resolved_model=resolved_model or model,
             routing_mode=routing_mode,
             routing_metadata=routing_metadata or {},
+            source=source,
+            task_id=task_id,
+            run_id=run_id,
+            agent_id=agent_id,
+            conversation_id=conversation_id,
+            trace_id=context_trace_id,
+            step_id=step_id,
+            model_selection_source=model_selection_source,
+            model_purpose=model_purpose,
+            fallback_used=fallback_used,
+            fallback_reason=fallback_reason,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
@@ -203,6 +240,17 @@ def record_and_bill(
     app_type: str,
     user_agent: str = "",
     trace_id: str = "",
+    source: str = "",
+    task_id: str = "",
+    run_id: str = "",
+    agent_id: str = "",
+    conversation_id: str = "",
+    context_trace_id: str = "",
+    step_id: str = "",
+    model_selection_source: str = "",
+    model_purpose: str = "",
+    fallback_used: bool = False,
+    fallback_reason: str = "",
     input_tokens: int,
     output_tokens: int,
     cache_read_tokens: int = 0,
@@ -234,6 +282,17 @@ def record_and_bill(
         app_type=app_type,
         user_agent=user_agent,
         trace_id=trace_id,
+        source=source,
+        task_id=task_id,
+        run_id=run_id,
+        agent_id=agent_id,
+        conversation_id=conversation_id,
+        context_trace_id=context_trace_id,
+        step_id=step_id,
+        model_selection_source=model_selection_source,
+        model_purpose=model_purpose,
+        fallback_used=fallback_used,
+        fallback_reason=fallback_reason,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         cache_read_tokens=cache_read_tokens,
@@ -339,6 +398,7 @@ def _settle_usage_charge(
     request_quota_supported: bool,
     status_code: int,
     has_measured_usage: bool,
+    billing_metadata: dict | None = None,
 ) -> dict:
     empty = {
         "charge_mode": "free",
@@ -353,7 +413,6 @@ def _settle_usage_charge(
     if not api_key or not account:
         return empty
 
-    user = api_key.user
     if not (200 <= status_code < 400):
         before, after = _cancel_credit_reservation(api_key, request_id, model)
         balance = after if after is not None else _current_credit_balance(api_key)
@@ -386,7 +445,13 @@ def _settle_usage_charge(
     if charged_credits <= 0:
         return empty
 
-    before, after, deduct_status = _deduct_credits(api_key, charged_credits, request_id, model)
+    before, after, deduct_status = _deduct_credits(
+        api_key,
+        charged_credits,
+        request_id,
+        model,
+        billing_metadata=billing_metadata,
+    )
     if deduct_status == "insufficient_balance":
         return {
             "charge_mode": "insufficient_balance",
@@ -419,7 +484,12 @@ def _settle_usage_charge(
 
 
 def _deduct_credits(
-    api_key: ApiKey, credits: Decimal, request_id: str, model: str
+    api_key: ApiKey,
+    credits: Decimal,
+    request_id: str,
+    model: str,
+    *,
+    billing_metadata: dict | None = None,
 ) -> tuple[Decimal | None, Decimal | None, str]:
     """Finalize credit reservation from the primary credit ledger."""
     import logging
@@ -429,6 +499,7 @@ def _deduct_credits(
     account = api_key.account or api_key.user
     if not account:
         return None, None, False
+    metadata = billing_metadata or {"model": model, "api_key_id": str(api_key.pk)}
 
     try:
         if _use_credit_account_primary():
@@ -446,7 +517,7 @@ def _deduct_credits(
                     actual_amount=credits,
                     source_type="request_log",
                     source_id=request_id,
-                    metadata={"model": model, "api_key_id": str(api_key.pk)},
+                    metadata=metadata,
                 )
             else:
                 change = CreditAccountLedgerService.apply_credit_change(
@@ -456,7 +527,7 @@ def _deduct_credits(
                     source_type="request_log",
                     source_id=request_id,
                     idempotency_key=f"gateway_charge:{request_id}",
-                    metadata={"model": model, "api_key_id": str(api_key.pk)},
+                    metadata=metadata,
                 )
             if api_key.user:
                 from apps.wallet.models import Transaction
@@ -591,29 +662,31 @@ def sync_openrouter_pricing():
 def reconcile_ledgers_daily() -> dict:
     """每日对账任务：检查双账本一致性"""
     from datetime import timedelta
+
     from apps.billing.reconciliation import LedgerReconciliationService
-    
+
     # 对账最近7天的数据
     end_date = timezone.now()
     start_date = end_date - timedelta(days=7)
-    
+
     results = LedgerReconciliationService.reconcile_all_users(
         start_date=start_date,
         end_date=end_date,
     )
-    
+
     # 如果发现不一致，发送告警
     if results["inconsistent_users"] > 0:
         import logging
+
         logger = logging.getLogger(__name__)
         logger.error(
             f"Daily reconciliation found {results['inconsistent_users']} inconsistent users",
             extra=results,
         )
-        
+
         # TODO: 发送告警邮件或通知
         # send_alert("ledger_inconsistency", results)
-    
+
     return results
 
 
@@ -621,7 +694,7 @@ def reconcile_ledgers_daily() -> dict:
 def reconcile_user_ledger(user_id: str) -> dict:
     """对账单个用户的账本"""
     from apps.billing.reconciliation import LedgerReconciliationService
-    
+
     return LedgerReconciliationService.reconcile_user_balance(user_id)
 
 
@@ -629,5 +702,5 @@ def reconcile_user_ledger(user_id: str) -> dict:
 def fix_ledger_inconsistency(user_id: str, dry_run: bool = True) -> dict:
     """修复用户的账本不一致问题"""
     from apps.billing.reconciliation import LedgerReconciliationService
-    
+
     return LedgerReconciliationService.fix_inconsistency(user_id, dry_run=dry_run)

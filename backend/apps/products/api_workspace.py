@@ -7,24 +7,48 @@ from django.db import transaction as db_transaction
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from gateway.api.deps import _require_auth, _ts, _user_log_to_dict
-from gateway.models import ApiKey, DeploymentIntegration, RequestLog
+from gateway.api.deps import _append_soloapi_provider_refs, _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
+from gateway.models import ApiKey, DeploymentIntegration, ModelMapping, RequestLog, VirtualModel
 from ninja import Body, Router
 from ninja.errors import HttpError
 
-from apps.billing.api_common import recharge_order_to_dict
-from apps.billing.models import CreditRechargeOrder
+from apps.billing.api_common import credit_package_to_dict, recharge_order_to_dict, validate_credit_package_payload
+from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.schemas import CreditPackageIn
+from apps.payment.models import PaymentSettings
+from apps.payment.services import PaymentService
 from apps.products.capabilities import CAPABILITY_KEYS, validate_capabilities
-from apps.products.models import ProductDefinition, ProductDeploymentBinding, ProductUser, WorkspaceProduct
+from apps.products.models import (
+    ModelPricing,
+    ProductDefinition,
+    ProductDeploymentBinding,
+    ProductUser,
+    WorkspaceProduct,
+)
 from apps.products.schemas import (
     ApiKeyCreateIn,
     CapabilityUpdateIn,
+    ProductBillingPatchIn,
     ProductCapabilitiesPatchIn,
     ProductCreateIn,
     ProductDeploymentBindingIn,
     ProductDeploymentBindingPatchIn,
+    ProductModelsPatchIn,
     ProductPatchIn,
+    ProductPaymentPatchIn,
+    ProductUserAddIn,
+    ProductUserPatchIn,
 )
+from apps.products.services import (
+    TOKENROUTER_SLUG,
+    ProductInstallationService,
+    product_billing_config,
+    product_enabled_model_ids,
+    product_model_config,
+    product_payment_config,
+    set_product_capability_config,
+)
+from apps.users.models import User
 from apps.wallet.models import CreditAccount
 from apps.workspaces.models import Workspace
 from apps.workspaces.permissions import (
@@ -59,6 +83,9 @@ def _workspace_product_to_dict(workspace_product: WorkspaceProduct) -> dict:
         "install_source": workspace_product.install_source,
         "installed_at": _ts(workspace_product.installed_at),
         "updated_at": _ts(workspace_product.updated_at),
+        "builtin": bool(definition.is_official),
+        "installed": True,
+        "workspace_product_id": str(workspace_product.id),
     }
 
 
@@ -83,6 +110,22 @@ def _usage_summary(workspace_product: WorkspaceProduct) -> dict:
         workspace_product=workspace_product,
         created_at__gte=timezone.now() - timedelta(hours=24),
     )
+    aggregates = logs.aggregate(
+        requests=Count("id"),
+        success=Count("id", filter=Q(status_code__gte=200, status_code__lt=400)),
+        errors=Count("id", filter=Q(status_code__gte=400)),
+        input_tokens=Sum("input_tokens"),
+        output_tokens=Sum("output_tokens"),
+        total_cost_usd=Sum("total_cost_usd"),
+        revenue_amount_usd=Sum("revenue_amount_usd"),
+        gross_profit_usd=Sum("gross_profit_usd"),
+        charged_credits=Sum("charged_credits"),
+    )
+    return {key: str(value) if isinstance(value, Decimal) else value or 0 for key, value in aggregates.items()}
+
+
+def _usage_summary_since(workspace_product: WorkspaceProduct, since) -> dict:
+    logs = RequestLog.objects.filter(workspace_product=workspace_product, created_at__gte=since)
     aggregates = logs.aggregate(
         requests=Count("id"),
         success=Count("id", filter=Q(status_code__gte=200, status_code__lt=400)),
@@ -182,12 +225,217 @@ def _product_list_item(workspace_product: WorkspaceProduct) -> dict:
     return item
 
 
+def _builtin_product_to_dict(workspace: Workspace, definition: ProductDefinition) -> dict:
+    workspace_product = (
+        WorkspaceProduct.objects.select_related("workspace", "product_definition")
+        .filter(workspace=workspace, product_definition=definition)
+        .first()
+    )
+    result = {
+        "slug": definition.slug,
+        "name": definition.name,
+        "description": definition.description,
+        "type": definition.type,
+        "is_official": definition.is_official,
+        "installed": bool(workspace_product),
+        "workspace_product_id": str(workspace_product.id) if workspace_product else None,
+        "status": workspace_product.status if workspace_product else "not_installed",
+        "default_capabilities": definition.default_capabilities or {},
+    }
+    if workspace_product:
+        result["workspace_product"] = _product_list_item(workspace_product)
+    return result
+
+
+def _payment_inheritance_summary() -> dict:
+    settings = PaymentSettings.load_with_gateway_fallback()
+    providers = []
+    if settings.mbd_enabled:
+        providers.append("mbd")
+    if settings.lemonsqueezy_enabled:
+        providers.append("lemonsqueezy")
+    if settings.stripe_enabled:
+        providers.append("stripe")
+    if settings.alipay_enabled:
+        providers.append("alipay")
+    if settings.wechat_pay_enabled:
+        providers.append("wechat_pay")
+    return {
+        "inherited": True,
+        "enabled_providers": providers,
+        "email_login_enabled": settings.email_login_enabled,
+        "email_registration_enabled": settings.email_registration_enabled,
+        "email_code_login_enabled": settings.email_code_login_enabled,
+    }
+
+
+def _model_inheritance_summary() -> dict:
+    from gateway.models import Provider, VirtualModel
+
+    return {
+        "inherited": True,
+        "provider_count": Provider.objects.count(),
+        "enabled_provider_count": Provider.objects.filter(is_enabled=True).count(),
+        "model_pricing_count": ModelPricing.objects.count(),
+        "active_model_count": ModelPricing.objects.filter(is_active=True).count(),
+        "virtual_model_count": VirtualModel.objects.count(),
+        "active_virtual_model_count": VirtualModel.objects.filter(is_active=True).count(),
+    }
+
+
+def _package_inheritance_summary() -> dict:
+    return {
+        "inherited": True,
+        "package_count": CreditPackage.objects.count(),
+        "active_package_count": CreditPackage.objects.filter(is_active=True).count(),
+    }
+
+
+def _builtin_placeholder_to_dict(workspace: Workspace, definition: ProductDefinition) -> dict:
+    return {
+        "id": f"builtin:{definition.slug}",
+        "workspace_id": str(workspace.id),
+        "product_definition_id": str(definition.id),
+        "slug": definition.slug,
+        "name": definition.name,
+        "definition_name": definition.name,
+        "description": definition.description,
+        "type": definition.type,
+        "status": "not_installed",
+        "definition_status": definition.status,
+        "visibility": definition.visibility,
+        "enabled_capabilities": definition.default_capabilities or {},
+        "capability_settings": {},
+        "settings": definition.default_settings or {},
+        "install_source": "builtin",
+        "installed_at": None,
+        "updated_at": _ts(definition.updated_at),
+        "builtin": True,
+        "installed": False,
+        "workspace_product_id": None,
+        "database": None,
+        "database_status": "missing",
+        "deployment_binding_count": 0,
+        "usage_24h": {
+            "requests": 0,
+            "success": 0,
+            "errors": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_cost_usd": "0",
+            "revenue_amount_usd": "0",
+            "gross_profit_usd": "0",
+            "charged_credits": "0",
+        },
+    }
+
+
+def _available_platform_payment_methods() -> list[str]:
+    return PaymentService.available_methods()
+
+
+def _platform_payment_provider_records() -> list[dict]:
+    settings = PaymentSettings.load_with_gateway_fallback()
+    available_methods = set(_available_platform_payment_methods())
+    records = [
+        {
+            "key": "wx",
+            "label": "微信支付",
+            "source": "MBD Pay / 微信支付",
+            "system_enabled": bool(settings.mbd_enabled or settings.wechat_pay_enabled),
+            "available": "wx" in available_methods,
+        },
+        {
+            "key": "alipay",
+            "label": "支付宝",
+            "source": "MBD Pay / 支付宝",
+            "system_enabled": bool(settings.mbd_enabled or settings.alipay_enabled),
+            "available": "alipay" in available_methods,
+        },
+        {
+            "key": "lemonsqueezy",
+            "label": "LemonSqueezy",
+            "source": "LemonSqueezy",
+            "system_enabled": bool(settings.lemonsqueezy_enabled),
+            "available": "lemonsqueezy" in available_methods,
+        },
+        {
+            "key": "stripe",
+            "label": "Stripe",
+            "source": "Stripe",
+            "system_enabled": bool(settings.stripe_enabled),
+            "available": "stripe" in available_methods,
+        },
+    ]
+    return [record for record in records if record["system_enabled"]]
+
+
+def _platform_payment_provider_keys() -> list[str]:
+    return [record["key"] for record in _platform_payment_provider_records()]
+
+
+def _effective_product_payment_methods(workspace_product: WorkspaceProduct) -> list[str]:
+    platform_methods = _platform_payment_provider_keys()
+    platform_method_set = set(platform_methods)
+    config = product_payment_config(workspace_product)
+    if not config["inherit_platform_payment"] or config["enabled_payment_providers"]:
+        methods = set(config["enabled_payment_providers"]) & platform_method_set
+    else:
+        methods = set(platform_methods)
+    methods.difference_update(config["disabled_payment_providers"])
+    return [method for method in platform_methods if method in methods]
+
+
+def _package_to_product_dict(package: CreditPackage, workspace_product: WorkspaceProduct) -> dict:
+    data = credit_package_to_dict(package)
+    data["source"] = "product" if package.workspace_product_id else "platform"
+    data["inherited"] = not bool(package.workspace_product_id)
+    if not package.workspace_product_id:
+        config = product_billing_config(workspace_product)
+        data["product_enabled"] = (
+            config["inherit_platform_packages"] and str(package.pk) not in config["disabled_platform_package_ids"]
+        )
+        if config["enabled_platform_package_ids"]:
+            data["product_enabled"] = (
+                data["product_enabled"] and str(package.pk) in config["enabled_platform_package_ids"]
+            )
+    else:
+        data["product_enabled"] = package.is_active
+    return data
+
+
+def _product_user_to_dict(product_user: ProductUser, balance_map: dict[str, Decimal]) -> dict:
+    account = product_user.account
+    balance = balance_map.get(str(product_user.id), Decimal("0"))
+    return {
+        "id": str(product_user.id),
+        "account_id": str(product_user.account_id),
+        "username": account.username,
+        "email": account.email,
+        "display_name": product_user.display_name or account.display_name or account.username,
+        "account_status": account.status,
+        "account_role": account.role,
+        "status": product_user.status,
+        "source": product_user.source,
+        "balance": str(balance),
+        "api_key_count": getattr(product_user, "api_key_count", 0) or 0,
+        "order_count": getattr(product_user, "order_count", 0) or 0,
+        "requests_30d": getattr(product_user, "requests_30d", 0) or 0,
+        "charged_credits_30d": str(getattr(product_user, "charged_credits_30d", None) or Decimal("0")),
+        "joined_at": _ts(product_user.joined_at),
+        "last_used_at": _ts(product_user.last_used_at),
+        "updated_at": _ts(product_user.updated_at),
+    }
+
+
 def _api_key_to_dict(key: ApiKey) -> dict:
     return {
         "id": str(key.id),
         "name": key.name or None,
         "key_prefix": key.key_prefix or None,
         "key_value": key.key_value or None,
+        "key_type": getattr(key, "key_type", "external_user"),
+        "visibility": getattr(key, "visibility", "user_visible"),
         "is_active": key.is_active,
         "daily_limit_usd": str(key.daily_limit_usd) if key.daily_limit_usd else None,
         "workspace_product_id": str(key.workspace_product_id) if key.workspace_product_id else None,
@@ -291,12 +539,51 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
     return result
 
 
+@router.get("/workspaces/{workspace_id}/builtin-products")
+@_require_auth
+def list_builtin_products(request, workspace_id: str):
+    workspace = _workspace_or_404(workspace_id)
+    if not _can_view_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace permission required")
+    tokenrouter = ProductInstallationService.ensure_tokenrouter_definition(owner_account=request.api_user)
+    return [_builtin_product_to_dict(workspace, tokenrouter)]
+
+
+@router.post("/workspaces/{workspace_id}/builtin-products/tokenrouter/enable")
+@_require_auth
+def enable_tokenrouter_product(request, workspace_id: str):
+    workspace = _workspace_or_404(workspace_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    definition = ProductInstallationService.ensure_tokenrouter_definition(owner_account=request.api_user)
+    workspace_product = ProductInstallationService.ensure_workspace_product(
+        workspace=workspace,
+        product_definition=definition,
+        installed_by_account=request.api_user,
+        install_source="workspace_admin",
+    )
+    if workspace_product.status != "active":
+        workspace_product.status = "active"
+        workspace_product.save(update_fields=["status", "updated_at"])
+    product_user = ProductInstallationService.ensure_product_user(
+        workspace_product=workspace_product,
+        account=request.api_user,
+        source="admin_grant",
+    )
+    if product_user.status != "active":
+        product_user.status = "active"
+        product_user.save(update_fields=["status", "updated_at"])
+    ProductInstallationService.ensure_credit_account(product_user=product_user)
+    return _builtin_product_to_dict(workspace, definition)
+
+
 @router.get("/workspaces/{workspace_id}/products")
 @_require_auth
 def list_workspace_products(request, workspace_id: str, status: str | None = None, product_type: str | None = None):
     workspace = _workspace_or_404(workspace_id)
     if not _can_view_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace permission required")
+    ProductInstallationService.ensure_tokenrouter_definition(owner_account=request.api_user)
     products = (
         WorkspaceProduct.objects.select_related("workspace", "product_definition")
         .prefetch_related("databases", "deployment_bindings")
@@ -308,7 +595,12 @@ def list_workspace_products(request, workspace_id: str, status: str | None = Non
         products = products.filter(status=status)
     if product_type:
         products = products.filter(product_definition__type=product_type)
-    return [_product_list_item(product) for product in products]
+    items = [_product_list_item(product) for product in products]
+    if not status and (not product_type or product_type == "router"):
+        tokenrouter = ProductDefinition.objects.filter(slug=TOKENROUTER_SLUG, is_official=True).first()
+        if tokenrouter and not any(item["slug"] == TOKENROUTER_SLUG for item in items):
+            items.insert(0, _builtin_placeholder_to_dict(workspace, tokenrouter))
+    return items
 
 
 @router.get("/workspaces/{workspace_id}/products/{workspace_product_id}")
@@ -325,6 +617,442 @@ def get_workspace_product(request, workspace_id: str, workspace_product_id: str)
     result = _product_list_item(workspace_product)
     result["resources"] = _product_resource_summary(workspace_product)
     return result
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/console")
+@_require_auth
+def get_workspace_product_console(request, workspace_id: str, workspace_product_id: str):
+    workspace = _workspace_or_404(workspace_id)
+    workspace_product = get_object_or_404(
+        WorkspaceProduct.objects.select_related("workspace", "product_definition"),
+        pk=workspace_product_id,
+        workspace=workspace,
+    )
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+
+    now = timezone.now()
+    since_24h = now - timedelta(hours=24)
+    since_7d = now - timedelta(days=7)
+    since_30d = now - timedelta(days=30)
+    logs_30d = RequestLog.objects.filter(workspace_product=workspace_product, created_at__gte=since_30d)
+    top_models = list(
+        logs_30d.values("model")
+        .annotate(
+            requests=Count("id"),
+            charged_credits=Sum("charged_credits"),
+            revenue_amount_usd=Sum("revenue_amount_usd"),
+            total_cost_usd=Sum("total_cost_usd"),
+        )
+        .order_by("-requests")[:8]
+    )
+    for item in top_models:
+        item["model"] = item["model"] or "unknown"
+        for key in ["charged_credits", "revenue_amount_usd", "total_cost_usd"]:
+            item[key] = str(item[key] or Decimal("0"))
+
+    users = workspace_product.product_users.aggregate(
+        total=Count("id"),
+        active=Count("id", filter=Q(status="active")),
+        disabled=Count("id", filter=Q(status="disabled")),
+        suspended=Count("id", filter=Q(status="suspended")),
+    )
+    api_keys = ApiKey.objects.filter(workspace_product=workspace_product).aggregate(
+        total=Count("id"),
+        active=Count("id", filter=Q(is_active=True)),
+    )
+    orders = CreditRechargeOrder.objects.filter(workspace_product=workspace_product).aggregate(
+        total=Count("id"),
+        paid=Count("id", filter=Q(status__in=["paid", "granted"])),
+    )
+
+    return {
+        "workspace_product": _product_list_item(workspace_product),
+        "is_tokenrouter": workspace_product.product_definition.slug == TOKENROUTER_SLUG,
+        "usage": {
+            "last_24h": _usage_summary_since(workspace_product, since_24h),
+            "last_7d": _usage_summary_since(workspace_product, since_7d),
+            "last_30d": _usage_summary_since(workspace_product, since_30d),
+            "top_models_30d": top_models,
+        },
+        "users": {key: value or 0 for key, value in users.items()},
+        "api_keys": {key: value or 0 for key, value in api_keys.items()},
+        "orders": {key: value or 0 for key, value in orders.items()},
+        "models": _model_inheritance_summary(),
+        "payment": _payment_inheritance_summary(),
+        "packages": _package_inheritance_summary(),
+        "resources": _product_resource_summary(workspace_product),
+    }
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/users")
+@_require_auth
+def list_workspace_product_users(
+    request, workspace_id: str, workspace_product_id: str, limit: int = 100, offset: int = 0
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+    since_30d = timezone.now() - timedelta(days=30)
+    product_users = list(
+        ProductUser.objects.select_related("account")
+        .filter(workspace_product=workspace_product)
+        .annotate(
+            api_key_count=Count("api_keys", distinct=True),
+            order_count=Count("recharge_orders", distinct=True),
+            requests_30d=Count(
+                "request_logs",
+                filter=Q(request_logs__created_at__gte=since_30d),
+                distinct=True,
+            ),
+            charged_credits_30d=Sum(
+                "request_logs__charged_credits",
+                filter=Q(request_logs__created_at__gte=since_30d),
+            ),
+        )
+        .order_by("-joined_at")[offset : offset + limit]
+    )
+    balances = (
+        CreditAccount.objects.filter(product_user__in=product_users, status="active")
+        .values("product_user_id")
+        .annotate(balance=Sum("balance"))
+    )
+    balance_map = {str(item["product_user_id"]): item["balance"] or Decimal("0") for item in balances}
+    return [_product_user_to_dict(product_user, balance_map) for product_user in product_users]
+
+
+@router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/users/{product_user_id}")
+@_require_auth
+def update_workspace_product_user(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    product_user_id: str,
+    payload: ProductUserPatchIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    product_user = get_object_or_404(
+        ProductUser.objects.select_related("account"),
+        pk=product_user_id,
+        workspace_product=workspace_product,
+    )
+    status = payload.status.strip()
+    if status not in {choice[0] for choice in ProductUser.STATUS_CHOICES}:
+        raise HttpError(400, "Invalid product user status")
+    product_user.status = status
+    product_user.save(update_fields=["status", "updated_at"])
+    balance_map = {
+        str(product_user.id): CreditAccount.objects.filter(product_user=product_user, status="active").aggregate(
+            balance=Sum("balance")
+        )["balance"]
+        or Decimal("0")
+    }
+    return _product_user_to_dict(product_user, balance_map)
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/user-candidates")
+@_require_auth
+def list_workspace_product_user_candidates(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    q: str = "",
+    limit: int = 100,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    limit = max(1, min(limit, 500))
+    existing_account_ids = ProductUser.objects.filter(workspace_product=workspace_product).values_list(
+        "account_id",
+        flat=True,
+    )
+    users = User.objects.exclude(pk__in=existing_account_ids).order_by("username")
+    if q:
+        users = users.filter(Q(username__icontains=q) | Q(email__icontains=q) | Q(display_name__icontains=q))
+    return [
+        {
+            "id": str(user.id),
+            "username": user.username,
+            "email": user.email,
+            "display_name": user.display_name,
+            "role": user.role,
+            "status": user.status,
+        }
+        for user in users[:limit]
+    ]
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/users")
+@_require_auth
+def add_workspace_product_user(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductUserAddIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    account = get_object_or_404(User, pk=payload.account_id)
+    product_user = ProductInstallationService.ensure_product_user(
+        workspace_product=workspace_product,
+        account=account,
+        source="admin_grant",
+    )
+    if product_user.status != "active":
+        product_user.status = "active"
+        product_user.save(update_fields=["status", "updated_at"])
+    credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
+    return _product_user_to_dict(product_user, {str(product_user.id): credit_account.balance})
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/models")
+@_require_auth
+def list_workspace_product_models(request, workspace_id: str, workspace_product_id: str):
+    _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    config = product_model_config(workspace_product)
+    enabled_model_ids = product_enabled_model_ids(workspace_product)
+    pricing = list(ModelPricing.objects.filter(is_active=True).order_by("model_id"))
+    mappings = ModelMapping.objects.select_related("provider").filter(is_active=True)
+    provider_map: dict[str, list[dict]] = {}
+    for mapping in mappings:
+        provider_map.setdefault(mapping.platform_model, []).append(
+            {"id": str(mapping.provider.id), "name": mapping.provider.name}
+        )
+    virtual_model_ids = set(
+        VirtualModel.objects.filter(
+            model_id__in=[mp.model_id for mp in pricing],
+            is_active=True,
+            expose_to_users=True,
+        ).values_list("model_id", flat=True)
+    )
+    if config["include_virtual_models"]:
+        _append_soloapi_provider_refs(provider_map, virtual_model_ids)
+    models = []
+    for mp in pricing:
+        item = _pricing_to_dict(mp, provider_map.get(mp.model_id))
+        model_key = mp.model_id.lower()
+        item["product_enabled"] = model_key in enabled_model_ids
+        item["explicitly_enabled"] = model_key in config["enabled_model_ids"]
+        item["explicitly_disabled"] = model_key in config["disabled_model_ids"]
+        item["is_virtual"] = mp.model_id in virtual_model_ids
+        models.append(item)
+    return {
+        "config": config,
+        "models": models,
+    }
+
+
+@router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/models")
+@_require_auth
+def update_workspace_product_models(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductModelsPatchIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    model_access_mode = payload.model_access_mode.strip().lower()
+    if model_access_mode not in {"inherit", "explicit"}:
+        model_access_mode = "inherit"
+    config = {
+        "model_access_mode": model_access_mode,
+        "inherit_platform_models": payload.inherit_platform_models,
+        "include_virtual_models": payload.include_virtual_models,
+        "enabled_model_ids": sorted(
+            {model_id.strip().lower() for model_id in payload.enabled_model_ids if model_id.strip()}
+        ),
+        "disabled_model_ids": sorted(
+            {model_id.strip().lower() for model_id in payload.disabled_model_ids if model_id.strip()}
+        ),
+        "default_model_id": payload.default_model_id.strip().lower() or "auto",
+        "user_selectable_model_ids": sorted(
+            {model_id.strip().lower() for model_id in payload.user_selectable_model_ids if model_id.strip()}
+        ),
+        "step_defaults": {
+            str(key).strip(): str(value).strip().lower()
+            for key, value in payload.step_defaults.items()
+            if str(key).strip() and str(value).strip()
+        },
+        "user_selection_scope": payload.user_selection_scope.strip() or "final_answer_only",
+        "user_selection_strictness": payload.user_selection_strictness.strip() or "strict",
+        "allow_fallback": payload.allow_fallback,
+        "fallback_model_id": payload.fallback_model_id.strip().lower(),
+        "max_credits_per_call": payload.max_credits_per_call,
+    }
+    set_product_capability_config(workspace_product, "ai_gateway", config)
+    workspace_product.refresh_from_db()
+    return list_workspace_product_models.__wrapped__(request, workspace_id, workspace_product_id)
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/payment")
+@_require_auth
+def get_workspace_product_payment(request, workspace_id: str, workspace_product_id: str):
+    _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    records = _platform_payment_provider_records()
+    enabled_providers = _effective_product_payment_methods(workspace_product)
+    return {
+        "config": product_payment_config(workspace_product),
+        "available_platform_providers": [record["key"] for record in records],
+        "platform_payment_providers": [
+            {**record, "product_enabled": record["key"] in enabled_providers} for record in records
+        ],
+        "enabled_providers": enabled_providers,
+    }
+
+
+@router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/payment")
+@_require_auth
+def update_workspace_product_payment(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductPaymentPatchIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    platform_methods = set(_platform_payment_provider_keys())
+    config = {
+        "inherit_platform_payment": payload.inherit_platform_payment,
+        "enabled_payment_providers": sorted(
+            {provider.strip() for provider in payload.enabled_payment_providers if provider.strip()} & platform_methods
+        ),
+        "disabled_payment_providers": sorted(
+            {provider.strip() for provider in payload.disabled_payment_providers if provider.strip()} & platform_methods
+        ),
+    }
+    set_product_capability_config(workspace_product, "payment", config)
+    workspace_product.refresh_from_db()
+    return get_workspace_product_payment.__wrapped__(request, workspace_id, workspace_product_id)
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/packages")
+@_require_auth
+def list_workspace_product_packages(request, workspace_id: str, workspace_product_id: str):
+    _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_view_usage(request.api_user, workspace_product):
+        raise HttpError(403, "Workspace product permission required")
+    config = product_billing_config(workspace_product)
+    packages = list(
+        CreditPackage.objects.filter(workspace_product=workspace_product).order_by(
+            "sort_order",
+            "price_amount",
+            "created_at",
+        )
+    )
+    platform_packages = []
+    if config["inherit_platform_packages"]:
+        platform_queryset = CreditPackage.objects.filter(workspace_product__isnull=True).order_by(
+            "sort_order",
+            "price_amount",
+            "created_at",
+        )
+        platform_packages = list(platform_queryset)
+    return {
+        "config": config,
+        "packages": [_package_to_product_dict(package, workspace_product) for package in platform_packages + packages],
+    }
+
+
+@router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/packages/settings")
+@_require_auth
+def update_workspace_product_package_settings(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductBillingPatchIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    config = {
+        "inherit_platform_packages": payload.inherit_platform_packages,
+        "enabled_platform_package_ids": sorted(
+            {package_id.strip() for package_id in payload.enabled_platform_package_ids if package_id.strip()}
+        ),
+        "disabled_platform_package_ids": sorted(
+            {package_id.strip() for package_id in payload.disabled_platform_package_ids if package_id.strip()}
+        ),
+    }
+    set_product_capability_config(workspace_product, "billing", config)
+    workspace_product.refresh_from_db()
+    return list_workspace_product_packages.__wrapped__(request, workspace_id, workspace_product_id)
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/packages")
+@_require_auth
+def create_workspace_product_package(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: CreditPackageIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    try:
+        values = validate_credit_package_payload(payload)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    package = CreditPackage.objects.create(
+        workspace_product=workspace_product,
+        name=payload.name,
+        description=payload.description,
+        package_type=values["package_type"],
+        price_amount=values["price_amount"],
+        price_currency=payload.price_currency,
+        credit_amount=values["credit_amount"],
+        request_count=payload.request_count,
+        model_scope=values["model_scope"],
+        valid_days=payload.valid_days,
+        is_active=payload.is_active,
+        sort_order=payload.sort_order,
+    )
+    return _package_to_product_dict(package, workspace_product)
+
+
+@router.put("/workspaces/{workspace_id}/products/{workspace_product_id}/packages/{package_id}")
+@_require_auth
+def update_workspace_product_package(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    package_id: str,
+    payload: CreditPackageIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not can_manage_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    package = get_object_or_404(CreditPackage, pk=package_id, workspace_product=workspace_product)
+    try:
+        values = validate_credit_package_payload(payload)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    package.name = payload.name
+    package.description = payload.description
+    package.package_type = values["package_type"]
+    package.price_amount = values["price_amount"]
+    package.price_currency = payload.price_currency
+    package.credit_amount = values["credit_amount"]
+    package.request_count = payload.request_count
+    package.model_scope = values["model_scope"]
+    package.valid_days = payload.valid_days
+    package.is_active = payload.is_active
+    package.sort_order = payload.sort_order
+    package.save()
+    return _package_to_product_dict(package, workspace_product)
 
 
 @router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}")
@@ -387,7 +1115,7 @@ def update_workspace_product(
     if product_fields:
         product_fields.append("updated_at")
         workspace_product.save(update_fields=sorted(set(product_fields)))
-    return get_workspace_product(request, workspace_id, workspace_product_id)
+    return get_workspace_product.__wrapped__(request, workspace_id, workspace_product_id)
 
 
 @router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/capabilities")
@@ -415,7 +1143,7 @@ def update_workspace_product_capabilities(
     definition = workspace_product.product_definition
     definition.default_capabilities = capabilities
     definition.save(update_fields=["default_capabilities", "updated_at"])
-    return get_workspace_product(request, workspace_id, workspace_product_id)
+    return get_workspace_product.__wrapped__(request, workspace_id, workspace_product_id)
 
 
 @router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/resources")
@@ -614,14 +1342,18 @@ def update_workspace_product_capability(
         settings[capability_key] = payload.config
     workspace_product.capability_settings = settings
     workspace_product.save(update_fields=["enabled_capabilities", "capability_settings", "updated_at"])
-    return get_workspace_product_capabilities(request, workspace_product_id)
+    return get_workspace_product_capabilities.__wrapped__(request, workspace_product_id)
 
 
 @router.get("/me/workspace-products/{workspace_product_id}/api-keys")
 @_require_auth
 def list_my_workspace_product_api_keys(request, workspace_product_id: str):
     _active_product_user_or_403(request.api_user, workspace_product_id)
-    keys = ApiKey.objects.filter(account=request.api_user, workspace_product_id=workspace_product_id)
+    keys = ApiKey.objects.filter(
+        account=request.api_user,
+        workspace_product_id=workspace_product_id,
+        visibility="user_visible",
+    )
     return [_api_key_to_dict(key) for key in keys.order_by("-created_at")]
 
 
@@ -652,6 +1384,8 @@ def create_my_workspace_product_api_key(request, workspace_product_id: str, payl
         legacy_user=request.api_user,
         workspace_product=workspace_product,
         product_user=product_user,
+        key_type="external_user",
+        visibility="user_visible",
         daily_limit_usd=dl,
     )
     data = _api_key_to_dict(key)

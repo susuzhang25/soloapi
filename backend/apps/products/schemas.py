@@ -108,6 +108,42 @@ class ProductDeploymentBindingPatchIn(Schema):
     metadata: dict | None = None
 
 
+class ProductUserPatchIn(Schema):
+    status: str
+
+
+class ProductUserAddIn(Schema):
+    account_id: str
+
+
+class ProductModelsPatchIn(Schema):
+    model_access_mode: str = "inherit"
+    inherit_platform_models: bool = True
+    include_virtual_models: bool = True
+    enabled_model_ids: list[str] = []
+    disabled_model_ids: list[str] = []
+    default_model_id: str = "auto"
+    user_selectable_model_ids: list[str] = []
+    step_defaults: dict[str, str] = {}
+    user_selection_scope: str = "final_answer_only"
+    user_selection_strictness: str = "strict"
+    allow_fallback: bool = True
+    fallback_model_id: str = ""
+    max_credits_per_call: str | None = None
+
+
+class ProductPaymentPatchIn(Schema):
+    inherit_platform_payment: bool = True
+    enabled_payment_providers: list[str] = []
+    disabled_payment_providers: list[str] = []
+
+
+class ProductBillingPatchIn(Schema):
+    inherit_platform_packages: bool = True
+    enabled_platform_package_ids: list[str] = []
+    disabled_platform_package_ids: list[str] = []
+
+
 class CapabilityUpdateIn(Schema):
     enabled: bool
     config: dict = {}

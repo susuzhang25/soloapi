@@ -1,6 +1,21 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { AlertTriangle, ArrowLeft, CheckCircle2, Link2, LoaderCircle, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Cpu,
+  CreditCard,
+  KeyRound,
+  Link2,
+  LoaderCircle,
+  PackagePlus,
+  RefreshCw,
+  Save,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -8,6 +23,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -21,24 +44,45 @@ import {
 } from '@/components/ui/table'
 import { retryProductDatabase } from '@/lib/database-api'
 import { listDeploymentIntegrations, type DeploymentIntegration } from '@/lib/deployment-api'
+import { displayProviderName } from '@/lib/provider-display'
 import {
   createProductDeploymentBinding,
+  createProductPackage,
+  addProductUser,
   deleteProductDeploymentBinding,
+  getProductPayment,
   getProduct,
+  getProductConsole,
   getProductResources,
+  listProductModels,
+  listProductPackages,
+  listProductUserCandidates,
+  listProductUsers,
+  updateProductModels,
+  updateProductPayment,
+  updateProductPackageSettings,
   updateProduct,
   updateProductCapabilities,
+  updateProductUserStatus,
   type BindingStatus,
   type DeploymentComponentType,
   type DeploymentEnvironment,
+  type ProductConsoleSummary,
+  type ProductCreditPackagePayload,
+  type ProductModelRecord,
+  type ProductModelsResponse,
+  type ProductPackagesResponse,
+  type ProductPaymentResponse,
   type ProductResources,
   type ProductStatus,
   type ProductType,
+  type ProductUserCandidate,
+  type ProductUserRecord,
   type WorkspaceProduct,
 } from '@/lib/product-api'
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'settings' | 'resources' | 'capabilities'
+type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'resources' | 'settings' | 'capabilities'
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -52,10 +96,18 @@ const productId = computed(() => String(route.params.id || ''))
 const activeTab = ref<Tab>('overview')
 const product = ref<WorkspaceProduct | null>(null)
 const resources = ref<ProductResources | null>(null)
+const consoleSummary = ref<ProductConsoleSummary | null>(null)
+const productUsers = ref<ProductUserRecord[]>([])
+const productModels = ref<ProductModelsResponse | null>(null)
+const productPayment = ref<ProductPaymentResponse | null>(null)
+const productPackages = ref<ProductPackagesResponse | null>(null)
+const userCandidates = ref<ProductUserCandidate[]>([])
 const integrations = ref<DeploymentIntegration[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const actionId = ref('')
+const addUserDialogOpen = ref(false)
+const packageDialogOpen = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const settingsForm = ref({
@@ -67,6 +119,21 @@ const settingsForm = ref({
 })
 
 const capabilityForm = ref<Record<string, boolean>>({})
+const selectedCandidateAccountId = ref('')
+
+const packageForm = ref<ProductCreditPackagePayload>({
+  name: '',
+  description: '',
+  package_type: 'credit',
+  price_amount: '0',
+  price_currency: 'CNY',
+  credit_amount: '0',
+  request_count: 0,
+  model_scope: '*',
+  valid_days: null,
+  is_active: true,
+  sort_order: 0,
+})
 
 const bindingForm = ref({
   deployment_integration_id: '',
@@ -78,12 +145,19 @@ const bindingForm = ref({
   notes: '',
 })
 
-const tabs: Array<{ id: Tab; labelKey: string }> = [
-  { id: 'overview', labelKey: 'products.detail.tabs.overview' },
-  { id: 'settings', labelKey: 'products.detail.tabs.settings' },
-  { id: 'resources', labelKey: 'products.detail.tabs.resources' },
-  { id: 'capabilities', labelKey: 'products.detail.tabs.capabilities' },
-]
+const tabs = computed<Array<{ id: Tab; label: string; capability?: string }>>(() => {
+  const enabled = product.value?.enabled_capabilities || {}
+  const items: Array<{ id: Tab; label: string; capability?: string }> = [{ id: 'overview', label: '概览' }]
+  if (enabled.usage_metering) items.push({ id: 'analytics', label: '数据分析', capability: 'usage_metering' })
+  if (enabled.product_user_management) items.push({ id: 'users', label: '用户管理', capability: 'product_user_management' })
+  if (enabled.ai_gateway) items.push({ id: 'models', label: '模型管理', capability: 'ai_gateway' })
+  if (enabled.api_management) items.push({ id: 'api_keys', label: 'API Key', capability: 'api_management' })
+  if (enabled.billing) items.push({ id: 'packages', label: '套餐管理', capability: 'billing' })
+  if (enabled.payment) items.push({ id: 'payment', label: '支付设置', capability: 'payment' })
+  if (enabled.database) items.push({ id: 'resources', label: '资源绑定', capability: 'database' })
+  items.push({ id: 'settings', label: '基础设置' }, { id: 'capabilities', label: '能力配置' })
+  return items
+})
 const productTypes: ProductType[] = ['app', 'api', 'router', 'agent', 'workflow']
 const productStatuses: ProductStatus[] = ['draft', 'active', 'suspended', 'archived']
 const environments: DeploymentEnvironment[] = ['dev', 'staging', 'production']
@@ -99,6 +173,11 @@ const capabilityKeys = [
   'payment',
   'agent_task',
 ]
+
+const isBuiltinProduct = computed(() => {
+  const current = product.value
+  return Boolean(current?.builtin || current?.install_source === 'builtin' || current?.slug === 'tokenrouter')
+})
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
@@ -121,6 +200,65 @@ function formatMoney(value: unknown) {
   return Number.isFinite(num) ? `$${num.toFixed(4)}` : '$0.0000'
 }
 
+function formatCredits(value: unknown) {
+  const num = Number(value || 0)
+  return Number.isFinite(num) ? num.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'
+}
+
+function isQuestionPlaceholder(value: string | null | undefined) {
+  return /^[?\s,，、]+$/.test((value || '').trim())
+}
+
+function displayModelName(model: ProductModelRecord) {
+  return isQuestionPlaceholder(model.display_name) ? model.model_id : (model.display_name || model.model_id)
+}
+
+function inferProviderName(modelId: string) {
+  const key = modelId.toLowerCase()
+  if (key === 'auto' || key === 'random') return 'SoloAPI'
+  if (key.includes('deepseek')) return 'DeepSeek'
+  if (key.includes('kimi')) return 'Kimi'
+  if (key.includes('qwen')) return 'Qwen'
+  if (key.includes('glm')) return 'GLM'
+  if (key.includes('gpt') || key.includes('openai')) return 'OpenAI'
+  if (key.includes('claude')) return 'Anthropic'
+  if (key.includes('gemini')) return 'Google'
+  return ''
+}
+
+function displayModelProviders(model: ProductModelRecord) {
+  const fallback = inferProviderName(model.model_id)
+  const names = model.providers
+    .map((item) => displayProviderName(item.name, fallback))
+    .filter((name) => name && !isQuestionPlaceholder(name))
+  const uniqueNames = Array.from(new Set(names))
+  if (uniqueNames.length) return uniqueNames.join(', ')
+  return fallback || '-'
+}
+
+function paymentProvidersForDisplay() {
+  if (!productPayment.value) return []
+  if (productPayment.value.platform_payment_providers?.length) return productPayment.value.platform_payment_providers
+  return productPayment.value.available_platform_providers.map((provider) => ({
+    key: provider,
+    label: paymentProviderLabel(provider),
+    source: '平台支付',
+    system_enabled: true,
+    available: true,
+    product_enabled: productPayment.value?.enabled_providers.includes(provider) || false,
+  }))
+}
+
+function paymentProviderLabel(provider: string) {
+  const labels: Record<string, string> = {
+    wx: '微信支付',
+    alipay: '支付宝',
+    lemonsqueezy: 'LemonSqueezy',
+    stripe: 'Stripe',
+  }
+  return labels[provider] || provider
+}
+
 function syncForms() {
   if (!product.value) return
   settingsForm.value = {
@@ -141,13 +279,24 @@ async function loadAll() {
   loading.value = true
   feedback.value = null
   try {
-    const [productData, resourceData, integrationList] = await Promise.all([
-      getProduct(connection.value, workspaceId.value, productId.value),
+    const productData = await getProduct(connection.value, workspaceId.value, productId.value)
+    const enabled = productData.enabled_capabilities || {}
+    const [resourceData, integrationList, summaryData, usersData, modelsData, paymentData, packagesData] = await Promise.all([
       getProductResources(connection.value, workspaceId.value, productId.value),
       listDeploymentIntegrations(connection.value),
+      getProductConsole(connection.value, workspaceId.value, productId.value),
+      enabled.product_user_management ? listProductUsers(connection.value, workspaceId.value, productId.value) : Promise.resolve([]),
+      enabled.ai_gateway ? listProductModels(connection.value, workspaceId.value, productId.value) : Promise.resolve(null),
+      enabled.payment ? getProductPayment(connection.value, workspaceId.value, productId.value) : Promise.resolve(null),
+      enabled.billing ? listProductPackages(connection.value, workspaceId.value, productId.value) : Promise.resolve(null),
     ])
     product.value = productData
     resources.value = resourceData
+    consoleSummary.value = summaryData
+    productUsers.value = usersData
+    productModels.value = modelsData
+    productPayment.value = paymentData
+    productPackages.value = packagesData
     integrations.value = integrationList
     if (!bindingForm.value.deployment_integration_id && integrationList.length) {
       bindingForm.value.deployment_integration_id = integrationList[0].id
@@ -157,6 +306,166 @@ async function loadAll() {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     loading.value = false
+  }
+}
+
+async function toggleProductUser(user: ProductUserRecord) {
+  if (!product.value) return
+  actionId.value = user.id
+  feedback.value = null
+  try {
+    const nextStatus = user.status === 'active' ? 'disabled' : 'active'
+    const updated = await updateProductUserStatus(connection.value, workspaceId.value, product.value.id, user.id, nextStatus)
+    productUsers.value = productUsers.value.map((item) => item.id === updated.id ? updated : item)
+    consoleSummary.value = await getProductConsole(connection.value, workspaceId.value, product.value.id)
+    setFeedback('success', nextStatus === 'active' ? '产品用户已启用' : '产品用户已禁用')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
+  }
+}
+
+async function openAddUserDialog() {
+  if (!product.value) return
+  selectedCandidateAccountId.value = ''
+  userCandidates.value = await listProductUserCandidates(connection.value, workspaceId.value, product.value.id)
+  addUserDialogOpen.value = true
+}
+
+async function addSelectedProductUser() {
+  if (!product.value || !selectedCandidateAccountId.value) return
+  saving.value = true
+  feedback.value = null
+  try {
+    const created = await addProductUser(connection.value, workspaceId.value, product.value.id, selectedCandidateAccountId.value)
+    productUsers.value = [created, ...productUsers.value.filter((item) => item.id !== created.id)]
+    addUserDialogOpen.value = false
+    consoleSummary.value = await getProductConsole(connection.value, workspaceId.value, product.value.id)
+    setFeedback('success', '产品用户已添加')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggleProductModel(modelId: string, enabled: boolean) {
+  if (!product.value || !productModels.value) return
+  const config = { ...productModels.value.config }
+  const modelKey = modelId.toLowerCase()
+  const disabled = new Set(config.disabled_model_ids)
+  const explicitEnabled = new Set(config.enabled_model_ids)
+  if (enabled) {
+    disabled.delete(modelKey)
+    explicitEnabled.add(modelKey)
+  } else {
+    explicitEnabled.delete(modelKey)
+    disabled.add(modelKey)
+  }
+  saving.value = true
+  try {
+    productModels.value = await updateProductModels(connection.value, workspaceId.value, product.value.id, {
+      ...config,
+      enabled_model_ids: Array.from(explicitEnabled),
+      disabled_model_ids: Array.from(disabled),
+    })
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveModelInheritance(value: boolean) {
+  if (!product.value || !productModels.value) return
+  productModels.value = await updateProductModels(connection.value, workspaceId.value, product.value.id, {
+    ...productModels.value.config,
+    inherit_platform_models: value,
+  })
+}
+
+async function togglePaymentProvider(provider: string, enabled: boolean) {
+  if (!product.value || !productPayment.value) return
+  const config = { ...productPayment.value.config }
+  const enabledProviders = new Set(config.enabled_payment_providers)
+  const disabledProviders = new Set(config.disabled_payment_providers)
+  if (enabled) {
+    disabledProviders.delete(provider)
+    enabledProviders.add(provider)
+  } else {
+    enabledProviders.delete(provider)
+    disabledProviders.add(provider)
+  }
+  productPayment.value = await updateProductPayment(connection.value, workspaceId.value, product.value.id, {
+    ...config,
+    enabled_payment_providers: Array.from(enabledProviders),
+    disabled_payment_providers: Array.from(disabledProviders),
+  })
+}
+
+async function savePaymentInheritance(value: boolean) {
+  if (!product.value || !productPayment.value) return
+  productPayment.value = await updateProductPayment(connection.value, workspaceId.value, product.value.id, {
+    ...productPayment.value.config,
+    inherit_platform_payment: value,
+  })
+}
+
+async function togglePlatformPackage(packageId: string, enabled: boolean) {
+  if (!product.value || !productPackages.value) return
+  const config = { ...productPackages.value.config }
+  const disabled = new Set(config.disabled_platform_package_ids)
+  if (enabled) disabled.delete(packageId)
+  else disabled.add(packageId)
+  productPackages.value = await updateProductPackageSettings(connection.value, workspaceId.value, product.value.id, {
+    ...config,
+    disabled_platform_package_ids: Array.from(disabled),
+  })
+}
+
+async function savePackageInheritance(value: boolean) {
+  if (!product.value || !productPackages.value) return
+  productPackages.value = await updateProductPackageSettings(connection.value, workspaceId.value, product.value.id, {
+    ...productPackages.value.config,
+    inherit_platform_packages: value,
+  })
+}
+
+function openPackageDialog() {
+  packageForm.value = {
+    name: '',
+    description: '',
+    package_type: 'credit',
+    price_amount: '0',
+    price_currency: 'CNY',
+    credit_amount: '0',
+    request_count: 0,
+    model_scope: '*',
+    valid_days: null,
+    is_active: true,
+    sort_order: 0,
+  }
+  packageDialogOpen.value = true
+}
+
+function updatePackageValidDays(value: string) {
+  packageForm.value.valid_days = value === '' ? null : Number(value)
+}
+
+async function createPackageForProduct() {
+  if (!product.value) return
+  saving.value = true
+  feedback.value = null
+  try {
+    await createProductPackage(connection.value, workspaceId.value, product.value.id, packageForm.value)
+    productPackages.value = await listProductPackages(connection.value, workspaceId.value, product.value.id)
+    packageDialogOpen.value = false
+    setFeedback('success', '产品套餐已创建')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -289,7 +598,7 @@ onMounted(loadAll)
         )"
         @click="activeTab = tab.id"
       >
-        {{ t(tab.labelKey) }}
+        {{ tab.label }}
       </button>
     </div>
 
@@ -318,6 +627,290 @@ onMounted(loadAll)
         <CardContent class="px-4 py-3">
           <div class="text-xs text-slate-500">{{ t('products.fields.cost24h') }}</div>
           <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatMoney(product?.usage_24h?.total_cost_usd) }}</div>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-if="activeTab === 'analytics'" class="space-y-5">
+      <div class="grid gap-4 md:grid-cols-4">
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">30 天请求</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatNumber(consoleSummary?.usage.last_30d.requests) }}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">产品用户</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatNumber(consoleSummary?.users.active) }} / {{ formatNumber(consoleSummary?.users.total) }}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">API Key</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatNumber(consoleSummary?.api_keys.active) }} / {{ formatNumber(consoleSummary?.api_keys.total) }}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">30 天毛利</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatMoney(consoleSummary?.usage.last_30d.gross_profit_usd) }}</div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <Card>
+          <CardHeader><CardTitle class="text-base">热门模型</CardTitle></CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>模型</TableHead>
+                  <TableHead>请求</TableHead>
+                  <TableHead>收入</TableHead>
+                  <TableHead>成本</TableHead>
+                  <TableHead>积分</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="item in consoleSummary?.usage.top_models_30d || []" :key="item.model">
+                  <TableCell class="font-medium text-slate-900">{{ item.model }}</TableCell>
+                  <TableCell>{{ formatNumber(item.requests) }}</TableCell>
+                  <TableCell>{{ formatMoney(item.revenue_amount_usd) }}</TableCell>
+                  <TableCell>{{ formatMoney(item.total_cost_usd) }}</TableCell>
+                  <TableCell>{{ formatCredits(item.charged_credits) }}</TableCell>
+                </TableRow>
+                <TableRow v-if="!(consoleSummary?.usage.top_models_30d || []).length">
+                  <TableCell colspan="5" class="h-20 text-center text-slate-500">暂无模型调用数据</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <div class="space-y-4">
+          <Card>
+            <CardHeader><CardTitle class="text-base">模型管理</CardTitle></CardHeader>
+            <CardContent class="space-y-2 text-sm text-slate-600">
+              <div class="flex justify-between"><span>启用供应商</span><span class="font-medium text-slate-900">{{ consoleSummary?.models.enabled_provider_count || 0 }} / {{ consoleSummary?.models.provider_count || 0 }}</span></div>
+              <div class="flex justify-between"><span>启用模型</span><span class="font-medium text-slate-900">{{ consoleSummary?.models.active_model_count || 0 }} / {{ consoleSummary?.models.model_pricing_count || 0 }}</span></div>
+              <div class="flex justify-between"><span>虚拟模型</span><span class="font-medium text-slate-900">{{ consoleSummary?.models.active_virtual_model_count || 0 }} / {{ consoleSummary?.models.virtual_model_count || 0 }}</span></div>
+              <Button variant="outline" size="sm" class="mt-2 w-full" @click="router.push('/admin/model-gateway/providers')">进入平台模型配置</Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader><CardTitle class="text-base">支付和套餐</CardTitle></CardHeader>
+            <CardContent class="space-y-2 text-sm text-slate-600">
+              <div class="flex justify-between"><span>支付渠道</span><span class="font-medium text-slate-900">{{ consoleSummary?.payment.enabled_providers.length || 0 }}</span></div>
+              <div class="flex justify-between"><span>启用套餐</span><span class="font-medium text-slate-900">{{ consoleSummary?.packages.active_package_count || 0 }} / {{ consoleSummary?.packages.package_count || 0 }}</span></div>
+              <div class="flex justify-between"><span>订单</span><span class="font-medium text-slate-900">{{ consoleSummary?.orders.paid || 0 }} / {{ consoleSummary?.orders.total || 0 }}</span></div>
+              <Button variant="outline" size="sm" class="mt-2 w-full" @click="router.push('/admin/operations/packages')">进入套餐管理</Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+    </section>
+
+    <section v-if="activeTab === 'users'" class="space-y-5">
+      <Card>
+        <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle class="flex items-center gap-2 text-base"><Users class="size-4" />产品用户</CardTitle>
+          <Button size="sm" @click="openAddUserDialog">
+            <UserPlus class="size-4" />
+            添加产品用户
+          </Button>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>用户</TableHead>
+                <TableHead>余额</TableHead>
+                <TableHead>API Key</TableHead>
+                <TableHead>30 天请求</TableHead>
+                <TableHead>订单</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead class="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="user in productUsers" :key="user.id">
+                <TableCell>
+                  <div class="font-medium text-slate-900">{{ user.display_name || user.username }}</div>
+                  <div class="text-xs text-slate-500">{{ user.email || user.username }}</div>
+                </TableCell>
+                <TableCell>{{ formatCredits(user.balance) }}</TableCell>
+                <TableCell>{{ user.api_key_count }}</TableCell>
+                <TableCell>{{ formatNumber(user.requests_30d) }}</TableCell>
+                <TableCell>{{ user.order_count }}</TableCell>
+                <TableCell><Badge :variant="statusVariant(user.status)">{{ user.status }}</Badge></TableCell>
+                <TableCell class="text-right">
+                  <Button variant="ghost" size="sm" :disabled="actionId === user.id" @click="toggleProductUser(user)">
+                    <LoaderCircle v-if="actionId === user.id" class="size-4 animate-spin" />
+                    <span v-else>{{ user.status === 'active' ? '禁用' : '启用' }}</span>
+                  </Button>
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!productUsers.length">
+                <TableCell colspan="7" class="h-20 text-center text-slate-500">暂无产品用户</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-if="activeTab === 'models'" class="space-y-5">
+      <Card>
+        <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle class="flex items-center gap-2 text-base"><Cpu class="size-4" />模型管理</CardTitle>
+          <label class="flex items-center gap-2 text-sm text-slate-600">
+            <input :checked="productModels?.config.inherit_platform_models" type="checkbox" class="size-4" @change="saveModelInheritance(($event.target as HTMLInputElement).checked)" />
+            继承平台启用模型
+          </label>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>模型</TableHead>
+                <TableHead>提供商</TableHead>
+                <TableHead>上下文</TableHead>
+                <TableHead>能力</TableHead>
+                <TableHead class="text-right">产品启用</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="model in productModels?.models || []" :key="model.model_id">
+                <TableCell>
+                  <div class="font-medium text-slate-900">{{ displayModelName(model) }}</div>
+                  <div class="text-xs text-slate-500">{{ model.model_id }}</div>
+                </TableCell>
+                <TableCell>{{ displayModelProviders(model) }}</TableCell>
+                <TableCell>{{ model.context_length || '-' }}</TableCell>
+                <TableCell>
+                  <div class="flex flex-wrap gap-1">
+                    <Badge v-if="model.is_virtual" variant="secondary">virtual</Badge>
+                    <Badge v-if="model.supports_vision" variant="outline">vision</Badge>
+                    <Badge v-if="model.supports_function_calling" variant="outline">tools</Badge>
+                  </div>
+                </TableCell>
+                <TableCell class="text-right">
+                  <input :checked="model.product_enabled" type="checkbox" class="size-4" @change="toggleProductModel(model.model_id, ($event.target as HTMLInputElement).checked)" />
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!(productModels?.models || []).length">
+                <TableCell colspan="5" class="h-20 text-center text-slate-500">暂无可配置模型</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-if="activeTab === 'api_keys'" class="space-y-5">
+      <Card>
+        <CardHeader><CardTitle class="flex items-center gap-2 text-base"><KeyRound class="size-4" />API Key</CardTitle></CardHeader>
+        <CardContent class="text-sm text-slate-600">
+          API Key 归属于产品用户。当前产品共有 {{ consoleSummary?.api_keys.active || 0 }} 个启用 Key，{{ consoleSummary?.api_keys.total || 0 }} 个 Key。
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-if="activeTab === 'packages'" class="space-y-5">
+      <Card>
+        <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle class="flex items-center gap-2 text-base"><PackagePlus class="size-4" />套餐管理</CardTitle>
+          <div class="flex items-center gap-3">
+            <label class="flex items-center gap-2 text-sm text-slate-600">
+              <input :checked="productPackages?.config.inherit_platform_packages" type="checkbox" class="size-4" @change="savePackageInheritance(($event.target as HTMLInputElement).checked)" />
+              继承平台套餐
+            </label>
+            <Button size="sm" @click="openPackageDialog">
+              <PackagePlus class="size-4" />
+              新建产品套餐
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>套餐</TableHead>
+                <TableHead>来源</TableHead>
+                <TableHead>价格</TableHead>
+                <TableHead>权益</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead class="text-right">产品启用</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="pkg in productPackages?.packages || []" :key="pkg.id">
+                <TableCell>
+                  <div class="font-medium text-slate-900">{{ pkg.name }}</div>
+                  <div class="text-xs text-slate-500">{{ pkg.description }}</div>
+                </TableCell>
+                <TableCell>{{ pkg.source === 'platform' ? '平台继承' : '产品专属' }}</TableCell>
+                <TableCell>{{ pkg.price_amount }} {{ pkg.price_currency }}</TableCell>
+                <TableCell>{{ pkg.credit_amount }} 积分 / {{ pkg.request_count }} 次</TableCell>
+                <TableCell><Badge :variant="pkg.is_active ? 'default' : 'secondary'">{{ pkg.is_active ? '启用' : '停用' }}</Badge></TableCell>
+                <TableCell class="text-right">
+                  <input
+                    :checked="pkg.product_enabled"
+                    :disabled="pkg.source === 'product'"
+                    type="checkbox"
+                    class="size-4"
+                    @change="togglePlatformPackage(pkg.id, ($event.target as HTMLInputElement).checked)"
+                  />
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!(productPackages?.packages || []).length">
+                <TableCell colspan="6" class="h-20 text-center text-slate-500">暂无套餐</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-if="activeTab === 'payment'" class="space-y-5">
+      <Card>
+        <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle class="flex items-center gap-2 text-base"><CreditCard class="size-4" />支付设置</CardTitle>
+          <label class="flex items-center gap-2 text-sm text-slate-600">
+            <input :checked="productPayment?.config.inherit_platform_payment" type="checkbox" class="size-4" @change="savePaymentInheritance(($event.target as HTMLInputElement).checked)" />
+            继承平台支付渠道
+          </label>
+        </CardHeader>
+        <CardContent class="space-y-3">
+          <div
+            v-for="provider in paymentProvidersForDisplay()"
+            :key="provider.key"
+            class="flex flex-col gap-3 rounded border border-slate-200 px-3 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <div class="font-medium text-slate-900">{{ provider.label }}</div>
+              <div class="mt-1 text-xs text-slate-500">{{ provider.source }}</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <Badge :variant="provider.available ? 'default' : 'outline'">
+                {{ provider.available ? '可支付' : '配置未完整' }}
+              </Badge>
+              <label class="flex items-center gap-2 text-slate-600">
+                <span class="text-xs">产品启用</span>
+                <input
+                  :checked="provider.product_enabled"
+                  type="checkbox"
+                  class="size-4"
+                  @change="togglePaymentProvider(provider.key, ($event.target as HTMLInputElement).checked)"
+                />
+              </label>
+            </div>
+          </div>
+          <div v-if="!paymentProvidersForDisplay().length" class="text-sm text-slate-500">系统设置尚未启用支付渠道。</div>
         </CardContent>
       </Card>
     </section>
@@ -361,7 +954,41 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'resources'" class="grid gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
+    <section v-if="activeTab === 'resources' && isBuiltinProduct" class="max-w-4xl">
+      <Card>
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <CheckCircle2 class="size-4 text-emerald-600" />
+            内置资源
+          </CardTitle>
+        </CardHeader>
+        <CardContent class="space-y-4 text-sm text-slate-600">
+          <div class="flex items-center justify-between rounded border border-slate-200 px-4 py-3">
+            <div>
+              <div class="font-medium text-slate-900">SoloAPI 内置网关</div>
+              <div class="mt-1">TokenRouter 运行在 SoloAPI 平台内置网关中，不需要单独绑定部署环境。</div>
+            </div>
+            <Badge variant="default">已内置</Badge>
+          </div>
+          <div class="grid gap-3 md:grid-cols-3">
+            <div class="rounded border border-slate-200 px-3 py-2">
+              <div class="text-xs text-slate-500">模型能力</div>
+              <div class="mt-1 font-medium text-slate-900">继承平台模型网关</div>
+            </div>
+            <div class="rounded border border-slate-200 px-3 py-2">
+              <div class="text-xs text-slate-500">支付能力</div>
+              <div class="mt-1 font-medium text-slate-900">继承平台支付配置</div>
+            </div>
+            <div class="rounded border border-slate-200 px-3 py-2">
+              <div class="text-xs text-slate-500">套餐能力</div>
+              <div class="mt-1 font-medium text-slate-900">支持产品专属套餐</div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-else-if="activeTab === 'resources'" class="grid gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
       <div class="space-y-5">
         <Card>
           <CardHeader><CardTitle class="text-base">{{ t('products.resources.databaseTitle') }}</CardTitle></CardHeader>
@@ -488,5 +1115,90 @@ onMounted(loadAll)
         </CardContent>
       </Card>
     </section>
+
+    <Dialog v-model:open="addUserDialogOpen">
+      <DialogContent class="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>添加产品用户</DialogTitle>
+          <DialogDescription>从平台用户中选择一个账号加入当前产品。</DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-2">
+          <Label>平台用户</Label>
+          <select v-model="selectedCandidateAccountId" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+            <option value="">请选择用户</option>
+            <option v-for="candidate in userCandidates" :key="candidate.id" :value="candidate.id">
+              {{ candidate.display_name || candidate.username }} / {{ candidate.email || candidate.username }}
+            </option>
+          </select>
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" @click="addUserDialogOpen = false">取消</Button>
+          <Button :disabled="saving || !selectedCandidateAccountId" @click="addSelectedProductUser">
+            <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+            <UserPlus v-else class="size-4" />
+            添加
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog v-model:open="packageDialogOpen">
+      <DialogContent class="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>新建产品套餐</DialogTitle>
+          <DialogDescription>产品专属套餐只在当前产品下可购买。</DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-4 md:grid-cols-2">
+          <div class="grid gap-2">
+            <Label>套餐名称</Label>
+            <Input v-model="packageForm.name" />
+          </div>
+          <div class="grid gap-2">
+            <Label>套餐类型</Label>
+            <select v-model="packageForm.package_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+              <option value="credit">积分</option>
+              <option value="request_quota">请求次数</option>
+              <option value="mixed">混合</option>
+            </select>
+          </div>
+          <div class="grid gap-2">
+            <Label>价格</Label>
+            <Input v-model="packageForm.price_amount" />
+          </div>
+          <div class="grid gap-2">
+            <Label>币种</Label>
+            <Input v-model="packageForm.price_currency" />
+          </div>
+          <div class="grid gap-2">
+            <Label>积分数量</Label>
+            <Input v-model="packageForm.credit_amount" />
+          </div>
+          <div class="grid gap-2">
+            <Label>请求次数</Label>
+            <Input v-model.number="packageForm.request_count" type="number" />
+          </div>
+          <div class="grid gap-2">
+            <Label>模型范围</Label>
+            <Input v-model="packageForm.model_scope" />
+          </div>
+          <div class="grid gap-2">
+            <Label>有效天数</Label>
+            <Input :model-value="packageForm.valid_days ?? ''" type="number" @update:model-value="(value) => updatePackageValidDays(String(value))" />
+          </div>
+          <div class="grid gap-2 md:col-span-2">
+            <Label>描述</Label>
+            <Textarea v-model="packageForm.description" />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" @click="packageDialogOpen = false">取消</Button>
+          <Button :disabled="saving" @click="createPackageForProduct">
+            <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+            <PackagePlus v-else class="size-4" />
+            创建套餐
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>

@@ -16,6 +16,7 @@ from apps.agents.services.detection import (
 )
 from apps.agents.services.model_profiles import activate_profile, build_soloapi_profile
 from apps.products.models import WorkspaceProduct
+from apps.products.services import ProductInstallationService, product_default_model_for_purpose
 
 router = Router(tags=["Admin"])
 
@@ -79,6 +80,9 @@ class AgentSessionCreateIn(Schema):
     goal: str = ""
     status: str = "draft"
     workdir: str = ""
+    requested_model_id: str = ""
+    model_selection_source: str = ""
+    model_selection_scope: str = "final_answer_only"
 
 
 class AgentMessageCreateIn(Schema):
@@ -103,6 +107,9 @@ class AgentSessionOut(Schema):
     goal: str
     status: str
     workdir: str
+    requested_model_id: str
+    model_selection_source: str
+    model_selection_scope: str
     created_by_id: str | None = None
     created_at: int | None = None
     updated_at: int | None = None
@@ -188,6 +195,9 @@ def _session_to_dict(session: AgentSession, include_messages: bool = False) -> d
         "goal": session.goal,
         "status": session.status,
         "workdir": session.workdir,
+        "requested_model_id": session.requested_model_id,
+        "model_selection_source": session.model_selection_source,
+        "model_selection_scope": session.model_selection_scope,
         "created_by_id": str(session.created_by_id) if session.created_by_id else None,
         "created_at": _ts(session.created_at),
         "updated_at": _ts(session.updated_at),
@@ -330,6 +340,18 @@ def create_agent_session(request, workspace_product_id: str, payload: AgentSessi
         runtime = get_object_or_404(AgentRuntime, id=payload.runtime_id)
     if payload.status not in {choice[0] for choice in AgentSession.STATUS_CHOICES}:
         raise HttpError(400, "Invalid Agent session status")
+    requested_model = payload.requested_model_id.strip().lower()
+    model_selection_source = payload.model_selection_source.strip() or ("user" if requested_model else "")
+    if not requested_model:
+        requested_model, model_selection_source = product_default_model_for_purpose(
+            workspace_product,
+            purpose="final_answer",
+        )
+    ProductInstallationService.ensure_internal_product_user_api_key(
+        workspace_product=workspace_product,
+        account=request.api_user,
+        source="agent_session",
+    )
     session = AgentSession.objects.create(
         workspace_product=workspace_product,
         runtime=runtime,
@@ -337,6 +359,9 @@ def create_agent_session(request, workspace_product_id: str, payload: AgentSessi
         goal=payload.goal.strip(),
         status=payload.status,
         workdir=payload.workdir.strip(),
+        requested_model_id=requested_model,
+        model_selection_source=model_selection_source or "product_default",
+        model_selection_scope=payload.model_selection_scope.strip() or "final_answer_only",
         created_by=request.api_user,
     )
     return _session_to_dict(session)

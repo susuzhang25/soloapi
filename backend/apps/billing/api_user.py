@@ -10,6 +10,7 @@ from apps.billing.schemas import CreditPackageOut, RechargeOrderCreateIn, Rechar
 from apps.billing.services import PackageGrantService
 from apps.payment.schemas import PayOrderIn
 from apps.payment.services import PaymentService
+from apps.products.services import ProductInstallationService, product_billing_config, product_payment_config
 
 router = Router(tags=["User"])
 
@@ -17,7 +18,22 @@ router = Router(tags=["User"])
 @router.get("/user/credit-packages", response=list[CreditPackageOut])
 @_require_auth
 def list_user_credit_packages(request):
-    packages = CreditPackage.objects.filter(is_active=True).order_by("sort_order", "price_amount", "created_at")
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    config = product_billing_config(product_context.workspace_product)
+    packages = CreditPackage.objects.filter(
+        is_active=True,
+        workspace_product=product_context.workspace_product,
+    )
+    if config["inherit_platform_packages"]:
+        platform_packages = CreditPackage.objects.filter(is_active=True, workspace_product__isnull=True)
+        disabled_ids = config["disabled_platform_package_ids"]
+        if disabled_ids:
+            platform_packages = platform_packages.exclude(pk__in=disabled_ids)
+        enabled_ids = config["enabled_platform_package_ids"]
+        if enabled_ids:
+            platform_packages = platform_packages.filter(pk__in=enabled_ids)
+        packages = packages | platform_packages
+    packages = packages.order_by("sort_order", "price_amount", "created_at")
     return [credit_package_to_dict(package) for package in packages]
 
 
@@ -37,9 +53,21 @@ def list_my_recharge_orders(request, limit: int = 50):
 @router.post("/user/recharge-orders", response=RechargeOrderOut)
 @_require_auth
 def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    config = product_billing_config(product_context.workspace_product)
     package = CreditPackage.objects.filter(pk=payload.package_id, is_active=True).first()
     if not package:
         raise HttpError(404, "Package not found")
+    if package.workspace_product_id and package.workspace_product_id != product_context.workspace_product.pk:
+        raise HttpError(404, "Package not found")
+    if not package.workspace_product_id:
+        if not config["inherit_platform_packages"]:
+            raise HttpError(404, "Package not found")
+        if str(package.pk) in config["disabled_platform_package_ids"]:
+            raise HttpError(404, "Package not found")
+        enabled_ids = config["enabled_platform_package_ids"]
+        if enabled_ids and str(package.pk) not in enabled_ids:
+            raise HttpError(404, "Package not found")
     try:
         order = PackageGrantService.create_order(user=request.api_user, package=package)
     except ValueError as exc:
@@ -56,6 +84,16 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
         raise HttpError(404, "Order not found")
     if order.status != "pending":
         raise HttpError(400, "Order is not pending")
+    if order.workspace_product:
+        config = product_payment_config(order.workspace_product)
+        platform_methods = set(PaymentService.available_methods())
+        if not config["inherit_platform_payment"] or config["enabled_payment_providers"]:
+            allowed_methods = set(config["enabled_payment_providers"]) & platform_methods
+        else:
+            allowed_methods = set(platform_methods)
+        allowed_methods.difference_update(config["disabled_payment_providers"])
+        if payload.payway not in allowed_methods:
+            raise HttpError(400, "Unsupported payment method")
     return_url = PaymentService.build_public_url(request, "/user/credits")
     try:
         methods = PaymentService.available_methods()
@@ -86,7 +124,16 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
 @router.get("/user/payment/methods")
 @_require_auth
 def list_payment_methods(request):
-    return {"methods": PaymentService.available_methods()}
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    config = product_payment_config(product_context.workspace_product)
+    platform_methods = PaymentService.available_methods()
+    platform_method_set = set(platform_methods)
+    if not config["inherit_platform_payment"] or config["enabled_payment_providers"]:
+        methods = set(config["enabled_payment_providers"]) & platform_method_set
+    else:
+        methods = set(platform_methods)
+    methods.difference_update(config["disabled_payment_providers"])
+    return {"methods": [method for method in platform_methods if method in methods]}
 
 
 @router.post("/user/recharge-orders/{order_id}/cancel", response=RechargeOrderOut)
