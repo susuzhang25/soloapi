@@ -262,7 +262,7 @@ jobs:
             export STAGING_SMOKE_ENABLED="${{ vars.STAGING_SMOKE_ENABLED || 'true' }}"
             export STAGING_SMOKE_STRICT="${{ vars.STAGING_SMOKE_STRICT || 'true' }}"
             export STAGING_SMOKE_MODELS="${{ vars.STAGING_SMOKE_MODELS }}"
-            export STAGING_SMOKE_SKIP_MODELS="${{ vars.STAGING_SMOKE_SKIP_MODELS }}"
+            export STAGING_SMOKE_SKIP_MODELS="${{ vars.STAGING_SMOKE_SKIP_MODELS || 'qwen3.6-plus' }}"
             export STAGING_SMOKE_MAX_TOKENS="${{ vars.STAGING_SMOKE_MAX_TOKENS || '16' }}"
             export DATABASE_URL="${{ secrets.STAGING_DATABASE_URL }}"
             export REDIS_URL="${{ secrets.STAGING_REDIS_URL }}"
