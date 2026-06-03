@@ -97,9 +97,9 @@ if not _raw_key:
         _raw_key = "django-insecure-dev-only-change-in-production"
     else:
         from django.core.exceptions import ImproperlyConfigured
+
         raise ImproperlyConfigured(
-            "DJANGO_SECRET_KEY is required in production. "
-            "Set it in your .env file with a secure random value."
+            "DJANGO_SECRET_KEY is required in production. Set it in your .env file with a secure random value."
         )
 
 # 生产环境额外检查
@@ -109,9 +109,8 @@ if IS_PRODUCTION and _raw_key in [
     "dev-secret-key",
 ]:
     from django.core.exceptions import ImproperlyConfigured
-    raise ImproperlyConfigured(
-        "DJANGO_SECRET_KEY must be changed from default value in production"
-    )
+
+    raise ImproperlyConfigured("DJANGO_SECRET_KEY must be changed from default value in production")
 
 SECRET_KEY = _raw_key
 
@@ -126,9 +125,9 @@ if IS_PRODUCTION:
     allowed_hosts_str = os.getenv("ALLOWED_HOSTS", "")
     if not allowed_hosts_str or allowed_hosts_str == "*":
         from django.core.exceptions import ImproperlyConfigured
+
         raise ImproperlyConfigured(
-            "ALLOWED_HOSTS must be explicitly set in production. "
-            "Example: ALLOWED_HOSTS=api.example.com,www.example.com"
+            "ALLOWED_HOSTS must be explicitly set in production. Example: ALLOWED_HOSTS=api.example.com,www.example.com"
         )
     ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_str.split(",") if h.strip()]
 else:
@@ -271,16 +270,15 @@ if IS_PRODUCTION:
     CORS_ALLOWED_ORIGINS = [o.strip() for o in cors_origins_str.split(",") if o.strip()]
     if not CORS_ALLOWED_ORIGINS:
         import warnings
+
         warnings.warn(
             "CORS_ALLOWED_ORIGINS is empty in production. "
-            "Set it to allow specific origins. Example: CORS_ALLOWED_ORIGINS=https://app.example.com"
+            "Set it to allow specific origins. Example: CORS_ALLOWED_ORIGINS=https://app.example.com",
+            stacklevel=2,
         )
 else:
     CORS_ALLOW_ALL_ORIGINS = _env_bool("CORS_ALLOW_ALL_ORIGINS", True)
-    CORS_ALLOWED_ORIGINS = os.getenv(
-        "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173"
-    ).split(",")
+    CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -290,12 +288,12 @@ if IS_PRODUCTION:
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
     SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", True)
-    
+
     # HSTS 配置
     SECURE_HSTS_SECONDS = _env_int("SECURE_HSTS_SECONDS", 31536000)  # 1 year
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
-    
+
     # 其他安全头
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_BROWSER_XSS_FILTER = True

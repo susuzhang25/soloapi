@@ -4,7 +4,6 @@ Run with:
     uvicorn soloapi.asgi:application --host 0.0.0.0 --port 2026 --workers 4
 """
 
-import asyncio
 import logging
 import os
 
@@ -28,17 +27,18 @@ import django
 django.setup()
 
 from django.core.handlers.asgi import ASGIHandler
-
-# Start AsyncHealthService background flush task
 from gateway.services.health_async import AsyncHealthService
+
 
 async def lifespan_startup():
     """Start background tasks on application startup."""
     await AsyncHealthService.start_background_flush()
     logging.getLogger(__name__).info("AsyncHealthService background flush started")
 
+
 # 创建Django ASGI应用
 django_application = ASGIHandler()
+
 
 # 包装应用以支持lifespan事件
 async def application(scope, receive, send):
