@@ -596,7 +596,7 @@ def test_managed_product_domain_syncs_dns_with_selected_provider(monkeypatch):
             "integration_id": str(integration.pk),
             "zone_name": "jiuge.ai",
             "record_name": "www.jiuge.ai",
-            "target": "soloapi.cloud",
+            "target": "tokenrouter.soloapi.cloud",
         }
     ]
 

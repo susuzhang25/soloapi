@@ -256,18 +256,20 @@ def _domain_provider_records() -> list[dict]:
 
 def _sync_managed_domain_dns(
     *,
+    workspace_product: WorkspaceProduct,
     deployment_integration: DeploymentIntegration | None,
     base_domain: str,
     domain_name: str,
 ) -> None:
     if not deployment_integration:
         return
+    target_domain = normalize_domain(f"{workspace_product.product_definition.slug}.{product_base_domain()}")
     try:
         upsert_managed_domain_cname_record(
             deployment_integration,
             zone_name=base_domain,
             record_name=domain_name,
-            target=product_base_domain(),
+            target=target_domain,
         )
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
@@ -1495,6 +1497,7 @@ def create_workspace_product_domain(
         raise HttpError(400, "Domain is already bound")
     if domain_type == "managed_domain":
         _sync_managed_domain_dns(
+            workspace_product=workspace_product,
             deployment_integration=deployment_integration,
             base_domain=base,
             domain_name=domain_name,
