@@ -22,6 +22,7 @@ import {
   cancelMyRechargeOrder,
   createBillingCheckout,
   createMyRechargeOrder,
+  getMe,
   getBillingCatalog,
   listMyRechargeOrders,
   listPaymentMethods,
@@ -41,7 +42,20 @@ declare global {
         open: (options: {
           items: Array<{ priceId: string; quantity: number }>
           customData: Record<string, string>
-          settings?: { successUrl?: string }
+          customer?: {
+            email: string
+            address: {
+              countryCode: string
+              postalCode?: string
+            }
+          }
+          settings?: {
+            successUrl?: string
+            displayMode?: 'overlay'
+            locale?: string
+            theme?: 'light' | 'dark'
+            variant?: 'one-page' | 'multi-page'
+          }
         }) => void
       }
     }
@@ -118,6 +132,39 @@ function scopeModels(scope: string | null | undefined): string[] {
   const value = normalizedScope(scope)
   if (value === '*') return []
   return value.split(/[,，\n]+/).map((item) => item.trim()).filter(Boolean)
+}
+
+function paddleLocale(): string {
+  if (locale.value.startsWith('zh')) return 'zh-Hans'
+  return 'en'
+}
+
+function paddleCountryCode(itemType: 'subscription' | 'credit_pack'): string {
+  if (itemType === 'credit_pack' && locale.value.startsWith('zh')) return 'CN'
+  return 'US'
+}
+
+function paddlePostalCode(countryCode: string): string | undefined {
+  if (countryCode === 'US') return '10001'
+  return undefined
+}
+
+async function paddleCustomer(itemType: 'subscription' | 'credit_pack', accountId: string) {
+  let email = ''
+  try {
+    const profile = await getMe(connection.value)
+    email = (profile.email || (profile.username.includes('@') ? profile.username : '')).trim()
+  } catch {
+    email = ''
+  }
+  const countryCode = paddleCountryCode(itemType)
+  return {
+    email: email || `${accountId || 'soloapi-user'}@soloapi.local`,
+    address: {
+      countryCode,
+      ...(paddlePostalCode(countryCode) ? { postalCode: paddlePostalCode(countryCode) } : {}),
+    },
+  }
 }
 
 function isAllModelScope(scope: string | null | undefined): boolean {
@@ -347,10 +394,18 @@ async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', item
     title: t('user.credits.paymentOpening'),
     description: t('user.credits.paddleOpeningDescription', { name: label }),
   }
+  const customer = await paddleCustomer(itemType, checkout.custom_data.soloapi_account_id)
   window.Paddle.Checkout.open({
     items: [{ priceId: checkout.price_id, quantity: 1 }],
     customData: checkout.custom_data,
-    settings: { successUrl: window.location.href },
+    customer,
+    settings: {
+      successUrl: window.location.href,
+      displayMode: 'overlay',
+      locale: paddleLocale(),
+      theme: 'light',
+      variant: 'one-page',
+    },
   })
   checkoutState.value = {
     status: 'waiting',
