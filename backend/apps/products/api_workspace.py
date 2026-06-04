@@ -643,6 +643,8 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
         capabilities = validate_capabilities(payload.type, payload.enabled_capabilities)
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
+    if payload.database_service_id or payload.database_option:
+        capabilities["database"] = True
     product_mode = payload.source or "custom"
     if product_mode == "custom":
         product_mode = "fullstack_app" if payload.type == "app" else "external_service"
@@ -651,8 +653,8 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
     if requires_database:
         from apps.databases.models import DatabaseService
 
-        services = DatabaseService.objects.select_related("integration").filter(workspace=workspace).exclude(
-            status="disabled"
+        services = (
+            DatabaseService.objects.select_related("integration").filter(workspace=workspace).exclude(status="disabled")
         )
         if payload.database_service_id:
             database_service = services.filter(pk=payload.database_service_id).first()
@@ -1381,7 +1383,9 @@ def get_workspace_product_current_config(request, workspace_id: str, workspace_p
         "draft_config_version_id": str(workspace_product.draft_config_version_id)
         if workspace_product.draft_config_version_id
         else None,
-        "testing_release_id": str(workspace_product.testing_release_id) if workspace_product.testing_release_id else None,
+        "testing_release_id": str(workspace_product.testing_release_id)
+        if workspace_product.testing_release_id
+        else None,
         "live_release_id": str(workspace_product.live_release_id) if workspace_product.live_release_id else None,
         "current_draft_snapshot": snapshot,
     }
@@ -1472,9 +1476,8 @@ def list_workspace_product_releases(request, workspace_id: str, workspace_produc
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
     if not can_view_usage(request.api_user, workspace_product):
         raise HttpError(403, "Workspace product permission required")
-    releases = (
-        workspace_product.releases.select_related("config_version", "created_by")
-        .order_by("-published_at", "-created_at")
+    releases = workspace_product.releases.select_related("config_version", "created_by").order_by(
+        "-published_at", "-created_at"
     )
     return [_release_to_dict(release) for release in releases]
 
@@ -1520,7 +1523,9 @@ def rollback_workspace_product_release(
     if not can_manage_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     current_release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
-    target_release = get_object_or_404(ProductRelease, pk=payload.target_release_id, workspace_product=workspace_product)
+    target_release = get_object_or_404(
+        ProductRelease, pk=payload.target_release_id, workspace_product=workspace_product
+    )
     try:
         release = ProductReleaseService.rollback_live(current_release=current_release, target_release=target_release)
     except ValueError as exc:

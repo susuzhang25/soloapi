@@ -239,7 +239,9 @@ def test_product_deployment_binding_creates_record_without_remote_deploy(monkeyp
     assert response["environment"] == "staging"
     assert (
         ProductDeploymentBinding.objects.filter(
-            workspace=workspace, workspace_product_id=product_response["id"]
+            workspace=workspace,
+            workspace_product_id=product_response["id"],
+            environment="staging",
         ).count()
         == 1
     )
