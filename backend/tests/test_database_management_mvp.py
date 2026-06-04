@@ -90,6 +90,35 @@ def test_database_workspace_list_bootstraps_default_workspace():
 
 
 @pytest.mark.django_db(transaction=True)
+def test_database_workspace_list_limits_admin_role_to_memberships():
+    from gateway.api import api as _api  # noqa: F401
+
+    from apps.databases import api_workspace
+
+    admin = User.objects.create_user(username="workspace-list-admin", password="pw", role="admin")
+    other_user = User.objects.create_user(username="workspace-list-other", password="pw")
+    other_workspace = Workspace.objects.create(
+        name="Other Workspace",
+        slug="workspace-list-other",
+        type="team",
+        owner_account=other_user,
+    )
+    WorkspaceMember.objects.create(
+        workspace=other_workspace,
+        account=other_user,
+        role="owner",
+        status="active",
+    )
+
+    response = api_workspace.list_my_workspaces.__wrapped__(SimpleNamespace(api_user=admin))
+
+    assert len(response) == 1
+    assert response[0]["name"] == "workspace-list-admin's Workspace"
+    assert response[0]["role"] == "owner"
+    assert response[0]["id"] != str(other_workspace.pk)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_postgresql_isolated_container_provisioning_uses_local_docker(monkeypatch):
     user, workspace = _workspace_with_admin("isolated-db-admin")
     workspace_product = _workspace_product(workspace)

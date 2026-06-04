@@ -20,7 +20,7 @@ from apps.databases.services.provisioning import (
 from apps.products.models import WorkspaceProduct
 from apps.products.services import ProductInstallationService
 from apps.workspaces.models import Workspace, WorkspaceMember
-from apps.workspaces.permissions import can_manage_workspace, get_workspace_role, is_platform_admin
+from apps.workspaces.permissions import get_workspace_role
 
 router = Router(tags=["Databases"])
 REQUIRED_BODY = Body(...)
@@ -80,12 +80,10 @@ def _workspace_or_404(workspace_id: str) -> Workspace:
 
 
 def _can_view_workspace(account, workspace: Workspace) -> bool:
-    return is_platform_admin(account) or bool(get_workspace_role(account, workspace))
+    return bool(get_workspace_role(account, workspace))
 
 
 def _can_create_product_database(account, workspace: Workspace) -> bool:
-    if is_platform_admin(account):
-        return True
     return get_workspace_role(account, workspace) in {"owner", "admin", "developer"}
 
 
@@ -95,7 +93,7 @@ def _require_workspace_view(account, workspace: Workspace) -> None:
 
 
 def _require_database_admin(account, workspace: Workspace) -> None:
-    if not can_manage_workspace(account, workspace):
+    if get_workspace_role(account, workspace) not in {"owner", "admin"}:
         raise HttpError(403, "Workspace admin permission required")
 
 
@@ -107,8 +105,6 @@ def _require_database_operator(account, workspace: Workspace) -> None:
 def _visible_workspaces(account) -> list[Workspace]:
     if account:
         ProductInstallationService.ensure_default_workspace(account)
-    if is_platform_admin(account):
-        return list(Workspace.objects.filter(status="active").order_by("name"))
     workspace_ids = WorkspaceMember.objects.filter(account=account, status="active").values_list(
         "workspace_id", flat=True
     )
@@ -321,7 +317,7 @@ def list_my_workspaces(request):
             "name": workspace.name,
             "slug": workspace.slug,
             "type": workspace.type,
-            "role": "admin" if is_platform_admin(request.api_user) else get_workspace_role(request.api_user, workspace),
+            "role": get_workspace_role(request.api_user, workspace),
         }
         for workspace in _visible_workspaces(request.api_user)
     ]

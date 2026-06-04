@@ -3,6 +3,7 @@ import { useStorage } from '@vueuse/core'
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Database,
   Download,
@@ -455,9 +456,12 @@ async function removePlan(plan: BackupPlan) {
 }
 
 // ── Payment settings state ───────────────────────────────────────────────────
+type PaymentSection = 'mbd' | 'paddle' | 'stripe' | 'alipay' | 'wechat'
+
 const paymentSettings = ref<PaymentSettings | null>(null)
 const paymentLoading = ref(false)
 const paymentSaving = ref(false)
+const activePaymentSection = ref<PaymentSection | null>(null)
 const showMbdKey = ref(false)
 const showPaddleApiKey = ref(false)
 const showPaddleWebhookSecret = ref(false)
@@ -494,6 +498,10 @@ async function savePaymentSettings() {
   } finally {
     paymentSaving.value = false
   }
+}
+
+function togglePaymentSection(section: PaymentSection) {
+  activePaymentSection.value = activePaymentSection.value === section ? null : section
 }
 
 // Login settings state
@@ -1129,14 +1137,27 @@ function onTabChange(tab: SettingsTab) {
 
       <div v-else-if="paymentSettings" class="space-y-5">
         <Card class="border-border/60 shadow-sm">
-          <CardHeader>
-            <div class="flex items-center gap-2">
-              <CreditCard class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.mbdTitle') }}</CardTitle>
-            </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.mbdDescription') }}</p>
+          <CardHeader class="p-0">
+            <button
+              type="button"
+              class="flex w-full items-start justify-between gap-4 px-6 py-5 text-left"
+              :aria-expanded="activePaymentSection === 'mbd'"
+              @click="togglePaymentSection('mbd')"
+            >
+              <span class="space-y-1">
+                <span class="flex items-center gap-2">
+                  <CreditCard class="size-4 text-muted-foreground" />
+                  <CardTitle class="text-base font-medium">{{ t('settings.mbdTitle') }}</CardTitle>
+                </span>
+                <span class="block text-sm text-muted-foreground">{{ t('settings.mbdDescription') }}</span>
+              </span>
+              <ChevronDown
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform"
+                :class="activePaymentSection === 'mbd' ? 'rotate-180' : ''"
+              />
+            </button>
           </CardHeader>
-          <CardContent class="space-y-4">
+          <CardContent v-if="activePaymentSection === 'mbd'" class="space-y-4">
             <div class="flex items-center justify-between">
               <Label>{{ t('settings.mbdEnabled') }}</Label>
               <Switch v-model:model-value="paymentSettings.mbd_enabled" />
@@ -1169,14 +1190,27 @@ function onTabChange(tab: SettingsTab) {
         </Card>
 
         <Card class="border-border/60 shadow-sm">
-          <CardHeader>
-            <div class="flex items-center gap-2">
-              <CreditCard class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.paddleTitle') }}</CardTitle>
-            </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.paddleDescription') }}</p>
+          <CardHeader class="p-0">
+            <button
+              type="button"
+              class="flex w-full items-start justify-between gap-4 px-6 py-5 text-left"
+              :aria-expanded="activePaymentSection === 'paddle'"
+              @click="togglePaymentSection('paddle')"
+            >
+              <span class="space-y-1">
+                <span class="flex items-center gap-2">
+                  <CreditCard class="size-4 text-muted-foreground" />
+                  <CardTitle class="text-base font-medium">{{ t('settings.paddleTitle') }}</CardTitle>
+                </span>
+                <span class="block text-sm text-muted-foreground">{{ t('settings.paddleDescription') }}</span>
+              </span>
+              <ChevronDown
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform"
+                :class="activePaymentSection === 'paddle' ? 'rotate-180' : ''"
+              />
+            </button>
           </CardHeader>
-          <CardContent class="space-y-4">
+          <CardContent v-if="activePaymentSection === 'paddle'" class="space-y-4">
             <div class="flex items-center justify-between">
               <Label>{{ t('settings.paddleEnabled') }}</Label>
               <Switch v-model:model-value="paymentSettings.paddle_enabled" />
@@ -1229,14 +1263,27 @@ function onTabChange(tab: SettingsTab) {
         </Card>
 
         <Card class="border-border/60 shadow-sm">
-          <CardHeader>
-            <div class="flex items-center gap-2">
-              <CreditCard class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.stripeTitle') }}</CardTitle>
-            </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.stripeDescription') }}</p>
+          <CardHeader class="p-0">
+            <button
+              type="button"
+              class="flex w-full items-start justify-between gap-4 px-6 py-5 text-left"
+              :aria-expanded="activePaymentSection === 'stripe'"
+              @click="togglePaymentSection('stripe')"
+            >
+              <span class="space-y-1">
+                <span class="flex items-center gap-2">
+                  <CreditCard class="size-4 text-muted-foreground" />
+                  <CardTitle class="text-base font-medium">{{ t('settings.stripeTitle') }}</CardTitle>
+                </span>
+                <span class="block text-sm text-muted-foreground">{{ t('settings.stripeDescription') }}</span>
+              </span>
+              <ChevronDown
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform"
+                :class="activePaymentSection === 'stripe' ? 'rotate-180' : ''"
+              />
+            </button>
           </CardHeader>
-          <CardContent class="space-y-4">
+          <CardContent v-if="activePaymentSection === 'stripe'" class="space-y-4">
             <div class="flex items-center justify-between">
               <Label>{{ t('settings.stripeEnabled') }}</Label>
               <Switch v-model:model-value="paymentSettings.stripe_enabled" />
@@ -1282,14 +1329,27 @@ function onTabChange(tab: SettingsTab) {
         </Card>
 
         <Card class="border-border/60 shadow-sm">
-          <CardHeader>
-            <div class="flex items-center gap-2">
-              <CreditCard class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.alipayTitle') }}</CardTitle>
-            </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.alipayDescription') }}</p>
+          <CardHeader class="p-0">
+            <button
+              type="button"
+              class="flex w-full items-start justify-between gap-4 px-6 py-5 text-left"
+              :aria-expanded="activePaymentSection === 'alipay'"
+              @click="togglePaymentSection('alipay')"
+            >
+              <span class="space-y-1">
+                <span class="flex items-center gap-2">
+                  <CreditCard class="size-4 text-muted-foreground" />
+                  <CardTitle class="text-base font-medium">{{ t('settings.alipayTitle') }}</CardTitle>
+                </span>
+                <span class="block text-sm text-muted-foreground">{{ t('settings.alipayDescription') }}</span>
+              </span>
+              <ChevronDown
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform"
+                :class="activePaymentSection === 'alipay' ? 'rotate-180' : ''"
+              />
+            </button>
           </CardHeader>
-          <CardContent class="space-y-4">
+          <CardContent v-if="activePaymentSection === 'alipay'" class="space-y-4">
             <div class="flex items-center justify-between">
               <Label>{{ t('settings.alipayEnabled') }}</Label>
               <Switch v-model:model-value="paymentSettings.alipay_enabled" />
@@ -1337,14 +1397,27 @@ function onTabChange(tab: SettingsTab) {
         </Card>
 
         <Card class="border-border/60 shadow-sm">
-          <CardHeader>
-            <div class="flex items-center gap-2">
-              <CreditCard class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.wechatPayTitle') }}</CardTitle>
-            </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.wechatPayDescription') }}</p>
+          <CardHeader class="p-0">
+            <button
+              type="button"
+              class="flex w-full items-start justify-between gap-4 px-6 py-5 text-left"
+              :aria-expanded="activePaymentSection === 'wechat'"
+              @click="togglePaymentSection('wechat')"
+            >
+              <span class="space-y-1">
+                <span class="flex items-center gap-2">
+                  <CreditCard class="size-4 text-muted-foreground" />
+                  <CardTitle class="text-base font-medium">{{ t('settings.wechatPayTitle') }}</CardTitle>
+                </span>
+                <span class="block text-sm text-muted-foreground">{{ t('settings.wechatPayDescription') }}</span>
+              </span>
+              <ChevronDown
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform"
+                :class="activePaymentSection === 'wechat' ? 'rotate-180' : ''"
+              />
+            </button>
           </CardHeader>
-          <CardContent class="space-y-4">
+          <CardContent v-if="activePaymentSection === 'wechat'" class="space-y-4">
             <div class="flex items-center justify-between">
               <Label>{{ t('settings.wechatPayEnabled') }}</Label>
               <Switch v-model:model-value="paymentSettings.wechat_pay_enabled" />

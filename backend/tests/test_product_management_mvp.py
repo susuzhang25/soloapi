@@ -18,8 +18,8 @@ from apps.databases.models import DatabaseService, ProductDatabase
 from apps.databases.services import provisioning
 from apps.databases.services.provisioning import CommandResult
 from apps.payment.models import PaymentSettings
-from apps.products.models import ModelPricing, ProductDeploymentBinding, ProductUser, WorkspaceProduct
 from apps.products import fullstack
+from apps.products.models import ModelPricing, ProductDeploymentBinding, ProductUser, WorkspaceProduct
 from apps.products.schemas import (
     ProductBillingPatchIn,
     ProductCreateIn,
@@ -110,6 +110,22 @@ def test_external_service_product_create_does_not_require_database_route():
     assert workspace_product.enabled_capabilities["database"] is False
     assert workspace_product.settings["product_mode"] == "external_service"
     assert workspace_product.settings["external_service"]["service_type"] == "dify"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_admin_role_cannot_list_products_in_unjoined_workspace():
+    from gateway.api import api as _api  # noqa: F401
+
+    from apps.products.api_workspace import list_workspace_products
+
+    admin = User.objects.create_user(username="product-unjoined-admin", password="pw", role="admin")
+    other_user, other_workspace = _workspace_with_member("product-unjoined-owner")
+
+    with pytest.raises(HttpError) as exc:
+        list_workspace_products.__wrapped__(SimpleNamespace(api_user=admin), str(other_workspace.pk))
+
+    assert exc.value.status_code == 403
+    assert WorkspaceMember.objects.filter(workspace=other_workspace, account=other_user, status="active").exists()
 
 
 @pytest.mark.django_db(transaction=True)

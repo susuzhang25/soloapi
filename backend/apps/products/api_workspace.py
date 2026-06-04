@@ -26,7 +26,11 @@ from apps.products.config_versions import (
 )
 from apps.products.fullstack import (
     development_environment as fullstack_development_environment,
+)
+from apps.products.fullstack import (
     provision_fullstack_app_resources,
+)
+from apps.products.fullstack import (
     repository_url as fullstack_repository_url,
 )
 from apps.products.models import (
@@ -69,10 +73,7 @@ from apps.wallet.models import CreditAccount
 from apps.workspaces.models import Workspace
 from apps.workspaces.permissions import (
     can_create_api_key,
-    can_manage_workspace,
-    can_view_usage,
     get_workspace_role,
-    is_platform_admin,
 )
 
 router = Router(tags=["Products"])
@@ -167,12 +168,16 @@ def _ensure_fullstack_development_binding(
 
 
 def _can_view_workspace(account, workspace: Workspace) -> bool:
-    return is_platform_admin(account) or get_workspace_role(account, workspace) in {
+    return get_workspace_role(account, workspace) in {
         "owner",
         "admin",
         "developer",
         "viewer",
     }
+
+
+def _can_manage_product_workspace(account, workspace: Workspace) -> bool:
+    return get_workspace_role(account, workspace) in {"owner", "admin"}
 
 
 def _usage_summary(workspace_product: WorkspaceProduct) -> dict:
@@ -622,7 +627,7 @@ def _active_product_user_or_403(account, workspace_product_id: str) -> ProductUs
 @_require_auth
 def create_workspace_product(request, workspace_id: str, payload: ProductCreateIn = REQUIRED_BODY):
     workspace = _workspace_or_404(workspace_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
 
     try:
@@ -763,7 +768,7 @@ def list_builtin_products(request, workspace_id: str):
 @_require_auth
 def enable_tokenrouter_product(request, workspace_id: str):
     workspace = _workspace_or_404(workspace_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     definition = ProductInstallationService.ensure_tokenrouter_definition(owner_account=request.api_user)
     workspace_product = ProductInstallationService.ensure_workspace_product(
@@ -822,7 +827,7 @@ def get_workspace_product(request, workspace_id: str, workspace_product_id: str)
         pk=workspace_product_id,
         workspace=workspace,
     )
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     result = _product_list_item(workspace_product)
     result["resources"] = _product_resource_summary(workspace_product)
@@ -838,7 +843,7 @@ def get_workspace_product_console(request, workspace_id: str, workspace_product_
         pk=workspace_product_id,
         workspace=workspace,
     )
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
 
     now = timezone.now()
@@ -901,7 +906,7 @@ def list_workspace_product_users(
     request, workspace_id: str, workspace_product_id: str, limit: int = 100, offset: int = 0
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     limit = max(1, min(limit, 500))
     offset = max(0, offset)
@@ -949,7 +954,7 @@ def update_workspace_product_user(
     payload: ProductUserPatchIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     product_user = get_object_or_404(
         ProductUser.objects.select_related("account"),
@@ -980,7 +985,7 @@ def list_workspace_product_user_candidates(
     limit: int = 100,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     limit = max(1, min(limit, 500))
     existing_account_ids = ProductUser.objects.filter(workspace_product=workspace_product).values_list(
@@ -1016,7 +1021,7 @@ def add_workspace_product_user(
     payload: ProductUserAddIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     account = _account_for_product_user_payload(payload)
     product_user = ProductInstallationService.ensure_product_user(
@@ -1035,7 +1040,7 @@ def add_workspace_product_user(
 @_require_auth
 def list_workspace_product_models(request, workspace_id: str, workspace_product_id: str):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     config = product_model_config(workspace_product)
     enabled_model_ids = product_enabled_model_ids(workspace_product)
@@ -1079,7 +1084,7 @@ def update_workspace_product_models(
     payload: ProductModelsPatchIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     model_access_mode = payload.model_access_mode.strip().lower()
     if model_access_mode not in {"inherit", "explicit"}:
@@ -1118,7 +1123,7 @@ def update_workspace_product_models(
 @_require_auth
 def get_workspace_product_payment(request, workspace_id: str, workspace_product_id: str):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     records = _platform_payment_provider_records()
     enabled_providers = _effective_product_payment_methods(workspace_product)
@@ -1141,7 +1146,7 @@ def update_workspace_product_payment(
     payload: ProductPaymentPatchIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     platform_methods = set(_platform_payment_provider_keys())
     config = {
@@ -1162,7 +1167,7 @@ def update_workspace_product_payment(
 @_require_auth
 def list_workspace_product_packages(request, workspace_id: str, workspace_product_id: str):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     config = product_billing_config(workspace_product)
     packages = list(
@@ -1195,7 +1200,7 @@ def update_workspace_product_package_settings(
     payload: ProductBillingPatchIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     config = {
         "inherit_platform_packages": payload.inherit_platform_packages,
@@ -1220,7 +1225,7 @@ def create_workspace_product_package(
     payload: CreditPackageIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     try:
         values = validate_credit_package_payload(payload)
@@ -1253,7 +1258,7 @@ def update_workspace_product_package(
     payload: CreditPackageIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     package = get_object_or_404(CreditPackage, pk=package_id, workspace_product=workspace_product)
     try:
@@ -1281,7 +1286,7 @@ def update_workspace_product(
     request, workspace_id: str, workspace_product_id: str, payload: ProductPatchIn = REQUIRED_BODY
 ):
     workspace = _workspace_or_404(workspace_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     workspace_product = get_object_or_404(
         WorkspaceProduct.objects.select_related("workspace", "product_definition"),
@@ -1347,7 +1352,7 @@ def update_workspace_product_capabilities(
     payload: ProductCapabilitiesPatchIn = REQUIRED_BODY,
 ):
     workspace = _workspace_or_404(workspace_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     workspace_product = get_object_or_404(
         WorkspaceProduct.objects.select_related("workspace", "product_definition"),
@@ -1375,7 +1380,7 @@ def get_workspace_product_resources(request, workspace_id: str, workspace_produc
         pk=workspace_product_id,
         workspace=workspace,
     )
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     return _product_resource_summary(workspace_product)
 
@@ -1384,7 +1389,7 @@ def get_workspace_product_resources(request, workspace_id: str, workspace_produc
 @_require_auth
 def get_workspace_product_current_config(request, workspace_id: str, workspace_product_id: str):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     snapshot = ProductConfigSnapshotService.build(workspace_product)
     return {
@@ -1409,7 +1414,7 @@ def create_workspace_product_config_version(
     payload: ProductConfigVersionCreateIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     config_version = ProductConfigVersionService.create_from_current(
         workspace_product=workspace_product,
@@ -1423,7 +1428,7 @@ def create_workspace_product_config_version(
 @_require_auth
 def list_workspace_product_config_versions(request, workspace_id: str, workspace_product_id: str):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     versions = workspace_product.config_versions.select_related("created_by").order_by("-version")
     return [_config_version_to_dict(config_version) for config_version in versions]
@@ -1438,7 +1443,7 @@ def get_workspace_product_config_version(
     config_version_id: str,
 ):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     config_version = get_object_or_404(
         ProductConfigVersion.objects.select_related("created_by"),
@@ -1457,7 +1462,7 @@ def create_workspace_product_release(
     payload: ProductReleaseCreateIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     config_version = get_object_or_404(
         ProductConfigVersion,
@@ -1483,7 +1488,7 @@ def create_workspace_product_release(
 @_require_auth
 def list_workspace_product_releases(request, workspace_id: str, workspace_product_id: str):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     releases = workspace_product.releases.select_related("config_version", "created_by").order_by(
         "-published_at", "-created_at"
@@ -1495,7 +1500,7 @@ def list_workspace_product_releases(request, workspace_id: str, workspace_produc
 @_require_auth
 def publish_workspace_product_release_testing(request, workspace_id: str, workspace_product_id: str, release_id: str):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
     try:
@@ -1509,7 +1514,7 @@ def publish_workspace_product_release_testing(request, workspace_id: str, worksp
 @_require_auth
 def publish_workspace_product_release_live(request, workspace_id: str, workspace_product_id: str, release_id: str):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
     try:
@@ -1529,7 +1534,7 @@ def rollback_workspace_product_release(
     payload: ProductReleaseRollbackIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     current_release = get_object_or_404(ProductRelease, pk=release_id, workspace_product=workspace_product)
     target_release = get_object_or_404(
@@ -1574,7 +1579,7 @@ def _validate_deployment_binding_values(
 @_require_auth
 def list_product_deployment_bindings(request, workspace_id: str, workspace_product_id: str):
     _, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     return [
         _deployment_binding_to_dict(binding)
@@ -1591,7 +1596,7 @@ def create_product_deployment_binding(
     payload: ProductDeploymentBindingIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     _validate_deployment_binding_values(
         environment=payload.environment,
@@ -1625,7 +1630,7 @@ def update_product_deployment_binding(
     payload: ProductDeploymentBindingPatchIn = REQUIRED_BODY,
 ):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     binding = get_object_or_404(
         ProductDeploymentBinding.objects.select_related("deployment_integration"),
@@ -1657,7 +1662,7 @@ def update_product_deployment_binding(
 @_require_auth
 def delete_product_deployment_binding(request, workspace_id: str, workspace_product_id: str, binding_id: str):
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
-    if not can_manage_workspace(request.api_user, workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
     binding = get_object_or_404(
         ProductDeploymentBinding,
@@ -1679,7 +1684,7 @@ def get_workspace_product_capabilities(request, workspace_product_id: str):
     )
     if not workspace_product:
         raise HttpError(404, "Workspace product not found")
-    if not can_view_usage(request.api_user, workspace_product):
+    if not _can_view_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace product permission required")
     return {
         "workspace_product_id": str(workspace_product.id),
@@ -1704,7 +1709,7 @@ def update_workspace_product_capability(
     )
     if not workspace_product:
         raise HttpError(404, "Workspace product not found")
-    if not can_manage_workspace(request.api_user, workspace_product.workspace):
+    if not _can_manage_product_workspace(request.api_user, workspace_product.workspace):
         raise HttpError(403, "Workspace admin permission required")
     if capability_key not in CAPABILITY_KEYS:
         raise HttpError(400, "Unknown product capability")
