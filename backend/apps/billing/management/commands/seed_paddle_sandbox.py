@@ -124,7 +124,7 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             plan, _ = Plan.objects.update_or_create(
-                workspace_product=context.workspace_product,
+                workspace_product=None,
                 slug="pro_monthly",
                 defaults={
                     "name": "TokenRouter Pro Monthly",
@@ -138,7 +138,7 @@ class Command(BaseCommand):
                 },
             )
             credit_pack, _ = CreditPackage.objects.update_or_create(
-                workspace_product=context.workspace_product,
+                workspace_product=None,
                 name="TokenRouter Credits 100K",
                 defaults={
                     "description": "One-time TokenRouter credit pack for Paddle sandbox testing.",
@@ -158,7 +158,7 @@ class Command(BaseCommand):
                 price_id=pro_price["id"],
                 defaults={
                     "item_type": "subscription",
-                    "workspace_product": context.workspace_product,
+                    "workspace_product": None,
                     "plan": plan,
                     "credit_pack": None,
                     "is_active": True,
@@ -170,7 +170,7 @@ class Command(BaseCommand):
                 price_id=pack_price["id"],
                 defaults={
                     "item_type": "credit_pack",
-                    "workspace_product": context.workspace_product,
+                    "workspace_product": None,
                     "plan": None,
                     "credit_pack": credit_pack,
                     "is_active": True,
@@ -189,7 +189,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Paddle sandbox TokenRouter catalog created."))
         self.stdout.write(f"subscription price_id: {pro_price['id']}")
         self.stdout.write(f"credit_pack price_id: {pack_price['id']}")
-        self.stdout.write(f"workspace_product_id: {context.workspace_product.pk}")
+        self.stdout.write(f"tokenrouter_workspace_product_id: {context.workspace_product.pk}")
         if webhook_secret:
             self.stdout.write("webhook secret saved from Paddle notification destination.")
         else:
