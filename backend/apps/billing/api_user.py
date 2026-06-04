@@ -16,11 +16,46 @@ from apps.billing.schemas import (
     RechargeOrderOut,
 )
 from apps.billing.services import PackageGrantService
+from apps.payment.models import PaymentSettings
 from apps.payment.schemas import PayOrderIn
 from apps.payment.services import PaymentService
 from apps.products.services import ProductInstallationService, product_billing_config, product_payment_config
 
 router = Router(tags=["User"])
+
+
+def _available_user_payment_methods(workspace_product) -> list[str]:
+    platform_methods = PaymentService.available_methods()
+    settings = PaymentSettings.load()
+    if settings.paddle_enabled and settings.paddle_client_token:
+        platform_methods = [*platform_methods, "paddle"]
+
+    config = product_payment_config(workspace_product)
+    platform_method_set = set(platform_methods)
+    if not config["inherit_platform_payment"] or config["enabled_payment_providers"]:
+        methods = set(config["enabled_payment_providers"]) & platform_method_set
+    else:
+        methods = set(platform_methods)
+    methods.difference_update(config["disabled_payment_providers"])
+    return [method for method in platform_methods if method in methods]
+
+
+def _visible_credit_pack_or_404(package_id, product_context) -> CreditPackage:
+    config = product_billing_config(product_context.workspace_product)
+    package = CreditPackage.objects.filter(pk=package_id, is_active=True).first()
+    if not package:
+        raise HttpError(404, "Package not found")
+    if package.workspace_product_id and package.workspace_product_id != product_context.workspace_product.pk:
+        raise HttpError(404, "Package not found")
+    if not package.workspace_product_id:
+        if not config["inherit_platform_packages"]:
+            raise HttpError(404, "Package not found")
+        if str(package.pk) in config["disabled_platform_package_ids"]:
+            raise HttpError(404, "Package not found")
+        enabled_ids = config["enabled_platform_package_ids"]
+        if enabled_ids and str(package.pk) not in enabled_ids:
+            raise HttpError(404, "Package not found")
+    return package
 
 
 @router.get("/user/credit-packages", response=list[CreditPackageOut])
@@ -87,6 +122,7 @@ def get_billing_catalog(request):
 @router.post("/billing/checkout", response=PaddleCheckoutOut)
 @_require_auth
 def create_billing_checkout(request, payload: PaddleCheckoutIn):
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
     mapping = None
     if payload.price_id:
         mapping = PaymentPriceMapping.objects.filter(
@@ -103,12 +139,16 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
             item_type="subscription",
         ).first()
     elif payload.item_type == "credit_pack" and payload.item_id:
-        mapping = PaymentPriceMapping.objects.filter(
-            provider="paddle",
-            credit_pack_id=payload.item_id,
-            is_active=True,
-            item_type="credit_pack",
-        ).first()
+        credit_pack = _visible_credit_pack_or_404(payload.item_id, product_context)
+        if "paddle" not in _available_user_payment_methods(product_context.workspace_product):
+            raise HttpError(404, "Paddle price mapping not found")
+        try:
+            mapping = PaddleBillingService.ensure_credit_pack_price_mapping(
+                credit_pack=credit_pack,
+                workspace_product=credit_pack.workspace_product,
+            )
+        except ValueError as exc:
+            raise HttpError(400, str(exc)) from exc
     if not mapping:
         raise HttpError(404, "Paddle price mapping not found")
     try:
@@ -140,20 +180,7 @@ def list_my_recharge_orders(request, limit: int = 50):
 @_require_auth
 def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
     product_context = ProductInstallationService.bootstrap_account(request.api_user)
-    config = product_billing_config(product_context.workspace_product)
-    package = CreditPackage.objects.filter(pk=payload.package_id, is_active=True).first()
-    if not package:
-        raise HttpError(404, "Package not found")
-    if package.workspace_product_id and package.workspace_product_id != product_context.workspace_product.pk:
-        raise HttpError(404, "Package not found")
-    if not package.workspace_product_id:
-        if not config["inherit_platform_packages"]:
-            raise HttpError(404, "Package not found")
-        if str(package.pk) in config["disabled_platform_package_ids"]:
-            raise HttpError(404, "Package not found")
-        enabled_ids = config["enabled_platform_package_ids"]
-        if enabled_ids and str(package.pk) not in enabled_ids:
-            raise HttpError(404, "Package not found")
+    package = _visible_credit_pack_or_404(payload.package_id, product_context)
     try:
         order = PackageGrantService.create_order(user=request.api_user, package=package)
     except ValueError as exc:
@@ -211,15 +238,7 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
 @_require_auth
 def list_payment_methods(request):
     product_context = ProductInstallationService.bootstrap_account(request.api_user)
-    config = product_payment_config(product_context.workspace_product)
-    platform_methods = PaymentService.available_methods()
-    platform_method_set = set(platform_methods)
-    if not config["inherit_platform_payment"] or config["enabled_payment_providers"]:
-        methods = set(config["enabled_payment_providers"]) & platform_method_set
-    else:
-        methods = set(platform_methods)
-    methods.difference_update(config["disabled_payment_providers"])
-    return {"methods": [method for method in platform_methods if method in methods]}
+    return {"methods": _available_user_payment_methods(product_context.workspace_product)}
 
 
 @router.post("/user/recharge-orders/{order_id}/cancel", response=RechargeOrderOut)

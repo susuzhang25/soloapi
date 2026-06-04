@@ -35,6 +35,7 @@ withDefaults(
     /** 'destructive' renders the confirm button in red */
     variant?: 'destructive' | 'default'
     loading?: boolean
+    disabled?: boolean
   }>(),
   {
     description: '',
@@ -42,6 +43,7 @@ withDefaults(
     cancelLabel: 'Cancel',
     variant: 'default',
     loading: false,
+    disabled: false,
   },
 )
 
@@ -69,6 +71,8 @@ const emit = defineEmits<{
         </DialogDescription>
       </DialogHeader>
 
+      <slot />
+
       <DialogFooter class="mt-2 gap-2 sm:gap-2">
         <Button
           variant="outline"
@@ -81,7 +85,7 @@ const emit = defineEmits<{
         <Button
           :variant="variant === 'destructive' ? 'destructive' : 'default'"
           class="flex-1 sm:flex-none"
-          :disabled="loading"
+          :disabled="loading || disabled"
           @click="emit('confirm')"
         >
           <LoaderCircle v-if="loading" class="mr-2 size-4 animate-spin" />

@@ -13,7 +13,7 @@ from django.db import IntegrityError
 from django.db import transaction as db_transaction
 from django.utils import dateparse, timezone
 
-from apps.billing.models import PaymentEvent, PaymentPriceMapping, Plan, Subscription
+from apps.billing.models import CreditPackage, PaymentEvent, PaymentPriceMapping, Plan, Subscription
 from apps.payment.models import PaymentSettings
 from apps.products.models import WorkspaceProduct
 from apps.products.services import ProductInstallationService
@@ -60,6 +60,29 @@ class PaddleBillingService:
         return cls._post(api_key=api_key, sandbox=sandbox, path="/notification-settings", payload=payload)
 
     @classmethod
+    def get_price(cls, *, api_key: str, sandbox: bool, price_id: str) -> dict:
+        return cls._get(api_key=api_key, sandbox=sandbox, path=f"/prices/{price_id}")
+
+    @classmethod
+    def _get(cls, *, api_key: str, sandbox: bool, path: str) -> dict:
+        response = httpx.get(
+            f"{cls.api_base_url(sandbox=sandbox)}{path}",
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            timeout=20,
+        )
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise ValueError(f"Paddle API request failed: {exc.response.text}") from exc
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("Paddle API response is not an object")
+        return data
+
+    @classmethod
     def _post(cls, *, api_key: str, sandbox: bool, path: str, payload: dict) -> dict:
         response = httpx.post(
             f"{cls.api_base_url(sandbox=sandbox)}{path}",
@@ -79,6 +102,110 @@ class PaddleBillingService:
         if not isinstance(data, dict):
             raise ValueError("Paddle API response is not an object")
         return data
+
+    @staticmethod
+    def amount_to_minor_units(amount: Decimal, currency: str) -> str:
+        cents = Decimal(str(amount)) * Decimal("100")
+        if cents != cents.to_integral_value():
+            raise ValueError("Paddle price amount must be in whole cents")
+        value = int(cents)
+        if value <= 0:
+            raise ValueError("Paddle price amount must be greater than zero")
+        return str(value)
+
+    @classmethod
+    def ensure_credit_pack_price_mapping(
+        cls,
+        *,
+        credit_pack: CreditPackage,
+        workspace_product: WorkspaceProduct | None,
+    ) -> PaymentPriceMapping:
+        settings = PaymentSettings.load()
+        if not (settings.paddle_enabled and settings.paddle_api_key and settings.paddle_client_token):
+            raise ValueError("Paddle checkout is not configured")
+        expected_amount = cls.amount_to_minor_units(Decimal(credit_pack.price_amount), credit_pack.price_currency)
+        expected_currency = credit_pack.price_currency.upper()
+        existing_mappings = list(
+            PaymentPriceMapping.objects.filter(
+                provider="paddle",
+                item_type="credit_pack",
+                credit_pack=credit_pack,
+                workspace_product=workspace_product,
+                is_active=True,
+            ).order_by("-created_at")
+        )
+        for mapping in existing_mappings:
+            try:
+                price = cls.get_price(
+                    api_key=settings.paddle_api_key,
+                    sandbox=settings.paddle_sandbox,
+                    price_id=mapping.price_id,
+                )["data"]
+            except ValueError:
+                continue
+            unit_price = price.get("unit_price") or {}
+            if (
+                price.get("status") == "active"
+                and str(unit_price.get("amount") or "") == expected_amount
+                and str(unit_price.get("currency_code") or "").upper() == expected_currency
+            ):
+                return mapping
+
+        product = cls.create_product(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            payload={
+                "name": f"SoloAPI {credit_pack.name or 'Credit Pack'}",
+                "description": credit_pack.description or f"SoloAPI credit pack {credit_pack.pk}",
+                "tax_category": "saas",
+                "custom_data": {
+                    "soloapi_item_type": "credit_pack",
+                    "soloapi_credit_pack_id": str(credit_pack.pk),
+                    "soloapi_workspace_product_id": str(workspace_product.pk) if workspace_product else "",
+                },
+            },
+        )["data"]
+        price = cls.create_price(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            payload={
+                "product_id": product["id"],
+                "name": credit_pack.name or "Credit Pack",
+                "description": credit_pack.description or f"SoloAPI credit pack {credit_pack.pk}",
+                "unit_price": {"amount": expected_amount, "currency_code": expected_currency},
+                "quantity": {"minimum": 1, "maximum": 1},
+                "custom_data": {
+                    "soloapi_item_type": "credit_pack",
+                    "soloapi_credit_pack_id": str(credit_pack.pk),
+                    "soloapi_workspace_product_id": str(workspace_product.pk) if workspace_product else "",
+                },
+            },
+        )["data"]
+        with db_transaction.atomic():
+            PaymentPriceMapping.objects.filter(
+                provider="paddle",
+                item_type="credit_pack",
+                credit_pack=credit_pack,
+                workspace_product=workspace_product,
+                is_active=True,
+            ).update(is_active=False, updated_at=timezone.now())
+            mapping, _ = PaymentPriceMapping.objects.update_or_create(
+                provider="paddle",
+                price_id=price["id"],
+                defaults={
+                    "item_type": "credit_pack",
+                    "workspace_product": workspace_product,
+                    "plan": None,
+                    "credit_pack": credit_pack,
+                    "is_active": True,
+                    "metadata": {
+                        "paddle_product_id": product["id"],
+                        "synced_amount": expected_amount,
+                        "synced_currency": expected_currency,
+                    },
+                },
+            )
+        return mapping
 
     @classmethod
     def verify_signature(

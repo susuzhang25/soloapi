@@ -79,6 +79,10 @@ const payDialogOrder = ref<RechargeOrder | null>(null)
 const payDialogMethods = ref<string[]>([])
 const payDialogPayway = ref<string>('wx')
 const payDialogLoading = ref(false)
+const packagePayDialogPackage = ref<CreditPackage | null>(null)
+const packagePayDialogMethods = ref<string[]>([])
+const packagePayDialogPayway = ref<string>('paddle')
+const packagePayDialogLoading = ref(false)
 const checkoutState = ref<{
   status: 'creating' | 'opening' | 'waiting' | 'success' | 'error'
   title: string
@@ -322,7 +326,12 @@ function preferredPayway(methods: string[]) {
 function paymentMethodLabel(method: string): string {
   if (method === 'wx') return t('user.credits.payWechat')
   if (method === 'alipay') return t('user.credits.payAlipay')
+  if (method === 'paddle') return t('user.credits.payPaddle')
   return method
+}
+
+function packagePaymentMethods(methods: string[]): string[] {
+  return methods
 }
 
 function loadPaddleScript(): Promise<void> {
@@ -414,13 +423,12 @@ async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', item
   }
 }
 
-async function buyPackage(pkg: CreditPackage) {
-  if (purchasingPackageId.value) return
+async function purchasePackageWithMethod(pkg: CreditPackage, payway: string) {
   const amount = `${pkg.price_amount} ${pkg.price_currency}`
   purchasingPackageId.value = pkg.id
   feedback.value = null
   try {
-    if (pkg.paddle_price_id) {
+    if (payway === 'paddle') {
       await openPaddleCheckout('credit_pack', pkg.id, pkg.name)
       return
     }
@@ -435,8 +443,6 @@ async function buyPackage(pkg: CreditPackage) {
       title: t('user.credits.paymentCreatingOrder'),
       description: t('user.credits.paymentCreatingDescription', { name: pkg.name, amount }),
     }
-    const methodResult = await listPaymentMethods(connection.value)
-    if (!methodResult.methods.length) throw new Error(t('user.credits.noPaymentMethods'))
     const order = await createMyRechargeOrder(connection.value, pkg.id)
     upsertOrder(order)
     checkoutState.value = {
@@ -446,7 +452,7 @@ async function buyPackage(pkg: CreditPackage) {
       orderId: order.id,
       orderNo: order.order_no,
     }
-    const result = await payMyRechargeOrder(connection.value, order.id, preferredPayway(methodResult.methods))
+    const result = await payMyRechargeOrder(connection.value, order.id, payway)
     openPaymentResult(result, paymentWindow)
     checkoutState.value = {
       status: 'waiting',
@@ -467,6 +473,44 @@ async function buyPackage(pkg: CreditPackage) {
     setFeedback('error', message)
   } finally {
     purchasingPackageId.value = null
+  }
+}
+
+async function buyPackage(pkg: CreditPackage) {
+  if (purchasingPackageId.value || packagePayDialogLoading.value) return
+  feedback.value = null
+  try {
+    const methodResult = await listPaymentMethods(connection.value)
+    const methods = packagePaymentMethods(methodResult.methods)
+    if (!methods.length) throw new Error(t('user.credits.noPaymentMethods'))
+    if (methods.length === 1) {
+      await purchasePackageWithMethod(pkg, methods[0])
+      return
+    }
+    packagePayDialogPackage.value = pkg
+    packagePayDialogMethods.value = methods
+    packagePayDialogPayway.value = preferredPayway(methods)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    checkoutState.value = {
+      status: 'error',
+      title: t('user.credits.paymentFailedTitle'),
+      description: message,
+    }
+    setFeedback('error', message)
+  }
+}
+
+async function confirmPackagePay() {
+  if (!packagePayDialogPackage.value) return
+  const pkg = packagePayDialogPackage.value
+  const payway = packagePayDialogPayway.value
+  packagePayDialogLoading.value = true
+  try {
+    packagePayDialogPackage.value = null
+    await purchasePackageWithMethod(pkg, payway)
+  } finally {
+    packagePayDialogLoading.value = false
   }
 }
 
@@ -512,8 +556,9 @@ async function openPayDialog(order: RechargeOrder) {
   payDialogLoading.value = false
   try {
     const result = await listPaymentMethods(connection.value)
-    payDialogMethods.value = result.methods
-    payDialogPayway.value = preferredPayway(result.methods) || 'wx'
+    const methods = result.methods.filter((method) => method !== 'paddle')
+    payDialogMethods.value = methods
+    payDialogPayway.value = preferredPayway(methods) || 'wx'
   } catch {
     payDialogMethods.value = []
   }
@@ -804,6 +849,37 @@ onUnmounted(clearCheckoutPoll)
         </Table>
       </div>
     </section>
+
+    <ConfirmDialog
+      :open="!!packagePayDialogPackage"
+      :title="t('user.credits.payDialogTitle')"
+      :description="t('user.credits.paymentCreatingDescription', {
+        name: packagePayDialogPackage?.name || '',
+        amount: packagePayDialogPackage ? `${packagePayDialogPackage.price_amount} ${packagePayDialogPackage.price_currency}` : '',
+      })"
+      :confirm-label="t('user.credits.payNow')"
+      :cancel-label="t('common.cancel')"
+      :loading="packagePayDialogLoading"
+      :disabled="!packagePayDialogMethods.length"
+      @confirm="confirmPackagePay"
+      @cancel="packagePayDialogPackage = null"
+    >
+      <div v-if="packagePayDialogMethods.length" class="grid gap-2 pb-2 sm:grid-cols-3">
+        <Button
+          v-for="method in packagePayDialogMethods"
+          :key="method"
+          :variant="packagePayDialogPayway === method ? 'default' : 'outline'"
+          size="sm"
+          class="min-w-0"
+          @click="packagePayDialogPayway = method"
+        >
+          {{ paymentMethodLabel(method) }}
+        </Button>
+      </div>
+      <p v-else-if="packagePayDialogPackage" class="text-sm text-muted-foreground">
+        {{ t('user.credits.noPaymentMethods') }}
+      </p>
+    </ConfirmDialog>
 
     <ConfirmDialog
       :open="!!payDialogOrder"
