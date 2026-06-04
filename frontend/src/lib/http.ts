@@ -21,9 +21,14 @@ export interface AdminConnectionConfig {
 const DEFAULT_TIMEOUT = 30_000
 
 function authHeaders(config: AdminConnectionConfig): Record<string, string> | undefined {
-  if (!config.token) return undefined
+  const headers: Record<string, string> = {}
+  if (typeof window !== 'undefined' && window.location.host) {
+    headers['X-SoloAPI-Entry-Host'] = window.location.host
+  }
+  if (!config.token) return Object.keys(headers).length ? headers : undefined
   const value = config.token.startsWith('Bearer ') ? config.token : `Bearer ${config.token}`
-  return { Authorization: value }
+  headers.Authorization = value
+  return headers
 }
 
 function trimBaseUrl(value: string): string {
