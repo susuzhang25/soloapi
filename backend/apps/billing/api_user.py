@@ -138,6 +138,11 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
             is_active=True,
             item_type="subscription",
         ).first()
+        if mapping:
+            try:
+                mapping = PaddleBillingService.ensure_subscription_price_mapping(mapping=mapping)
+            except ValueError as exc:
+                raise HttpError(400, str(exc)) from exc
     elif payload.item_type == "credit_pack" and payload.item_id:
         credit_pack = _visible_credit_pack_or_404(payload.item_id, product_context)
         if "paddle" not in _available_user_payment_methods(product_context.workspace_product):

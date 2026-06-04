@@ -218,6 +218,84 @@ class PaddleBillingService:
         return mapping
 
     @classmethod
+    def ensure_subscription_price_mapping(cls, *, mapping: PaymentPriceMapping) -> PaymentPriceMapping:
+        settings = PaymentSettings.load()
+        if not (settings.paddle_enabled and settings.paddle_api_key and settings.paddle_client_token):
+            raise ValueError("Paddle checkout is not configured")
+        if mapping.item_type != "subscription" or not mapping.plan_id:
+            raise ValueError("Paddle price is not mapped to a subscription plan")
+        try:
+            current_price = cls.get_price(
+                api_key=settings.paddle_api_key,
+                sandbox=settings.paddle_sandbox,
+                price_id=mapping.price_id,
+            )["data"]
+            unit_price = current_price.get("unit_price") or {}
+            currency_code = str(unit_price.get("currency_code") or "USD").upper()
+            amount = int(str(unit_price.get("amount") or "0"))
+            minimum = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code)
+            if current_price.get("status") == "active" and (minimum is None or amount >= minimum):
+                return mapping
+        except (ValueError, TypeError):
+            current_price = {}
+            unit_price = {}
+            currency_code = "USD"
+
+        minimum_amount = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code, 70)
+        product_id = str(current_price.get("product_id") or (mapping.metadata or {}).get("paddle_product_id") or "")
+        if not product_id:
+            product = cls.create_product(
+                api_key=settings.paddle_api_key,
+                sandbox=settings.paddle_sandbox,
+                payload={
+                    "name": f"SoloAPI {mapping.plan.name}",
+                    "description": mapping.plan.description or f"SoloAPI subscription plan {mapping.plan.slug}",
+                    "tax_category": "saas",
+                    "custom_data": {
+                        "soloapi_item_type": "subscription",
+                        "soloapi_plan_id": str(mapping.plan_id),
+                    },
+                },
+            )["data"]
+            product_id = product["id"]
+        price = cls.create_price(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            payload={
+                "product_id": product_id,
+                "name": mapping.plan.name,
+                "description": mapping.plan.description or f"SoloAPI subscription plan {mapping.plan.slug}",
+                "billing_cycle": {"interval": mapping.plan.billing_interval, "frequency": 1},
+                "unit_price": {"amount": str(minimum_amount), "currency_code": currency_code},
+                "quantity": {"minimum": 1, "maximum": 1},
+                "custom_data": {
+                    "soloapi_item_type": "subscription",
+                    "soloapi_plan_id": str(mapping.plan_id),
+                },
+            },
+        )["data"]
+        with db_transaction.atomic():
+            mapping.is_active = False
+            mapping.save(update_fields=["is_active", "updated_at"])
+            new_mapping, _ = PaymentPriceMapping.objects.update_or_create(
+                provider="paddle",
+                price_id=price["id"],
+                defaults={
+                    "item_type": "subscription",
+                    "workspace_product": mapping.workspace_product,
+                    "plan": mapping.plan,
+                    "credit_pack": None,
+                    "is_active": True,
+                    "metadata": {
+                        "paddle_product_id": product_id,
+                        "synced_amount": str(minimum_amount),
+                        "synced_currency": currency_code,
+                    },
+                },
+            )
+        return new_mapping
+
+    @classmethod
     def verify_signature(
         cls,
         *,
