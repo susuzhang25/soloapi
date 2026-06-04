@@ -476,33 +476,6 @@ def mbd_payment_callback(request):
 
 @csrf_exempt
 @require_POST
-def lemonsqueezy_payment_callback(request):
-    if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
-        return JsonResponse({"status": "error", "message": "content type must be application/json"}, status=415)
-
-    try:
-        payload = json.loads(request.body)
-    except json.JSONDecodeError:
-        return JsonResponse({"status": "error", "message": "invalid json"}, status=400)
-
-    try:
-        PaymentService.handle_lemonsqueezy_webhook(
-            payload=payload,
-            raw_body=request.body,
-            signature=request.META.get("HTTP_X_SIGNATURE", ""),
-            event_name=request.META.get("HTTP_X_EVENT_NAME", ""),
-        )
-        return JsonResponse({"status": "ok"})
-    except ValueError as exc:
-        logger.warning("Lemon Squeezy webhook error: %s", exc)
-        return JsonResponse({"status": "error", "message": str(exc)}, status=400)
-    except Exception:
-        logger.exception("Lemon Squeezy webhook processing error")
-        return JsonResponse({"status": "error", "message": "server error"}, status=500)
-
-
-@csrf_exempt
-@require_POST
 def stripe_payment_callback(request):
     if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
         return JsonResponse({"status": "error", "message": "content type must be application/json"}, status=415)

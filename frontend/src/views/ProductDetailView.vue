@@ -328,7 +328,7 @@ function paymentProviderLabel(provider: string) {
   const labels: Record<string, string> = {
     wx: '微信支付',
     alipay: '支付宝',
-    lemonsqueezy: 'LemonSqueezy',
+    paddle: 'Paddle',
     stripe: 'Stripe',
   }
   return labels[provider] || provider

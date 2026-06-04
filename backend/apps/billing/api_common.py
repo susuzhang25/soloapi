@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from gateway.services.quota import normalize_model_scope
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan
 from apps.billing.schemas import CreditPackageIn
 
 
@@ -15,6 +15,9 @@ def _ts(dt) -> int | None:
 
 
 def credit_package_to_dict(package: CreditPackage) -> dict:
+    paddle_mapping = getattr(package, "active_paddle_mapping", None)
+    if isinstance(paddle_mapping, list):
+        paddle_mapping = paddle_mapping[0] if paddle_mapping else None
     return {
         "id": str(package.id),
         "workspace_product_id": str(package.workspace_product_id) if package.workspace_product_id else None,
@@ -31,6 +34,27 @@ def credit_package_to_dict(package: CreditPackage) -> dict:
         "sort_order": package.sort_order,
         "created_at": _ts(package.created_at),
         "updated_at": _ts(package.updated_at),
+        "paddle_price_id": paddle_mapping.price_id if paddle_mapping else "",
+    }
+
+
+def plan_to_dict(plan: Plan) -> dict:
+    paddle_mapping = getattr(plan, "active_paddle_mapping", None)
+    if isinstance(paddle_mapping, list):
+        paddle_mapping = paddle_mapping[0] if paddle_mapping else None
+    return {
+        "id": str(plan.id),
+        "workspace_product_id": str(plan.workspace_product_id) if plan.workspace_product_id else None,
+        "slug": plan.slug,
+        "name": plan.name,
+        "description": plan.description,
+        "monthly_credits": str(plan.monthly_credits),
+        "billing_interval": plan.billing_interval,
+        "is_active": plan.is_active,
+        "sort_order": plan.sort_order,
+        "paddle_price_id": paddle_mapping.price_id if paddle_mapping else "",
+        "created_at": _ts(plan.created_at),
+        "updated_at": _ts(plan.updated_at),
     }
 
 

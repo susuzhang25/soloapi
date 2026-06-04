@@ -336,8 +336,8 @@ def _payment_inheritance_summary() -> dict:
     providers = []
     if settings.mbd_enabled:
         providers.append("mbd")
-    if settings.lemonsqueezy_enabled:
-        providers.append("lemonsqueezy")
+    if settings.paddle_enabled:
+        providers.append("paddle")
     if settings.stripe_enabled:
         providers.append("stripe")
     if settings.alipay_enabled:
@@ -437,11 +437,11 @@ def _platform_payment_provider_records() -> list[dict]:
             "available": "alipay" in available_methods,
         },
         {
-            "key": "lemonsqueezy",
-            "label": "LemonSqueezy",
-            "source": "LemonSqueezy",
-            "system_enabled": bool(settings.lemonsqueezy_enabled),
-            "available": "lemonsqueezy" in available_methods,
+            "key": "paddle",
+            "label": "Paddle",
+            "source": "Paddle",
+            "system_enabled": bool(settings.paddle_enabled),
+            "available": bool(settings.paddle_enabled and settings.paddle_client_token),
         },
         {
             "key": "stripe",

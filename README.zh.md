@@ -38,7 +38,7 @@
 - **AI 网关** — 兼容 OpenAI、Anthropic、Gemini SDK 的统一代理入口
 - **管理后台** — 仪表盘、供应商、定价、路由、日志、用户、产品全功能管理
 - **用户门户** — API 密钥、模型浏览、信用充值、用量查询
-- **计费系统** — 套餐管理、多种支付渠道（Stripe/微信/支付宝/LemonSqueezy）
+- **计费系统** — 套餐管理、多种支付渠道（Stripe/微信/支付宝/Paddle）
 - **产品管理** — 多租户产品目录，基于能力的灵活配置
 - **数据库托管** — 按需为每个产品创建 PostgreSQL 数据库
 - **Agent 管理** — 检测并配置 Claude Code、Codex、OpenCode 等 AI 编程工具
@@ -72,7 +72,7 @@
 | **前置检查** | 流式请求前预扣信用（含 20% 输出缓冲），防透支 |
 | **流后计费** | 从 SSE 流中精确提取 token 用量进行结算 |
 | **死信队列** | 计费写入失败时入队重试，不丢失任何收入 |
-| **支付渠道** | Stripe、微信支付（MBD Pay）、支付宝（MBD Pay）、LemonSqueezy |
+| **支付渠道** | Stripe、微信支付（MBD Pay）、支付宝（MBD Pay）、Paddle |
 | **订单生命周期** | `pending → paid → granted`，幂等键防重复 |
 | **免费配额** | 按用户、按模型范围的免费额度 |
 | **日限额** | 按 API 密钥的每日消费上限 |
@@ -259,7 +259,7 @@ soloapi/
 │   │   ├── billing/         # 信用套餐、订单、成本计算、账单核对
 │   │   ├── products/        # 产品目录、工作区产品、能力系统
 │   │   ├── wallet/          # 信用账户、资金账簿（复式记账）
-│   │   ├── payment/         # 支付渠道：Stripe、微信、支付宝、LemonSqueezy
+│   │   ├── payment/         # 支付渠道：Stripe、微信、支付宝、Paddle
 │   │   ├── agents/          # Agent 运行时检测、模型配置
 │   │   ├── databases/       # 数据库托管和备份管理
 │   │   ├── users/           # 用户模型和认证

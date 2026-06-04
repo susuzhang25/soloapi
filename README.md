@@ -38,7 +38,7 @@ Deploy once and get:
 - **AI Gateway** — Unified API compatible with OpenAI, Anthropic, and Gemini SDKs
 - **Admin Console** — Dashboard, providers, pricing, routing, logs, users, products
 - **User Portal** — API keys, model browsing, credits, usage history
-- **Billing System** — Credit packages, payment providers (Stripe, WeChat Pay, Alipay, LemonSqueezy)
+- **Billing System** — Credit packages, payment providers (Stripe, WeChat Pay, Alipay, Paddle)
 - **Product Management** — Multi-tenant product catalog with capability-based configuration
 - **Database Provisioning** — On-demand PostgreSQL databases per product
 - **Agent Management** — Detect and configure local AI coding agents (Claude Code, Codex, OpenCode)
@@ -72,7 +72,7 @@ Deploy once and get:
 | **Pre-flight Check** | Credit reservation before streaming with 20% output buffer |
 | **Post-Stream Billing** | Accurate token usage billing extracted from SSE event streams |
 | **Dead-Letter Queue** | Failed billing writes queued for retry — never lose revenue |
-| **Payment Providers** | Stripe, WeChat Pay (MBD Pay), Alipay (MBD Pay), LemonSqueezy |
+| **Payment Providers** | Stripe, WeChat Pay (MBD Pay), Alipay (MBD Pay), Paddle |
 | **Order Lifecycle** | `pending → paid → granted` with idempotency key protection |
 | **Free Quotas** | Per-user request-quota based free tier with model scope restrictions |
 | **Daily Limits** | Per-API-key daily spending caps |
@@ -260,7 +260,7 @@ soloapi/
 │   │   ├── billing/         # Credit packages, orders, cost calculators, reconciliation
 │   │   ├── products/        # Product catalog, workspace products, capabilities
 │   │   ├── wallet/          # Credit accounts, ledger (double-entry)
-│   │   ├── payment/         # Payment providers: Stripe, WeChat, Alipay, LemonSqueezy
+│   │   ├── payment/         # Payment providers: Stripe, WeChat, Alipay, Paddle
 │   │   ├── agents/          # Agent runtime detection, model profiles
 │   │   ├── databases/       # Database provisioning & backup management
 │   │   ├── users/           # User model & authentication

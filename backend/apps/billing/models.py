@@ -129,6 +129,168 @@ class CreditPackage(models.Model):
         return self.name
 
 
+class Plan(models.Model):
+    INTERVAL_CHOICES = [
+        ("month", "Month"),
+        ("year", "Year"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="billing_plans",
+    )
+    slug = models.SlugField(max_length=120)
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    plan_code = models.CharField(max_length=120, blank=True, default="")
+    monthly_credits = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
+    billing_interval = models.CharField(max_length=16, choices=INTERVAL_CHOICES, default="month")
+    is_active = models.BooleanField(default=True)
+    sort_order = models.IntegerField(default=0)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "plans"
+        ordering = ["sort_order", "created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["workspace_product", "slug"], name="uniq_plan_product_slug"),
+            models.CheckConstraint(condition=Q(monthly_credits__gte=0), name="plan_monthly_credits_nonneg"),
+        ]
+        indexes = [
+            models.Index(fields=["workspace_product", "is_active"], name="plan_product_active_idx"),
+            models.Index(fields=["slug", "is_active"], name="plan_slug_active_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PaymentPriceMapping(models.Model):
+    ITEM_TYPE_CHOICES = [
+        ("subscription", "Subscription"),
+        ("credit_pack", "Credit pack"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=50, default="paddle")
+    price_id = models.CharField(max_length=100)
+    item_type = models.CharField(max_length=32, choices=ITEM_TYPE_CHOICES)
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="payment_price_mappings",
+    )
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, null=True, blank=True, related_name="price_mappings")
+    credit_pack = models.ForeignKey(
+        CreditPackage,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="price_mappings",
+    )
+    is_active = models.BooleanField(default=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "payment_price_mappings"
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "price_id"], name="uniq_payment_provider_price"),
+        ]
+        indexes = [
+            models.Index(fields=["provider", "item_type", "is_active"], name="ppm_provider_type_active_idx"),
+            models.Index(fields=["workspace_product", "is_active"], name="ppm_product_active_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.provider}:{self.price_id}"
+
+
+class Subscription(models.Model):
+    STATUS_CHOICES = [
+        ("active", "Active"),
+        ("trialing", "Trialing"),
+        ("past_due", "Past due"),
+        ("paused", "Paused"),
+        ("canceled", "Canceled"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=50, default="paddle")
+    provider_subscription_id = models.CharField(max_length=100)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="subscriptions")
+    workspace_product = models.ForeignKey(
+        "products.WorkspaceProduct",
+        on_delete=models.CASCADE,
+        related_name="subscriptions",
+    )
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="subscriptions")
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="active")
+    current_period_starts_at = models.DateTimeField(null=True, blank=True)
+    current_period_ends_at = models.DateTimeField(null=True, blank=True)
+    canceled_at = models.DateTimeField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "subscriptions"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "provider_subscription_id"], name="uniq_subscription_provider_id"),
+        ]
+        indexes = [
+            models.Index(fields=["workspace", "status"], name="sub_workspace_status_idx"),
+            models.Index(fields=["workspace_product", "status"], name="sub_product_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.provider}:{self.provider_subscription_id}"
+
+
+class PaymentEvent(models.Model):
+    STATUS_CHOICES = [
+        ("received", "Received"),
+        ("processed", "Processed"),
+        ("ignored", "Ignored"),
+        ("failed", "Failed"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=50, default="paddle")
+    provider_event_id = models.CharField(max_length=100)
+    event_type = models.CharField(max_length=100)
+    payload = models.JSONField(default=dict)
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="received")
+    error = models.TextField(blank=True, default="")
+    processed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "payment_events"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "provider_event_id"], name="uniq_payment_provider_event"),
+        ]
+        indexes = [
+            models.Index(fields=["provider", "event_type"], name="payment_event_type_idx"),
+            models.Index(fields=["status", "created_at"], name="payment_event_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.provider}:{self.provider_event_id}"
+
+
 class CreditRechargeOrder(models.Model):
     STATUS_CHOICES = [
         ("pending", "Pending"),
@@ -221,5 +383,9 @@ class CreditRechargeOrder(models.Model):
 __all__ = [
     "CreditPackage",
     "CreditRechargeOrder",
+    "PaymentEvent",
+    "PaymentPriceMapping",
+    "Plan",
+    "Subscription",
     "UserRequestQuota",
 ]

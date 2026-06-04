@@ -7,12 +7,13 @@ from decimal import Decimal
 import pytest
 from django.test import Client
 
-from apps.billing.models import CreditPackage
+from apps.billing.models import CreditPackage, PaymentEvent, PaymentPriceMapping, Plan, Subscription
+from apps.billing.paddle import PaddleBillingService
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
-from apps.payment.providers.lemonsqueezy import CHECKOUTS_URL, LemonSqueezyProvider
 from apps.payment.providers.stripe import CHECKOUT_SESSIONS_URL, StripeProvider
 from apps.payment.services import PaymentService
+from apps.products.services import ProductInstallationService
 from apps.users.models import User
 
 
@@ -27,9 +28,11 @@ class FakeResponse:
         return self._data
 
 
-def signed_lemonsqueezy_body(payload: dict, secret: str = "whsec") -> tuple[bytes, str]:
+def signed_paddle_body(payload: dict, secret: str = "whsec") -> tuple[bytes, str]:
     raw = json.dumps(payload, separators=(",", ":")).encode()
-    return raw, hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    timestamp = str(int(time.time()))
+    signature = hmac.new(secret.encode(), f"{timestamp}:".encode() + raw, hashlib.sha256).hexdigest()
+    return raw, f"ts={timestamp};h1={signature}"
 
 
 def signed_stripe_body(payload: dict, secret: str = "whsec") -> tuple[bytes, str]:
@@ -39,45 +42,42 @@ def signed_stripe_body(payload: dict, secret: str = "whsec") -> tuple[bytes, str
     return raw, f"t={timestamp},v1={signature}"
 
 
-def test_lemonsqueezy_provider_creates_hosted_checkout(monkeypatch):
-    calls = []
+@pytest.mark.django_db(transaction=True)
+def test_paddle_checkout_payload_returns_price_mapping_and_custom_data():
+    settings = PaymentSettings.load()
+    settings.paddle_enabled = True
+    settings.paddle_client_token = "test_client_token"
+    settings.paddle_sandbox = True
+    settings.save()
 
-    def fake_post(url, *, headers, json, timeout):
-        calls.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
-        return FakeResponse({"data": {"attributes": {"url": "https://checkout.lemonsqueezy.com/123"}}})
-
-    monkeypatch.setattr("apps.payment.providers.lemonsqueezy.httpx.post", fake_post)
-    provider = LemonSqueezyProvider(
-        api_key="api-key",
-        signing_secret="whsec",
-        store_id="123",
-        variant_id="456",
-        test_mode=True,
+    user = User.objects.create_user(username="paddle-checkout", email="paddle-checkout@example.com")
+    context = ProductInstallationService.bootstrap_account(user)
+    credit_pack = CreditPackage.objects.create(
+        workspace_product=context.workspace_product,
+        name="Credits 100K",
+        package_type="credit",
+        price_amount=Decimal("10.00"),
+        price_currency="USD",
+        credit_amount=Decimal("100000"),
+        is_active=True,
+    )
+    mapping = PaymentPriceMapping.objects.create(
+        provider="paddle",
+        price_id="pri_credit",
+        item_type="credit_pack",
+        workspace_product=context.workspace_product,
+        credit_pack=credit_pack,
     )
 
-    result = provider.create_checkout(
-        order_no="CR100",
-        order_id="order-id",
-        user_id="user-id",
-        user_email="user@example.com",
-        amount="19.90",
-        currency="USD",
-        description="Starter",
-        payway="lemonsqueezy",
-        return_url="https://soloapi.example/user/credits",
-    )
+    checkout = PaddleBillingService.checkout_payload(account=user, mapping=mapping)
 
-    assert result.pay_url == "https://checkout.lemonsqueezy.com/123"
-    assert calls[0]["url"] == CHECKOUTS_URL
-    assert calls[0]["headers"]["Authorization"] == "Bearer api-key"
-    attributes = calls[0]["json"]["data"]["attributes"]
-    assert attributes["custom_price"] == 1990
-    assert attributes["test_mode"] is True
-    assert attributes["product_options"]["redirect_url"] == "https://soloapi.example/user/credits"
-    assert attributes["checkout_data"]["email"] == "user@example.com"
-    assert attributes["checkout_data"]["custom"]["soloapi_order_id"] == "order-id"
-    assert calls[0]["json"]["data"]["relationships"]["store"]["data"]["id"] == "123"
-    assert calls[0]["json"]["data"]["relationships"]["variant"]["data"]["id"] == "456"
+    assert checkout.price_id == "pri_credit"
+    assert checkout.client_token == "test_client_token"
+    assert checkout.environment == "sandbox"
+    assert checkout.custom_data["soloapi_account_id"] == str(user.pk)
+    assert checkout.custom_data["soloapi_workspace_id"] == str(context.workspace.pk)
+    assert checkout.custom_data["soloapi_workspace_product_id"] == str(context.workspace_product.pk)
+    assert checkout.custom_data["soloapi_price_mapping_id"] == str(mapping.pk)
 
 
 def test_stripe_provider_creates_checkout_session(monkeypatch):
@@ -110,53 +110,109 @@ def test_stripe_provider_creates_checkout_session(monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_lemonsqueezy_webhook_grants_matching_order():
+def test_paddle_credit_pack_webhook_grants_once():
     settings = PaymentSettings.load()
-    settings.lemonsqueezy_enabled = True
-    settings.lemonsqueezy_api_key = "api-key"
-    settings.lemonsqueezy_signing_secret = "whsec"
-    settings.lemonsqueezy_store_id = "123"
-    settings.lemonsqueezy_variant_id = "456"
+    settings.paddle_enabled = True
+    settings.paddle_webhook_secret = "whsec"
     settings.save()
 
-    user = User.objects.create(username="lemon-user", email="lemon@example.com", balance=Decimal("0"))
+    user = User.objects.create_user(username="paddle-pack", email="paddle-pack@example.com", balance=Decimal("0"))
+    context = ProductInstallationService.bootstrap_account(user)
     package = CreditPackage.objects.create(
-        name="Starter",
+        workspace_product=context.workspace_product,
+        name="Credits",
         package_type="credit",
-        price_amount=Decimal("19.90"),
+        price_amount=Decimal("10.00"),
         price_currency="USD",
         credit_amount=Decimal("100"),
+        is_active=True,
     )
-    order = PackageGrantService.create_order(user=user, package=package)
+    mapping = PaymentPriceMapping.objects.create(
+        provider="paddle",
+        price_id="pri_pack",
+        item_type="credit_pack",
+        workspace_product=context.workspace_product,
+        credit_pack=package,
+    )
     payload = {
-        "meta": {
-            "event_name": "order_created",
-            "custom_data": {"soloapi_order_id": str(order.id), "soloapi_order_no": order.order_no},
-        },
+        "event_id": "evt_pack_1",
+        "event_type": "transaction.completed",
         "data": {
-            "id": "ls-order-1",
-            "attributes": {
-                "identifier": "identifier-1",
-                "total": 1990,
-                "currency": "USD",
+            "id": "txn_1",
+            "custom_data": {"soloapi_price_mapping_id": str(mapping.pk), "soloapi_account_id": str(user.pk)},
+        },
+    }
+    raw, signature = signed_paddle_body(payload)
+
+    assert PaddleBillingService.verify_signature(raw_body=raw, signature_header=signature, webhook_secret="whsec")
+    first_event = PaddleBillingService.process_webhook(payload=payload)
+    second_event = PaddleBillingService.process_webhook(payload=payload)
+
+    user.refresh_from_db()
+    assert user.balance == Decimal("100.000000")
+    assert first_event.pk == second_event.pk
+    assert PaymentEvent.objects.filter(provider="paddle", provider_event_id="evt_pack_1").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_paddle_subscription_lifecycle_grants_monthly_credits_and_cancels():
+    user = User.objects.create_user(username="paddle-sub", email="paddle-sub@example.com", balance=Decimal("0"))
+    context = ProductInstallationService.bootstrap_account(user)
+    plan = Plan.objects.create(
+        workspace_product=context.workspace_product,
+        slug="pro_monthly",
+        name="Pro Monthly",
+        monthly_credits=Decimal("250"),
+    )
+    mapping = PaymentPriceMapping.objects.create(
+        provider="paddle",
+        price_id="pri_sub",
+        item_type="subscription",
+        workspace_product=context.workspace_product,
+        plan=plan,
+    )
+    activated_payload = {
+        "event_id": "evt_sub_1",
+        "event_type": "subscription.activated",
+        "data": {
+            "id": "sub_1",
+            "status": "active",
+            "custom_data": {"soloapi_price_mapping_id": str(mapping.pk), "soloapi_workspace_id": str(context.workspace.pk)},
+            "current_billing_period": {
+                "starts_at": "2026-06-04T00:00:00Z",
+                "ends_at": "2026-07-04T00:00:00Z",
             },
         },
     }
-    raw, signature = signed_lemonsqueezy_body(payload)
 
-    PaymentService.handle_lemonsqueezy_webhook(
-        payload=payload,
-        raw_body=raw,
-        signature=signature,
-        event_name="order_created",
-    )
+    PaddleBillingService.process_webhook(payload=activated_payload)
+    PaddleBillingService.process_webhook(payload=activated_payload)
 
-    order.refresh_from_db()
     user.refresh_from_db()
-    assert order.status == "granted"
-    assert order.payment_provider == "lemonsqueezy"
-    assert order.payment_trade_no == "ls-order-1"
-    assert user.balance == Decimal("100.000000")
+    context.workspace.refresh_from_db()
+    subscription = Subscription.objects.get(provider="paddle", provider_subscription_id="sub_1")
+    assert subscription.status == "active"
+    assert context.workspace.settings["billing_plan"]["slug"] == "pro_monthly"
+    assert user.balance == Decimal("250.000000")
+
+    canceled_payload = {
+        "event_id": "evt_sub_2",
+        "event_type": "subscription.canceled",
+        "data": {
+            "id": "sub_1",
+            "status": "canceled",
+            "custom_data": {"soloapi_price_mapping_id": str(mapping.pk), "soloapi_workspace_id": str(context.workspace.pk)},
+        },
+    }
+
+    PaddleBillingService.process_webhook(payload=canceled_payload)
+
+    user.refresh_from_db()
+    subscription.refresh_from_db()
+    context.workspace.refresh_from_db()
+    assert subscription.status == "canceled"
+    assert context.workspace.settings["billing_plan"]["slug"] == "free"
+    assert user.balance == Decimal("250.000000")
 
 
 @pytest.mark.django_db(transaction=True)
@@ -202,21 +258,17 @@ def test_stripe_webhook_grants_matching_order():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_lemonsqueezy_callback_rejects_bad_signature():
+def test_paddle_callback_rejects_bad_signature():
     settings = PaymentSettings.load()
-    settings.lemonsqueezy_enabled = True
-    settings.lemonsqueezy_api_key = "api-key"
-    settings.lemonsqueezy_signing_secret = "whsec"
-    settings.lemonsqueezy_store_id = "123"
-    settings.lemonsqueezy_variant_id = "456"
+    settings.paddle_enabled = True
+    settings.paddle_webhook_secret = "whsec"
     settings.save()
 
     response = Client().post(
-        "/api/lemonsqueezy/callback",
-        data=json.dumps({"meta": {"event_name": "order_created"}}),
+        "/api/webhooks/paddle",
+        data=json.dumps({"event_id": "evt_bad", "event_type": "transaction.completed"}),
         content_type="application/json",
-        HTTP_X_SIGNATURE="bad",
-        HTTP_X_EVENT_NAME="order_created",
+        HTTP_PADDLE_SIGNATURE="bad",
     )
 
     assert response.status_code == 400

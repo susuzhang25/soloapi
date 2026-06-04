@@ -20,15 +20,33 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   cancelMyRechargeOrder,
+  createBillingCheckout,
   createMyRechargeOrder,
+  getBillingCatalog,
   listMyRechargeOrders,
   listPaymentMethods,
-  listUserCreditPackages,
+  type BillingPlan,
   payMyRechargeOrder,
   type CreditPackage,
   type RechargeOrder,
 } from '@/lib/user-api'
 import { cn } from '@/lib/utils'
+
+declare global {
+  interface Window {
+    Paddle?: {
+      Environment?: { set: (environment: 'sandbox') => void }
+      Initialize: (options: { token: string; eventCallback?: (event: { name?: string }) => void }) => void
+      Checkout: {
+        open: (options: {
+          items: Array<{ priceId: string; quantity: number }>
+          customData: Record<string, string>
+          settings?: { successUrl?: string }
+        }) => void
+      }
+    }
+  }
+}
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const userToken = useStorage('soloapi.user.token', '')
@@ -36,6 +54,7 @@ const { t, locale } = useI18n()
 const route = useRoute()
 
 const packages = ref<CreditPackage[]>([])
+const plans = ref<BillingPlan[]>([])
 const orders = ref<RechargeOrder[]>([])
 const isLoading = ref(false)
 const packageTab = ref<'credit' | 'request_quota'>('credit')
@@ -54,6 +73,7 @@ const checkoutState = ref<{
   orderNo?: string
 } | null>(null)
 let checkoutPollTimer: number | null = null
+let paddleScriptPromise: Promise<void> | null = null
 
 const connection = computed(() => ({
   baseUrl: adminBaseUrl.value.trim(),
@@ -246,7 +266,7 @@ function startCheckoutPolling(orderId: string) {
 }
 
 function preferredPayway(methods: string[]) {
-  if (methods.includes('lemonsqueezy')) return 'lemonsqueezy'
+  if (methods.includes('paddle')) return 'paddle'
   if (methods.includes('alipay')) return 'alipay'
   if (methods.includes('wx')) return 'wx'
   return methods[0]
@@ -255,19 +275,39 @@ function preferredPayway(methods: string[]) {
 function paymentMethodLabel(method: string): string {
   if (method === 'wx') return t('user.credits.payWechat')
   if (method === 'alipay') return t('user.credits.payAlipay')
-  if (method === 'lemonsqueezy') return t('user.credits.payLemonSqueezy')
   return method
+}
+
+function loadPaddleScript(): Promise<void> {
+  if (window.Paddle) return Promise.resolve()
+  if (paddleScriptPromise) return paddleScriptPromise
+  paddleScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://cdn.paddle.com/paddle/v2/paddle.js"]')
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true })
+      existing.addEventListener('error', () => reject(new Error('Paddle.js failed to load')), { once: true })
+      return
+    }
+    const script = document.createElement('script')
+    script.src = 'https://cdn.paddle.com/paddle/v2/paddle.js'
+    script.async = true
+    script.addEventListener('load', () => resolve(), { once: true })
+    script.addEventListener('error', () => reject(new Error('Paddle.js failed to load')), { once: true })
+    document.head.appendChild(script)
+  })
+  return paddleScriptPromise
 }
 
 async function fetchData() {
   isLoading.value = true
   feedback.value = null
   try {
-    const [packageRows, orderRows] = await Promise.all([
-      listUserCreditPackages(connection.value),
+    const [catalog, orderRows] = await Promise.all([
+      getBillingCatalog(connection.value),
       listMyRechargeOrders(connection.value),
     ])
-    packages.value = packageRows
+    packages.value = catalog.credit_packs
+    plans.value = catalog.plans
     orders.value = orderRows
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -276,23 +316,70 @@ async function fetchData() {
   }
 }
 
-async function buyPackage(pkg: CreditPackage) {
-  if (purchasingPackageId.value) return
-  const amount = `${pkg.price_amount} ${pkg.price_currency}`
-  const paymentWindow = window.open('', '_blank')
-  if (!paymentWindow) {
-    setFeedback('error', t('user.credits.paymentPopupBlocked'))
-    return
-  }
-  writePaymentWindowMessage(paymentWindow, t('user.credits.paymentPreparing'))
-  purchasingPackageId.value = pkg.id
-  feedback.value = null
+async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', itemId: string, label: string) {
   checkoutState.value = {
     status: 'creating',
     title: t('user.credits.paymentCreatingOrder'),
-    description: t('user.credits.paymentCreatingDescription', { name: pkg.name, amount }),
+    description: t('user.credits.paymentCreatingDescription', { name: label, amount: t('user.credits.payPaddle') }),
   }
+  const checkout = await createBillingCheckout(connection.value, itemType, itemId)
+  await loadPaddleScript()
+  if (!window.Paddle) throw new Error('Paddle.js failed to initialize')
+  if (checkout.environment === 'sandbox') {
+    window.Paddle.Environment?.set('sandbox')
+  }
+  window.Paddle.Initialize({
+    token: checkout.client_token,
+    eventCallback(event) {
+      if (event?.name === 'checkout.completed') {
+        checkoutState.value = {
+          status: 'success',
+          title: t('user.credits.paymentCompletedTitle'),
+          description: t('user.credits.paddleCompletedDescription'),
+        }
+        setFeedback('success', t('user.credits.paddleCompletedDescription'))
+        void fetchData()
+      }
+    },
+  })
+  checkoutState.value = {
+    status: 'opening',
+    title: t('user.credits.paymentOpening'),
+    description: t('user.credits.paddleOpeningDescription', { name: label }),
+  }
+  window.Paddle.Checkout.open({
+    items: [{ priceId: checkout.price_id, quantity: 1 }],
+    customData: checkout.custom_data,
+    settings: { successUrl: window.location.href },
+  })
+  checkoutState.value = {
+    status: 'waiting',
+    title: t('user.credits.paymentWaitingTitle'),
+    description: t('user.credits.paddleWaitingDescription'),
+  }
+}
+
+async function buyPackage(pkg: CreditPackage) {
+  if (purchasingPackageId.value) return
+  const amount = `${pkg.price_amount} ${pkg.price_currency}`
+  purchasingPackageId.value = pkg.id
+  feedback.value = null
   try {
+    if (pkg.paddle_price_id) {
+      await openPaddleCheckout('credit_pack', pkg.id, pkg.name)
+      return
+    }
+    const paymentWindow = window.open('', '_blank')
+    if (!paymentWindow) {
+      setFeedback('error', t('user.credits.paymentPopupBlocked'))
+      return
+    }
+    writePaymentWindowMessage(paymentWindow, t('user.credits.paymentPreparing'))
+    checkoutState.value = {
+      status: 'creating',
+      title: t('user.credits.paymentCreatingOrder'),
+      description: t('user.credits.paymentCreatingDescription', { name: pkg.name, amount }),
+    }
     const methodResult = await listPaymentMethods(connection.value)
     if (!methodResult.methods.length) throw new Error(t('user.credits.noPaymentMethods'))
     const order = await createMyRechargeOrder(connection.value, pkg.id)
@@ -316,7 +403,29 @@ async function buyPackage(pkg: CreditPackage) {
     setFeedback('success', t('user.credits.paymentPageOpened', { order: order.order_no }))
     startCheckoutPolling(order.id)
   } catch (error) {
-    paymentWindow.close()
+    const message = error instanceof Error ? error.message : String(error)
+    checkoutState.value = {
+      status: 'error',
+      title: t('user.credits.paymentFailedTitle'),
+      description: message,
+    }
+    setFeedback('error', message)
+  } finally {
+    purchasingPackageId.value = null
+  }
+}
+
+async function buyPlan(plan: BillingPlan) {
+  if (purchasingPackageId.value) return
+  if (!plan.paddle_price_id) {
+    setFeedback('error', t('user.credits.noPaymentMethods'))
+    return
+  }
+  purchasingPackageId.value = plan.id
+  feedback.value = null
+  try {
+    await openPaddleCheckout('subscription', plan.id, plan.name)
+  } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     checkoutState.value = {
       status: 'error',
@@ -454,6 +563,37 @@ onUnmounted(clearCheckoutPoll)
     </div>
 
     <section v-if="!showOrders" class="space-y-5">
+      <div v-if="plans.length" class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-950">{{ t('user.credits.subscriptionPlans') }}</h2>
+        </div>
+        <div class="grid gap-4 lg:grid-cols-3">
+          <article
+            v-for="plan in plans"
+            :key="plan.id"
+            class="flex min-h-[280px] flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-colors hover:border-slate-300"
+          >
+            <div>
+              <div class="text-lg font-semibold text-slate-950">{{ plan.name }}</div>
+              <p class="mt-2 min-h-[44px] text-sm leading-6 text-slate-600">{{ plan.description || t('user.credits.subscriptionPlanHint') }}</p>
+            </div>
+            <div class="mt-5 flex items-baseline gap-2">
+              <span class="text-4xl font-semibold tracking-tight text-slate-950">{{ formatNumber(plan.monthly_credits) }}</span>
+              <span class="text-sm text-slate-500">{{ t('user.credits.monthlyCredits') }}</span>
+            </div>
+            <Button
+              class="mt-auto h-10 rounded-full bg-slate-950 text-white hover:bg-slate-800"
+              :disabled="!!purchasingPackageId || !plan.paddle_price_id"
+              @click="buyPlan(plan)"
+            >
+              <LoaderCircle v-if="purchasingPackageId === plan.id" class="mr-2 size-4 animate-spin" />
+              <ShoppingCart v-else class="mr-2 size-4" />
+              {{ t('user.credits.subscribeNow') }}
+            </Button>
+          </article>
+        </div>
+      </div>
+
       <div class="mx-auto grid h-10 max-w-sm grid-cols-2 rounded-full bg-slate-200/70 p-1">
         <button
           :class="cn(

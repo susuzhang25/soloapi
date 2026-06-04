@@ -129,6 +129,34 @@ export interface CreditPackage {
   sort_order: number
   created_at: number | null
   updated_at: number | null
+  paddle_price_id: string
+}
+
+export interface BillingPlan {
+  id: string
+  workspace_product_id: string | null
+  slug: string
+  name: string
+  description: string
+  monthly_credits: string
+  billing_interval: string
+  is_active: boolean
+  sort_order: number
+  paddle_price_id: string
+  created_at: number | null
+  updated_at: number | null
+}
+
+export interface BillingCatalog {
+  plans: BillingPlan[]
+  credit_packs: CreditPackage[]
+}
+
+export interface PaddleCheckoutPayload {
+  price_id: string
+  custom_data: Record<string, string>
+  client_token: string
+  environment: 'sandbox' | 'production'
 }
 
 export interface RechargeOrder {
@@ -296,6 +324,27 @@ export interface UserTransaction {
   created_at: number | null
 }
 
+export async function getBillingCatalog(config: AdminConnectionConfig): Promise<BillingCatalog> {
+  try {
+    const r = await rootClient(config).get<BillingCatalog>('/api/billing/catalog')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createBillingCheckout(
+  config: AdminConnectionConfig,
+  itemType: 'subscription' | 'credit_pack',
+  itemId: string,
+): Promise<PaddleCheckoutPayload> {
+  try {
+    const r = await rootClient(config).post<PaddleCheckoutPayload>('/api/billing/checkout', {
+      item_type: itemType,
+      item_id: itemId,
+    })
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export interface UserTransactionListResponse {
   total: number
   page: number
@@ -425,7 +474,7 @@ export async function listAdminCreditPackages(config: AdminConnectionConfig): Pr
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
-export type CreditPackagePayload = Omit<CreditPackage, 'id' | 'created_at' | 'updated_at'>
+export type CreditPackagePayload = Omit<CreditPackage, 'id' | 'created_at' | 'updated_at' | 'paddle_price_id'>
 
 export async function createAdminCreditPackage(
   config: AdminConnectionConfig,

@@ -33,10 +33,24 @@ class CreditPackageOut(Schema):
     sort_order: int
     created_at: int | None = None
     updated_at: int | None = None
+    paddle_price_id: str = ""
 
 
 class RechargeOrderCreateIn(Schema):
     package_id: uuid.UUID
+
+
+class PaddleCheckoutIn(Schema):
+    item_type: str
+    item_id: uuid.UUID | None = None
+    price_id: str | None = None
+
+
+class PaddleCheckoutOut(Schema):
+    price_id: str
+    custom_data: dict
+    client_token: str
+    environment: str = "sandbox"
 
 
 class RechargeOrderMarkPaidIn(Schema):

@@ -1,12 +1,20 @@
 from urllib.parse import urlencode
 
+from django.db.models import Prefetch
 from gateway.api.deps import _require_auth
 from ninja import Router
 from ninja.errors import HttpError
 
-from apps.billing.api_common import credit_package_to_dict, recharge_order_to_dict
-from apps.billing.models import CreditPackage, CreditRechargeOrder
-from apps.billing.schemas import CreditPackageOut, RechargeOrderCreateIn, RechargeOrderOut
+from apps.billing.api_common import credit_package_to_dict, plan_to_dict, recharge_order_to_dict
+from apps.billing.models import CreditPackage, CreditRechargeOrder, PaymentPriceMapping, Plan
+from apps.billing.paddle import PaddleBillingService
+from apps.billing.schemas import (
+    CreditPackageOut,
+    PaddleCheckoutIn,
+    PaddleCheckoutOut,
+    RechargeOrderCreateIn,
+    RechargeOrderOut,
+)
 from apps.billing.services import PackageGrantService
 from apps.payment.schemas import PayOrderIn
 from apps.payment.services import PaymentService
@@ -33,8 +41,86 @@ def list_user_credit_packages(request):
         if enabled_ids:
             platform_packages = platform_packages.filter(pk__in=enabled_ids)
         packages = packages | platform_packages
-    packages = packages.order_by("sort_order", "price_amount", "created_at")
+    packages = packages.order_by("sort_order", "price_amount", "created_at").prefetch_related(
+        Prefetch(
+            "price_mappings",
+            queryset=PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="credit_pack"),
+            to_attr="active_paddle_mapping",
+        )
+    )
     return [credit_package_to_dict(package) for package in packages]
+
+
+@router.get("/billing/catalog")
+@_require_auth
+def get_billing_catalog(request):
+    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    plan_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="subscription")
+    pack_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="credit_pack")
+    plans = (
+        Plan.objects.filter(is_active=True)
+        .filter(workspace_product__isnull=True)
+        .order_by("sort_order", "created_at")
+        .prefetch_related(Prefetch("price_mappings", queryset=plan_mappings, to_attr="active_paddle_mapping"))
+    )
+    product_plans = (
+        Plan.objects.filter(is_active=True, workspace_product=product_context.workspace_product)
+        .order_by("sort_order", "created_at")
+        .prefetch_related(Prefetch("price_mappings", queryset=plan_mappings, to_attr="active_paddle_mapping"))
+    )
+    packages = (
+        CreditPackage.objects.filter(is_active=True, workspace_product=product_context.workspace_product)
+        .order_by("sort_order", "price_amount", "created_at")
+        .prefetch_related(Prefetch("price_mappings", queryset=pack_mappings, to_attr="active_paddle_mapping"))
+    )
+    platform_packages = (
+        CreditPackage.objects.filter(is_active=True, workspace_product__isnull=True)
+        .order_by("sort_order", "price_amount", "created_at")
+        .prefetch_related(Prefetch("price_mappings", queryset=pack_mappings, to_attr="active_paddle_mapping"))
+    )
+    return {
+        "plans": [plan_to_dict(plan) for plan in list(plans) + list(product_plans)],
+        "credit_packs": [credit_package_to_dict(package) for package in list(packages) + list(platform_packages)],
+    }
+
+
+@router.post("/billing/checkout", response=PaddleCheckoutOut)
+@_require_auth
+def create_billing_checkout(request, payload: PaddleCheckoutIn):
+    mapping = None
+    if payload.price_id:
+        mapping = PaymentPriceMapping.objects.filter(
+            provider="paddle",
+            price_id=payload.price_id,
+            is_active=True,
+            item_type=payload.item_type,
+        ).first()
+    elif payload.item_type == "subscription" and payload.item_id:
+        mapping = PaymentPriceMapping.objects.filter(
+            provider="paddle",
+            plan_id=payload.item_id,
+            is_active=True,
+            item_type="subscription",
+        ).first()
+    elif payload.item_type == "credit_pack" and payload.item_id:
+        mapping = PaymentPriceMapping.objects.filter(
+            provider="paddle",
+            credit_pack_id=payload.item_id,
+            is_active=True,
+            item_type="credit_pack",
+        ).first()
+    if not mapping:
+        raise HttpError(404, "Paddle price mapping not found")
+    try:
+        result = PaddleBillingService.checkout_payload(account=request.api_user, mapping=mapping)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return {
+        "price_id": result.price_id,
+        "custom_data": result.custom_data,
+        "client_token": result.client_token,
+        "environment": result.environment,
+    }
 
 
 @router.get("/user/recharge-orders", response=list[RechargeOrderOut])
@@ -99,7 +185,7 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
         methods = PaymentService.available_methods()
         if payload.payway not in methods:
             raise ValueError("Unsupported payment method")
-        direct_checkout = payload.payway in {"lemonsqueezy", "stripe"}
+        direct_checkout = payload.payway == "stripe"
         direct_checkout = direct_checkout or (payload.payway == "alipay" and PaymentService.get_alipay_provider() is not None)
         direct_checkout = direct_checkout or (
             payload.payway == "wx" and PaymentService.get_wechat_pay_provider() is not None

@@ -335,12 +335,11 @@ export interface PaymentSettings {
   mbd_enabled: boolean
   mbd_app_id: string
   mbd_app_key: string
-  lemonsqueezy_enabled: boolean
-  lemonsqueezy_api_key: string
-  lemonsqueezy_signing_secret: string
-  lemonsqueezy_store_id: string
-  lemonsqueezy_variant_id: string
-  lemonsqueezy_test_mode: boolean
+  paddle_enabled: boolean
+  paddle_api_key: string
+  paddle_client_token: string
+  paddle_webhook_secret: string
+  paddle_sandbox: boolean
   stripe_enabled: boolean
   stripe_secret_key: string
   stripe_webhook_secret: string

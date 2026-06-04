@@ -459,8 +459,8 @@ const paymentSettings = ref<PaymentSettings | null>(null)
 const paymentLoading = ref(false)
 const paymentSaving = ref(false)
 const showMbdKey = ref(false)
-const showLemonApiKey = ref(false)
-const showLemonSigningSecret = ref(false)
+const showPaddleApiKey = ref(false)
+const showPaddleWebhookSecret = ref(false)
 const showStripeSecretKey = ref(false)
 const showStripeWebhookSecret = ref(false)
 const showAlipayPrivateKey = ref(false)
@@ -1172,67 +1172,58 @@ function onTabChange(tab: SettingsTab) {
           <CardHeader>
             <div class="flex items-center gap-2">
               <CreditCard class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.lemonTitle') }}</CardTitle>
+              <CardTitle class="text-base font-medium">{{ t('settings.paddleTitle') }}</CardTitle>
             </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.lemonDescription') }}</p>
+            <p class="text-sm text-muted-foreground">{{ t('settings.paddleDescription') }}</p>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="flex items-center justify-between">
-              <Label>{{ t('settings.lemonEnabled') }}</Label>
-              <Switch v-model:model-value="paymentSettings.lemonsqueezy_enabled" />
-            </div>
-            <div class="grid gap-4 sm:grid-cols-2">
-              <div class="space-y-2">
-                <Label>{{ t('settings.lemonStoreId') }}</Label>
-                <Input
-                  v-model="paymentSettings.lemonsqueezy_store_id"
-                  class="font-mono text-xs"
-                  :placeholder="t('settings.lemonStoreIdPlaceholder')"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label>{{ t('settings.lemonVariantId') }}</Label>
-                <Input
-                  v-model="paymentSettings.lemonsqueezy_variant_id"
-                  class="font-mono text-xs"
-                  :placeholder="t('settings.lemonVariantIdPlaceholder')"
-                />
-              </div>
+              <Label>{{ t('settings.paddleEnabled') }}</Label>
+              <Switch v-model:model-value="paymentSettings.paddle_enabled" />
             </div>
             <div class="space-y-2">
-              <Label>{{ t('settings.lemonApiKey') }}</Label>
+              <Label>{{ t('settings.paddleApiKey') }}</Label>
               <div class="flex items-center gap-2">
                 <Input
-                  v-model="paymentSettings.lemonsqueezy_api_key"
-                  :type="showLemonApiKey ? 'text' : 'password'"
+                  v-model="paymentSettings.paddle_api_key"
+                  :type="showPaddleApiKey ? 'text' : 'password'"
                   class="flex-1 font-mono text-xs"
-                  :placeholder="t('settings.lemonApiKeyPlaceholder')"
+                  :placeholder="t('settings.paddleApiKeyPlaceholder')"
                 />
-                <Button variant="ghost" size="sm" class="shrink-0" @click="showLemonApiKey = !showLemonApiKey">
-                  <Eye v-if="!showLemonApiKey" class="size-4" />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showPaddleApiKey = !showPaddleApiKey">
+                  <Eye v-if="!showPaddleApiKey" class="size-4" />
                   <EyeOff v-else class="size-4" />
                 </Button>
               </div>
             </div>
             <div class="space-y-2">
-              <Label>{{ t('settings.lemonSigningSecret') }}</Label>
+              <Label>{{ t('settings.paddleClientToken') }}</Label>
+              <Input
+                v-model="paymentSettings.paddle_client_token"
+                class="font-mono text-xs"
+                :placeholder="t('settings.paddleClientTokenPlaceholder')"
+              />
+              <p class="text-xs text-muted-foreground">{{ t('settings.paddleClientTokenHelp') }}</p>
+            </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.paddleWebhookSecret') }}</Label>
               <div class="flex items-center gap-2">
                 <Input
-                  v-model="paymentSettings.lemonsqueezy_signing_secret"
-                  :type="showLemonSigningSecret ? 'text' : 'password'"
+                  v-model="paymentSettings.paddle_webhook_secret"
+                  :type="showPaddleWebhookSecret ? 'text' : 'password'"
                   class="flex-1 font-mono text-xs"
-                  :placeholder="t('settings.lemonSigningSecretPlaceholder')"
+                  :placeholder="t('settings.paddleWebhookSecretPlaceholder')"
                 />
-                <Button variant="ghost" size="sm" class="shrink-0" @click="showLemonSigningSecret = !showLemonSigningSecret">
-                  <Eye v-if="!showLemonSigningSecret" class="size-4" />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showPaddleWebhookSecret = !showPaddleWebhookSecret">
+                  <Eye v-if="!showPaddleWebhookSecret" class="size-4" />
                   <EyeOff v-else class="size-4" />
                 </Button>
               </div>
-              <p class="text-xs text-muted-foreground">{{ t('settings.lemonWebhookHelp') }}</p>
+              <p class="text-xs text-muted-foreground">{{ t('settings.paddleWebhookHelp') }}</p>
             </div>
             <div class="flex items-center justify-between">
-              <Label>{{ t('settings.lemonTestMode') }}</Label>
-              <Switch v-model:model-value="paymentSettings.lemonsqueezy_test_mode" />
+              <Label>{{ t('settings.paddleSandbox') }}</Label>
+              <Switch v-model:model-value="paymentSettings.paddle_sandbox" />
             </div>
           </CardContent>
         </Card>
