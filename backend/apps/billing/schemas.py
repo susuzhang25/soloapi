@@ -9,6 +9,7 @@ class CreditPackageIn(Schema):
     package_type: str = "credit"
     price_amount: str = "0"
     price_currency: str = "CNY"
+    payment_provider: str = "wx"
     credit_amount: str = "0"
     request_count: int = 0
     model_scope: str = "*"
@@ -25,6 +26,7 @@ class CreditPackageOut(Schema):
     package_type: str
     price_amount: str
     price_currency: str
+    payment_provider: str = "wx"
     credit_amount: str
     request_count: int
     model_scope: str
@@ -34,6 +36,36 @@ class CreditPackageOut(Schema):
     created_at: int | None = None
     updated_at: int | None = None
     paddle_price_id: str = ""
+
+
+class PlanIn(Schema):
+    slug: str
+    name: str
+    description: str = ""
+    monthly_credits: str = "0"
+    billing_interval: str = "month"
+    price_amount: str = "0"
+    price_currency: str = "USD"
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class PlanOut(Schema):
+    id: str
+    workspace_product_id: str | None = None
+    slug: str
+    name: str
+    description: str = ""
+    plan_code: str = ""
+    monthly_credits: str
+    billing_interval: str
+    price_amount: str
+    price_currency: str
+    is_active: bool
+    sort_order: int
+    paddle_price_id: str = ""
+    created_at: int | None = None
+    updated_at: int | None = None
 
 
 class RechargeOrderCreateIn(Schema):

@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from gateway.services.quota import normalize_model_scope
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan
+from apps.billing.models import CreditPackage, CreditRechargeOrder, PaymentPriceMapping, Plan
 from apps.billing.schemas import CreditPackageIn
 
 
@@ -18,6 +18,17 @@ def credit_package_to_dict(package: CreditPackage) -> dict:
     paddle_mapping = getattr(package, "active_paddle_mapping", None)
     if isinstance(paddle_mapping, list):
         paddle_mapping = paddle_mapping[0] if paddle_mapping else None
+    if paddle_mapping is None and package.pk:
+        paddle_mapping = (
+            PaymentPriceMapping.objects.filter(
+                provider="paddle",
+                is_active=True,
+                item_type="credit_pack",
+                credit_pack=package,
+            )
+            .order_by("-created_at")
+            .first()
+        )
     return {
         "id": str(package.id),
         "workspace_product_id": str(package.workspace_product_id) if package.workspace_product_id else None,
@@ -26,6 +37,7 @@ def credit_package_to_dict(package: CreditPackage) -> dict:
         "package_type": package.package_type,
         "price_amount": str(package.price_amount),
         "price_currency": package.price_currency,
+        "payment_provider": package.payment_provider or "",
         "credit_amount": str(package.credit_amount),
         "request_count": package.request_count,
         "model_scope": package.model_scope,
@@ -42,14 +54,26 @@ def plan_to_dict(plan: Plan) -> dict:
     paddle_mapping = getattr(plan, "active_paddle_mapping", None)
     if isinstance(paddle_mapping, list):
         paddle_mapping = paddle_mapping[0] if paddle_mapping else None
+    metadata = dict(plan.metadata or {})
+    price_amount = str(metadata.get("price_amount") or "")
+    price_currency = str(metadata.get("price_currency") or "USD").upper()
+    if paddle_mapping:
+        mapping_metadata = dict(paddle_mapping.metadata or {})
+        price_currency = str(mapping_metadata.get("synced_currency") or price_currency or "USD").upper()
+        synced_amount = mapping_metadata.get("synced_amount")
+        if synced_amount is not None:
+            price_amount = str((Decimal(str(synced_amount or "0")) / Decimal("100")).quantize(Decimal("0.01")))
     return {
         "id": str(plan.id),
         "workspace_product_id": str(plan.workspace_product_id) if plan.workspace_product_id else None,
         "slug": plan.slug,
         "name": plan.name,
         "description": plan.description,
+        "plan_code": plan.plan_code,
         "monthly_credits": str(plan.monthly_credits),
         "billing_interval": plan.billing_interval,
+        "price_amount": price_amount or "0.00",
+        "price_currency": price_currency or "USD",
         "is_active": plan.is_active,
         "sort_order": plan.sort_order,
         "paddle_price_id": paddle_mapping.price_id if paddle_mapping else "",
@@ -109,10 +133,26 @@ def validate_credit_package_payload(payload: CreditPackageIn) -> dict:
     if package_type == "mixed" and credit_amount <= 0 and payload.request_count <= 0:
         raise ValueError("mixed package requires credit_amount or request_count")
 
+    payment_provider = (payload.payment_provider or "").strip().lower()
+    if payment_provider not in {"wx", "alipay", "paddle", "stripe"}:
+        raise ValueError("Invalid payment_provider")
+    price_currency = payment_currency_for_provider(payment_provider)
+
     model_scope = normalize_model_scope(payload.model_scope or "*") if payload.request_count > 0 else "*"
     return {
         "package_type": package_type,
         "price_amount": price_amount,
+        "price_currency": price_currency,
+        "payment_provider": payment_provider,
         "credit_amount": credit_amount,
         "model_scope": model_scope,
     }
+
+
+def payment_currency_for_provider(provider: str) -> str:
+    provider = (provider or "").strip().lower()
+    if provider in {"wx", "alipay"}:
+        return "CNY"
+    if provider in {"paddle", "stripe"}:
+        return "USD"
+    raise ValueError("Invalid payment_provider")

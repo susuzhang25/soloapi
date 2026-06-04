@@ -14,7 +14,14 @@ from django.db import IntegrityError
 from django.db import transaction as db_transaction
 from django.utils import dateparse, timezone
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder, PaymentEvent, PaymentPriceMapping, Plan, Subscription
+from apps.billing.models import (
+    CreditPackage,
+    CreditRechargeOrder,
+    PaymentEvent,
+    PaymentPriceMapping,
+    Plan,
+    Subscription,
+)
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
 from apps.products.models import WorkspaceProduct
@@ -261,6 +268,8 @@ class PaddleBillingService:
             raise ValueError("Paddle checkout is not configured")
         if mapping.item_type != "subscription" or not mapping.plan_id:
             raise ValueError("Paddle price is not mapped to a subscription plan")
+        desired_currency = str((mapping.metadata or {}).get("desired_currency") or "USD").upper()
+        desired_amount = str((mapping.metadata or {}).get("desired_amount") or "")
         try:
             current_price = cls.get_price(
                 api_key=settings.paddle_api_key,
@@ -271,14 +280,19 @@ class PaddleBillingService:
             currency_code = str(unit_price.get("currency_code") or "USD").upper()
             amount = int(str(unit_price.get("amount") or "0"))
             minimum = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code)
-            if current_price.get("status") == "active" and (minimum is None or amount >= minimum):
+            amount_matches = not desired_amount or str(amount) == desired_amount
+            currency_matches = not desired_currency or currency_code == desired_currency
+            if current_price.get("status") == "active" and amount_matches and currency_matches and (
+                minimum is None or amount >= minimum
+            ):
                 return mapping
         except (ValueError, TypeError):
             current_price = {}
             unit_price = {}
-            currency_code = "USD"
+            currency_code = desired_currency or "USD"
 
         minimum_amount = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code, 70)
+        price_amount = desired_amount or str(minimum_amount)
         product_id = str(current_price.get("product_id") or (mapping.metadata or {}).get("paddle_product_id") or "")
         if not product_id:
             product = cls.create_product(
@@ -303,7 +317,7 @@ class PaddleBillingService:
                 "name": mapping.plan.name,
                 "description": mapping.plan.description or f"SoloAPI subscription plan {mapping.plan.slug}",
                 "billing_cycle": {"interval": mapping.plan.billing_interval, "frequency": 1},
-                "unit_price": {"amount": str(minimum_amount), "currency_code": currency_code},
+                "unit_price": {"amount": price_amount, "currency_code": currency_code},
                 "quantity": {"minimum": 1, "maximum": 1},
                 "custom_data": {
                     "soloapi_item_type": "subscription",
@@ -325,7 +339,7 @@ class PaddleBillingService:
                     "is_active": True,
                     "metadata": {
                         "paddle_product_id": product_id,
-                        "synced_amount": str(minimum_amount),
+                        "synced_amount": price_amount,
                         "synced_currency": currency_code,
                     },
                 },

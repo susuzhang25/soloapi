@@ -20,6 +20,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  WalletCards,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -56,6 +57,7 @@ import {
   createProductPackage,
   createProductRelease,
   addProductUser,
+  adjustProductUserBalance,
   deleteProductDeploymentBinding,
   getProductCurrentConfig,
   getProductPayment,
@@ -69,6 +71,7 @@ import {
   listProductUsers,
   publishProductReleaseLive,
   publishProductReleaseTesting,
+  resetProductUserPassword,
   rollbackProductRelease,
   updateProductModels,
   updateProductPayment,
@@ -97,6 +100,7 @@ import {
 import { cn } from '@/lib/utils'
 
 type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'resources' | 'settings' | 'capabilities' | 'versions'
+type PaymentProviderRecord = NonNullable<ProductPaymentResponse['platform_payment_providers']>[number]
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
@@ -123,8 +127,13 @@ const loading = ref(false)
 const saving = ref(false)
 const actionId = ref('')
 const addUserDialogOpen = ref(false)
+const resetPasswordDialogOpen = ref(false)
+const balanceDialogOpen = ref(false)
 const packageDialogOpen = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+const selectedProductUser = ref<ProductUserRecord | null>(null)
+const resetPasswordForm = ref({ newPassword: '' })
+const balanceForm = ref({ amount: '', description: '' })
 
 const settingsForm = ref({
   name: '',
@@ -152,6 +161,7 @@ const packageForm = ref<ProductCreditPackagePayload>({
   package_type: 'credit',
   price_amount: '0',
   price_currency: 'CNY',
+  payment_provider: 'wx',
   credit_amount: '0',
   request_count: 0,
   model_scope: '*',
@@ -311,17 +321,22 @@ function displayModelProviders(model: ProductModelRecord) {
   return fallback || '-'
 }
 
-function paymentProvidersForDisplay() {
+function paymentProvidersForDisplay(): PaymentProviderRecord[] {
   if (!productPayment.value) return []
   if (productPayment.value.platform_payment_providers?.length) return productPayment.value.platform_payment_providers
-  return productPayment.value.available_platform_providers.map((provider) => ({
+  return productPayment.value.available_platform_providers.map((provider: string) => ({
     key: provider,
     label: paymentProviderLabel(provider),
     source: '平台支付',
+    currency: paymentProviderCurrency(provider),
     system_enabled: true,
     available: true,
     product_enabled: productPayment.value?.enabled_providers.includes(provider) || false,
   }))
+}
+
+function productPackagePaymentProviders(): PaymentProviderRecord[] {
+  return paymentProvidersForDisplay().filter((provider) => provider.product_enabled && provider.available)
 }
 
 function paymentProviderLabel(provider: string) {
@@ -332,6 +347,17 @@ function paymentProviderLabel(provider: string) {
     stripe: 'Stripe',
   }
   return labels[provider] || provider
+}
+
+function paymentProviderCurrency(provider: string): string {
+  const record = paymentProvidersForDisplay().find((item: PaymentProviderRecord) => item.key === provider)
+  if (record?.currency) return record.currency
+  if (provider === 'wx' || provider === 'alipay') return 'CNY'
+  return 'USD'
+}
+
+function syncPackagePaymentCurrency() {
+  packageForm.value.price_currency = paymentProviderCurrency(packageForm.value.payment_provider)
 }
 
 function syncForms() {
@@ -501,6 +527,68 @@ async function toggleProductUser(user: ProductUserRecord) {
   }
 }
 
+function openResetPasswordDialog(user: ProductUserRecord) {
+  selectedProductUser.value = user
+  resetPasswordForm.value = { newPassword: '' }
+  resetPasswordDialogOpen.value = true
+}
+
+async function confirmResetProductUserPassword() {
+  if (!product.value || !selectedProductUser.value) return
+  const password = resetPasswordForm.value.newPassword.trim()
+  if (!password) return
+  actionId.value = `reset-${selectedProductUser.value.id}`
+  feedback.value = null
+  try {
+    await resetProductUserPassword(
+      connection.value,
+      workspaceId.value,
+      product.value.id,
+      selectedProductUser.value.id,
+      password,
+    )
+    resetPasswordDialogOpen.value = false
+    setFeedback('success', '产品用户密码已重置')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
+  }
+}
+
+function openBalanceDialog(user: ProductUserRecord) {
+  selectedProductUser.value = user
+  balanceForm.value = { amount: '', description: '' }
+  balanceDialogOpen.value = true
+}
+
+async function confirmAdjustProductUserBalance() {
+  if (!product.value || !selectedProductUser.value) return
+  const amount = balanceForm.value.amount.trim()
+  if (!amount) return
+  actionId.value = `balance-${selectedProductUser.value.id}`
+  feedback.value = null
+  try {
+    const updated = await adjustProductUserBalance(
+      connection.value,
+      workspaceId.value,
+      product.value.id,
+      selectedProductUser.value.id,
+      {
+        amount,
+        description: balanceForm.value.description.trim(),
+      },
+    )
+    productUsers.value = productUsers.value.map((item) => item.id === updated.id ? updated : item)
+    balanceDialogOpen.value = false
+    setFeedback('success', '产品用户余额已更新')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
+  }
+}
+
 async function openAddUserDialog() {
   if (!product.value) return
   productUserEmail.value = ''
@@ -612,12 +700,14 @@ async function savePackageInheritance(value: boolean) {
 }
 
 function openPackageDialog() {
+  const defaultProvider = productPackagePaymentProviders()[0]?.key || 'wx'
   packageForm.value = {
     name: '',
     description: '',
     package_type: 'credit',
     price_amount: '0',
-    price_currency: 'CNY',
+    price_currency: paymentProviderCurrency(defaultProvider),
+    payment_provider: defaultProvider,
     credit_amount: '0',
     request_count: 0,
     model_scope: '*',
@@ -994,6 +1084,12 @@ onMounted(loadAll)
                 <TableCell>{{ user.order_count }}</TableCell>
                 <TableCell><Badge :variant="statusVariant(user.status)">{{ user.status }}</Badge></TableCell>
                 <TableCell class="text-right">
+                  <Button variant="ghost" size="sm" @click="openBalanceDialog(user)">
+                    调余额
+                  </Button>
+                  <Button variant="ghost" size="sm" @click="openResetPasswordDialog(user)">
+                    重置密码
+                  </Button>
                   <Button variant="ghost" size="sm" :disabled="actionId === user.id" @click="toggleProductUser(user)">
                     <LoaderCircle v-if="actionId === user.id" class="size-4 animate-spin" />
                     <span v-else>{{ user.status === 'active' ? '禁用' : '启用' }}</span>
@@ -1554,6 +1650,57 @@ onMounted(loadAll)
       </DialogContent>
     </Dialog>
 
+    <Dialog v-model:open="resetPasswordDialogOpen">
+      <DialogContent class="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>重置产品用户密码</DialogTitle>
+          <DialogDescription>{{ selectedProductUser?.email || selectedProductUser?.username }}</DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-2">
+          <Label>新密码</Label>
+          <Input v-model="resetPasswordForm.newPassword" type="password" placeholder="至少 8 位" />
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" @click="resetPasswordDialogOpen = false">取消</Button>
+          <Button
+            :disabled="!!actionId || resetPasswordForm.newPassword.trim().length < 8"
+            @click="confirmResetProductUserPassword"
+          >
+            <LoaderCircle v-if="actionId.startsWith('reset-')" class="size-4 animate-spin" />
+            <KeyRound v-else class="size-4" />
+            重置密码
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog v-model:open="balanceDialogOpen">
+      <DialogContent class="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>调整产品用户余额</DialogTitle>
+          <DialogDescription>{{ selectedProductUser?.email || selectedProductUser?.username }}</DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-4">
+          <div class="grid gap-2">
+            <Label>变动积分</Label>
+            <Input v-model="balanceForm.amount" placeholder="例如 100000 或 -1000" />
+          </div>
+          <div class="grid gap-2">
+            <Label>备注</Label>
+            <Input v-model="balanceForm.description" placeholder="可选" />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" @click="balanceDialogOpen = false">取消</Button>
+          <Button :disabled="!!actionId || !balanceForm.amount.trim()" @click="confirmAdjustProductUserBalance">
+            <LoaderCircle v-if="actionId.startsWith('balance-')" class="size-4 animate-spin" />
+            <WalletCards v-else class="size-4" />
+            保存
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="packageDialogOpen">
       <DialogContent class="sm:max-w-2xl">
         <DialogHeader>
@@ -1578,8 +1725,24 @@ onMounted(loadAll)
             <Input v-model="packageForm.price_amount" />
           </div>
           <div class="grid gap-2">
+            <Label>支付方式</Label>
+            <select
+              v-model="packageForm.payment_provider"
+              class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm"
+              @change="syncPackagePaymentCurrency"
+            >
+              <option
+                v-for="provider in productPackagePaymentProviders()"
+                :key="provider.key"
+                :value="provider.key"
+              >
+                {{ provider.label }} / {{ provider.currency }}
+              </option>
+            </select>
+          </div>
+          <div class="grid gap-2">
             <Label>币种</Label>
-            <Input v-model="packageForm.price_currency" />
+            <Input v-model="packageForm.price_currency" readonly class="bg-slate-50 text-slate-600" />
           </div>
           <div class="grid gap-2">
             <Label>积分数量</Label>

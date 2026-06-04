@@ -121,6 +121,7 @@ export interface CreditPackage {
   package_type: 'credit' | 'request_quota' | 'mixed'
   price_amount: string
   price_currency: string
+  payment_provider: string
   credit_amount: string
   request_count: number
   model_scope: string
@@ -138,8 +139,11 @@ export interface BillingPlan {
   slug: string
   name: string
   description: string
+  plan_code: string
   monthly_credits: string
   billing_interval: string
+  price_amount: string
+  price_currency: string
   is_active: boolean
   sort_order: number
   paddle_price_id: string
@@ -478,6 +482,36 @@ export async function listAdminCreditPackages(config: AdminConnectionConfig): Pr
 }
 
 export type CreditPackagePayload = Omit<CreditPackage, 'id' | 'created_at' | 'updated_at' | 'paddle_price_id'>
+
+export type BillingPlanPayload = Omit<BillingPlan, 'id' | 'workspace_product_id' | 'created_at' | 'updated_at' | 'paddle_price_id' | 'plan_code'>
+
+export async function listAdminPlans(config: AdminConnectionConfig): Promise<BillingPlan[]> {
+  try {
+    const r = await apiClient(config).get<BillingPlan[]>('/admin/plans')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createAdminPlan(
+  config: AdminConnectionConfig,
+  payload: BillingPlanPayload,
+): Promise<BillingPlan> {
+  try {
+    const r = await apiClient(config).post<BillingPlan>('/admin/plans', payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateAdminPlan(
+  config: AdminConnectionConfig,
+  planId: string,
+  payload: BillingPlanPayload,
+): Promise<BillingPlan> {
+  try {
+    const r = await apiClient(config).put<BillingPlan>(`/admin/plans/${planId}`, payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
 
 export async function createAdminCreditPackage(
   config: AdminConnectionConfig,

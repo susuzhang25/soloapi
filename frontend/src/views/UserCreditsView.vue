@@ -74,7 +74,8 @@ const packages = ref<CreditPackage[]>([])
 const plans = ref<BillingPlan[]>([])
 const orders = ref<RechargeOrder[]>([])
 const isLoading = ref(false)
-const packageTab = ref<'credit' | 'request_quota'>('credit')
+const packageTab = ref<'subscription' | 'one_off'>('subscription')
+const selectedPlanIntervals = ref<Record<string, 'month' | 'year'>>({})
 const purchasingPackageId = ref<string | null>(null)
 const orderActionId = ref<string | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -108,14 +109,33 @@ const pageDescription = computed(() => (
 ))
 
 const visiblePackages = computed(() => {
-  const rows = packages.value.filter((pkg) => {
-    if (packageTab.value === 'credit') return Number(pkg.credit_amount || 0) > 0
-    return pkg.request_count > 0
-  })
+  const rows = packages.value.filter((pkg) => Number(pkg.credit_amount || 0) > 0 || pkg.request_count > 0)
   return rows.sort((a, b) => {
     if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
     return Number(a.price_amount || 0) - Number(b.price_amount || 0)
   })
+})
+
+function planGroupKey(plan: BillingPlan): string {
+  return (plan.plan_code || plan.slug.replace(/[-_](monthly|month|yearly|year)$/i, '') || plan.name).trim()
+}
+
+const planGroups = computed(() => {
+  const groups = new Map<string, { key: string; name: string; description: string; plans: BillingPlan[] }>()
+  for (const plan of plans.value) {
+    const key = planGroupKey(plan)
+    const group = groups.get(key) || { key, name: plan.name, description: plan.description, plans: [] }
+    group.plans.push(plan)
+    if (!group.description && plan.description) group.description = plan.description
+    groups.set(key, group)
+  }
+  return Array.from(groups.values()).map((group) => ({
+    ...group,
+    plans: group.plans.sort((a, b) => {
+      const intervalOrder = (value: string) => (value === 'month' ? 0 : 1)
+      return intervalOrder(a.billing_interval) - intervalOrder(b.billing_interval)
+    }),
+  }))
 })
 
 function formatNumber(value: string | number | null | undefined): string {
@@ -227,10 +247,7 @@ function packageDescription(pkg: CreditPackage): string {
 }
 
 function primaryMetric(pkg: CreditPackage): { value: string; label: string } {
-  if (packageTab.value === 'credit') {
-    return { value: formatNumber(pkg.credit_amount), label: t('common.credits') }
-  }
-  return { value: formatNumber(pkg.request_count), label: t('user.credits.requests') }
+  return { value: packageBenefits(pkg), label: t('user.credits.includedBenefits') }
 }
 
 function packageBenefits(pkg: {
@@ -413,7 +430,9 @@ function paymentMethodLabel(method: string): string {
   return method
 }
 
-function packagePaymentMethods(methods: string[]): string[] {
+function packagePaymentMethods(pkg: CreditPackage, methods: string[]): string[] {
+  const provider = (pkg.payment_provider || '').trim()
+  if (provider) return methods.includes(provider) ? [provider] : []
   return methods
 }
 
@@ -598,7 +617,7 @@ async function buyPackage(pkg: CreditPackage) {
   feedback.value = null
   try {
     const methodResult = await listPaymentMethods(connection.value)
-    const methods = packagePaymentMethods(methodResult.methods)
+    const methods = packagePaymentMethods(pkg, methodResult.methods)
     if (!methods.length) throw new Error(t('user.credits.noPaymentMethods'))
     if (methods.length === 1) {
       await purchasePackageWithMethod(pkg, methods[0])
@@ -652,6 +671,11 @@ async function buyPlan(plan: BillingPlan) {
   } finally {
     purchasingPackageId.value = null
   }
+}
+
+function selectedPlanForGroup(group: { key: string; plans: BillingPlan[] }): BillingPlan {
+  const preferred = selectedPlanIntervals.value[group.key] || 'month'
+  return group.plans.find((plan) => plan.billing_interval === preferred) || group.plans[0]
 }
 
 async function cancelOrder(order: RechargeOrder) {
@@ -804,59 +828,87 @@ onUnmounted(clearCheckoutPoll)
     </div>
 
     <section v-if="!showOrders" class="space-y-5">
-      <div v-if="plans.length" class="space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold text-slate-950">{{ t('user.credits.subscriptionPlans') }}</h2>
-        </div>
-        <div class="grid gap-4 lg:grid-cols-3">
-          <article
-            v-for="plan in plans"
-            :key="plan.id"
-            class="flex min-h-[280px] flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-colors hover:border-slate-300"
-          >
-            <div>
-              <div class="text-lg font-semibold text-slate-950">{{ plan.name }}</div>
-              <p class="mt-2 min-h-[44px] text-sm leading-6 text-slate-600">{{ plan.description || t('user.credits.subscriptionPlanHint') }}</p>
-            </div>
-            <div class="mt-5 flex items-baseline gap-2">
-              <span class="text-4xl font-semibold tracking-tight text-slate-950">{{ formatNumber(plan.monthly_credits) }}</span>
-              <span class="text-sm text-slate-500">{{ t('user.credits.monthlyCredits') }}</span>
-            </div>
-            <Button
-              class="mt-auto h-10 rounded-full bg-slate-950 text-white hover:bg-slate-800"
-              :disabled="!!purchasingPackageId || !plan.paddle_price_id"
-              @click="buyPlan(plan)"
-            >
-              <LoaderCircle v-if="purchasingPackageId === plan.id" class="mr-2 size-4 animate-spin" />
-              <ShoppingCart v-else class="mr-2 size-4" />
-              {{ t('user.credits.subscribeNow') }}
-            </Button>
-          </article>
-        </div>
-      </div>
-
       <div class="mx-auto grid h-10 max-w-sm grid-cols-2 rounded-full bg-slate-200/70 p-1">
         <button
           :class="cn(
             'rounded-full text-sm font-medium transition-all',
-            packageTab === 'credit' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
+            packageTab === 'subscription' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
           )"
-          @click="packageTab = 'credit'"
+          @click="packageTab = 'subscription'"
         >
-          {{ t('user.credits.creditPackagesTab') }}
+          {{ t('user.credits.subscriptionPlans') }}
         </button>
         <button
           :class="cn(
             'rounded-full text-sm font-medium transition-all',
-            packageTab === 'request_quota' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
+            packageTab === 'one_off' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
           )"
-          @click="packageTab = 'request_quota'"
+          @click="packageTab = 'one_off'"
         >
-          {{ t('user.credits.requestQuotaTab') }}
+          {{ t('user.credits.oneOffPackagesTab') }}
         </button>
       </div>
 
-      <div v-if="isLoading && !packages.length" class="flex items-center justify-center py-20 text-slate-400">
+      <div v-if="packageTab === 'subscription' && isLoading && !planGroups.length" class="flex items-center justify-center py-20 text-slate-400">
+        <LoaderCircle class="size-6 animate-spin" />
+      </div>
+      <div v-else-if="packageTab === 'subscription' && !planGroups.length" class="rounded-lg border border-dashed border-slate-200 bg-white py-14 text-center text-sm text-muted-foreground">
+        {{ t('user.credits.noActivePlans') }}
+      </div>
+      <div v-else-if="packageTab === 'subscription'" class="grid gap-5 lg:grid-cols-3">
+        <article
+          v-for="group in planGroups"
+          :key="group.key"
+          class="flex min-h-[360px] flex-col rounded-lg border border-slate-200 bg-white p-6 shadow-sm transition-colors hover:border-slate-300"
+        >
+          <div>
+            <div class="text-2xl font-semibold tracking-tight text-slate-950">{{ group.name }}</div>
+            <p class="mt-3 min-h-[48px] text-sm leading-6 text-slate-600">{{ group.description || t('user.credits.subscriptionPlanHint') }}</p>
+          </div>
+
+          <div v-if="group.plans.length > 1" class="mt-5 grid h-9 grid-cols-2 rounded-full bg-slate-100 p-1">
+            <button
+              v-for="plan in group.plans"
+              :key="plan.id"
+              :class="cn(
+                'rounded-full text-xs font-medium transition-all',
+                selectedPlanForGroup(group).id === plan.id ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
+              )"
+              @click="selectedPlanIntervals[group.key] = plan.billing_interval === 'year' ? 'year' : 'month'"
+            >
+              {{ plan.billing_interval === 'year' ? t('user.credits.yearly') : t('user.credits.monthly') }}
+            </button>
+          </div>
+
+          <div class="mt-7">
+            <div class="flex items-baseline gap-1">
+              <span class="text-lg text-slate-400">{{ selectedPlanForGroup(group).price_currency === 'USD' ? '$' : '¥' }}</span>
+              <span class="text-5xl font-semibold tracking-tight text-slate-950">{{ selectedPlanForGroup(group).price_amount }}</span>
+              <span class="text-xs font-medium text-slate-500">{{ selectedPlanForGroup(group).price_currency }} / {{ selectedPlanForGroup(group).billing_interval === 'year' ? t('user.credits.year') : t('user.credits.month') }}</span>
+            </div>
+          </div>
+
+          <div class="mt-6 border-t border-slate-100 pt-5">
+            <div class="text-sm font-semibold text-slate-950">{{ t('user.credits.includedBenefits') }}</div>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-4xl font-semibold tracking-tight text-slate-950">{{ formatNumber(selectedPlanForGroup(group).monthly_credits) }}</span>
+              <span class="text-sm text-slate-500">{{ t('user.credits.monthlyCredits') }}</span>
+            </div>
+          </div>
+
+          <Button
+            class="mt-auto h-10 rounded-full bg-slate-950 text-white hover:bg-slate-800"
+            :disabled="!!purchasingPackageId || !selectedPlanForGroup(group).paddle_price_id"
+            @click="buyPlan(selectedPlanForGroup(group))"
+          >
+            <LoaderCircle v-if="purchasingPackageId === selectedPlanForGroup(group).id" class="mr-2 size-4 animate-spin" />
+            <ShoppingCart v-else class="mr-2 size-4" />
+            {{ t('user.credits.subscribeNow') }}
+          </Button>
+        </article>
+      </div>
+
+      <div v-else-if="isLoading && !packages.length" class="flex items-center justify-center py-20 text-slate-400">
         <LoaderCircle class="size-6 animate-spin" />
       </div>
       <div v-else-if="!visiblePackages.length" class="rounded-lg border border-dashed border-slate-200 bg-white py-14 text-center text-sm text-muted-foreground">
@@ -911,11 +963,11 @@ onUnmounted(clearCheckoutPoll)
               <Check class="mt-0.5 size-4 shrink-0 text-slate-950" />
               <span>{{ validityLabel(pkg.valid_days) }}</span>
             </li>
-            <li v-if="packageTab === 'credit' && pkg.request_count > 0" class="flex items-start gap-3">
+            <li v-if="pkg.request_count > 0" class="flex items-start gap-3">
               <Check class="mt-0.5 size-4 shrink-0 text-slate-950" />
               <span>{{ t('user.credits.requestsUnit', { count: formatNumber(pkg.request_count) }) }}</span>
             </li>
-            <li v-if="packageTab === 'request_quota' && Number(pkg.credit_amount || 0) > 0" class="flex items-start gap-3">
+            <li v-if="Number(pkg.credit_amount || 0) > 0" class="flex items-start gap-3">
               <Check class="mt-0.5 size-4 shrink-0 text-slate-950" />
               <span>{{ formatNumber(pkg.credit_amount) }} {{ t('common.credits') }}</span>
             </li>

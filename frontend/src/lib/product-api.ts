@@ -184,6 +184,7 @@ export interface ProductPaymentResponse {
     key: string
     label: string
     source: string
+    currency: string
     system_enabled: boolean
     available: boolean
     product_enabled: boolean
@@ -199,6 +200,7 @@ export interface ProductCreditPackage {
   package_type: 'credit' | 'request_quota' | 'mixed'
   price_amount: string
   price_currency: string
+  payment_provider: string
   credit_amount: string
   request_count: number
   model_scope: string
@@ -591,6 +593,37 @@ export async function updateProductUserStatus(
     const r = await apiClient(config).patch<ProductUserRecord>(
       `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users/${encodeURIComponent(productUserId)}`,
       { status },
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function resetProductUserPassword(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  productUserId: string,
+  newPassword: string,
+): Promise<void> {
+  try {
+    await apiClient(config).post(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users/${encodeURIComponent(productUserId)}/reset-password`,
+      { new_password: newPassword },
+    )
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function adjustProductUserBalance(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  productUserId: string,
+  payload: { amount: string; description?: string },
+): Promise<ProductUserRecord> {
+  try {
+    const r = await apiClient(config).post<ProductUserRecord>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/users/${encodeURIComponent(productUserId)}/balance`,
+      payload,
     )
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }

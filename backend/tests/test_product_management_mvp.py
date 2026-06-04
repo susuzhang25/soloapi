@@ -27,7 +27,9 @@ from apps.products.schemas import (
     ProductModelsPatchIn,
     ProductPaymentPatchIn,
     ProductUserAddIn,
+    ProductUserBalanceAdjustIn,
     ProductUserPatchIn,
+    ProductUserPasswordResetIn,
 )
 from apps.products.services import ProductInstallationService
 from apps.users.models import User
@@ -586,6 +588,7 @@ def test_product_level_models_payment_packages_and_users():
             "key": "wx",
             "label": "微信支付",
             "source": "MBD Pay / 微信支付",
+            "currency": "CNY",
             "system_enabled": True,
             "available": True,
             "product_enabled": True,
@@ -594,6 +597,7 @@ def test_product_level_models_payment_packages_and_users():
             "key": "alipay",
             "label": "支付宝",
             "source": "MBD Pay / 支付宝",
+            "currency": "CNY",
             "system_enabled": True,
             "available": True,
             "product_enabled": True,
@@ -620,12 +624,15 @@ def test_product_level_models_payment_packages_and_users():
             name="Product Starter",
             package_type="credit",
             price_amount="19.90",
+            payment_provider="alipay",
             credit_amount="300",
             is_active=True,
         ),
     )
     assert package["source"] == "product"
     assert package["workspace_product_id"] == str(workspace_product.pk)
+    assert package["payment_provider"] == "alipay"
+    assert package["price_currency"] == "CNY"
 
     packages = update_workspace_product_package_settings.__wrapped__(
         SimpleNamespace(api_user=user),
@@ -678,6 +685,75 @@ def test_product_level_models_payment_packages_and_users():
             str(workspace_product.pk),
             ProductUserAddIn(account_id=str(admin_member.pk)),
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_product_admin_can_reset_product_user_password_adjust_balance_and_user_sees_product_package():
+    from apps.billing.api_user import get_billing_catalog
+    from apps.products.api_workspace import (
+        add_workspace_product_user,
+        create_workspace_product_package,
+        enable_tokenrouter_product,
+        reset_workspace_product_user_password,
+        adjust_workspace_product_user_balance,
+    )
+
+    owner, workspace = _workspace_with_member("product-user-admin-tools")
+    enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=owner), str(workspace.pk))
+    workspace_product = WorkspaceProduct.objects.get(pk=enabled["workspace_product_id"])
+    settings = PaymentSettings.load()
+    settings.mbd_enabled = True
+    settings.mbd_app_id = "app"
+    settings.mbd_app_key = "key"
+    settings.save(update_fields=["mbd_enabled", "mbd_app_id", "mbd_app_key", "updated_at"])
+
+    package = create_workspace_product_package.__wrapped__(
+        SimpleNamespace(api_user=owner),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        CreditPackageIn(
+            name="Product User Starter",
+            package_type="credit",
+            price_amount="29.90",
+            payment_provider="alipay",
+            credit_amount="500",
+            is_active=True,
+        ),
+    )
+    product_user_payload = add_workspace_product_user.__wrapped__(
+        SimpleNamespace(api_user=owner),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductUserAddIn(email="managed-product-user@example.com", display_name="Managed Product User"),
+    )
+    product_user = ProductUser.objects.select_related("account").get(pk=product_user_payload["id"])
+
+    assert product_user.account.has_usable_password() is False
+
+    reset_workspace_product_user_password.__wrapped__(
+        SimpleNamespace(api_user=owner),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        str(product_user.pk),
+        ProductUserPasswordResetIn(new_password="new-admin-pass"),
+    )
+    product_user.account.refresh_from_db()
+    assert product_user.account.check_password("new-admin-pass") is True
+
+    adjusted = adjust_workspace_product_user_balance.__wrapped__(
+        SimpleNamespace(api_user=owner),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        str(product_user.pk),
+        ProductUserBalanceAdjustIn(amount="125.5", description="manual top up", reference_id="manual-1"),
+    )
+
+    assert Decimal(adjusted["balance"]) == Decimal("125.5")
+    catalog = get_billing_catalog.__wrapped__(SimpleNamespace(api_user=product_user.account))
+    visible_package = next(item for item in catalog["credit_packs"] if item["id"] == package["id"])
+    assert visible_package["workspace_product_id"] == str(workspace_product.pk)
+    assert visible_package["payment_provider"] == "alipay"
+    assert visible_package["price_currency"] == "CNY"
 
 
 @pytest.mark.django_db(transaction=True)

@@ -99,6 +99,7 @@ class CreditPackage(models.Model):
     package_type = models.CharField(max_length=30, choices=PACKAGE_TYPE_CHOICES, default="credit")
     price_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0"))
     price_currency = models.CharField(max_length=10, default="CNY")
+    payment_provider = models.CharField(max_length=50, blank=True, default="wx")
     credit_amount = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal("0"))
     request_count = models.IntegerField(default=0)
     model_scope = models.CharField(max_length=200, blank=True, default="*")

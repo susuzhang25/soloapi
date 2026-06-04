@@ -1,6 +1,7 @@
 import hashlib
 import re
 import secrets
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from ninja.errors import HttpError
 
 from apps.billing.api_common import credit_package_to_dict, recharge_order_to_dict, validate_credit_package_payload
 from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.paddle import PaddleBillingService
 from apps.billing.schemas import CreditPackageIn
 from apps.payment.models import PaymentSettings
 from apps.payment.services import PaymentService
@@ -57,7 +59,9 @@ from apps.products.schemas import (
     ProductReleaseCreateIn,
     ProductReleaseRollbackIn,
     ProductUserAddIn,
+    ProductUserBalanceAdjustIn,
     ProductUserPatchIn,
+    ProductUserPasswordResetIn,
 )
 from apps.products.services import (
     TOKENROUTER_SLUG,
@@ -69,6 +73,7 @@ from apps.products.services import (
     set_product_capability_config,
 )
 from apps.users.models import User
+from apps.wallet.ledger import CreditAccountLedgerService
 from apps.wallet.models import CreditAccount
 from apps.workspaces.models import Workspace
 from apps.workspaces.permissions import (
@@ -417,6 +422,7 @@ def _platform_payment_provider_records() -> list[dict]:
             "key": "wx",
             "label": "微信支付",
             "source": "MBD Pay / 微信支付",
+            "currency": "CNY",
             "system_enabled": bool(settings.mbd_enabled or settings.wechat_pay_enabled),
             "available": "wx" in available_methods,
         },
@@ -424,6 +430,7 @@ def _platform_payment_provider_records() -> list[dict]:
             "key": "alipay",
             "label": "支付宝",
             "source": "MBD Pay / 支付宝",
+            "currency": "CNY",
             "system_enabled": bool(settings.mbd_enabled or settings.alipay_enabled),
             "available": "alipay" in available_methods,
         },
@@ -431,6 +438,7 @@ def _platform_payment_provider_records() -> list[dict]:
             "key": "paddle",
             "label": "Paddle",
             "source": "Paddle",
+            "currency": "USD",
             "system_enabled": bool(settings.paddle_enabled),
             "available": bool(settings.paddle_enabled and settings.paddle_client_token),
         },
@@ -438,6 +446,7 @@ def _platform_payment_provider_records() -> list[dict]:
             "key": "stripe",
             "label": "Stripe",
             "source": "Stripe",
+            "currency": (settings.stripe_price_currency or "USD").upper(),
             "system_enabled": bool(settings.stripe_enabled),
             "available": "stripe" in available_methods,
         },
@@ -459,6 +468,28 @@ def _effective_product_payment_methods(workspace_product: WorkspaceProduct) -> l
         methods = set(platform_methods)
     methods.difference_update(config["disabled_payment_providers"])
     return [method for method in platform_methods if method in methods]
+
+
+def _platform_payment_provider_map() -> dict[str, dict]:
+    return {record["key"]: record for record in _platform_payment_provider_records()}
+
+
+def _ensure_package_payment_provider(workspace_product: WorkspaceProduct, provider: str) -> str:
+    provider = (provider or "").strip().lower()
+    record = _platform_payment_provider_map().get(provider)
+    if provider not in _effective_product_payment_methods(workspace_product):
+        raise ValueError("Payment provider is not enabled for this product")
+    if not record or not record.get("available"):
+        raise ValueError("Payment provider is not fully configured")
+    return provider
+
+
+def _sync_package_payment_mapping(package: CreditPackage, workspace_product: WorkspaceProduct) -> None:
+    if package.payment_provider == "paddle":
+        PaddleBillingService.ensure_credit_pack_price_mapping(
+            credit_pack=package,
+            workspace_product=workspace_product,
+        )
 
 
 def _package_to_product_dict(package: CreditPackage, workspace_product: WorkspaceProduct) -> dict:
@@ -975,6 +1006,84 @@ def update_workspace_product_user(
     return _product_user_to_dict(product_user, balance_map)
 
 
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/users/{product_user_id}/reset-password")
+@_require_auth
+def reset_workspace_product_user_password(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    product_user_id: str,
+    payload: ProductUserPasswordResetIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    product_user = get_object_or_404(
+        ProductUser.objects.select_related("account"),
+        pk=product_user_id,
+        workspace_product=workspace_product,
+        account__role="user",
+        account__is_staff=False,
+        account__is_superuser=False,
+    )
+    password = (payload.new_password or "").strip()
+    if len(password) < 8:
+        raise HttpError(400, "Password must be at least 8 characters")
+    product_user.account.set_password(password)
+    product_user.account.save(update_fields=["password", "updated_at"])
+    return {"detail": "Password reset"}
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/users/{product_user_id}/balance")
+@_require_auth
+def adjust_workspace_product_user_balance(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    product_user_id: str,
+    payload: ProductUserBalanceAdjustIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    product_user = get_object_or_404(
+        ProductUser.objects.select_related("account"),
+        pk=product_user_id,
+        workspace_product=workspace_product,
+        account__role="user",
+        account__is_staff=False,
+        account__is_superuser=False,
+    )
+    try:
+        amount = Decimal(payload.amount)
+    except Exception as exc:
+        raise HttpError(400, "Invalid balance amount") from exc
+    if amount == 0:
+        raise HttpError(400, "Balance amount cannot be zero")
+    credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
+    reference_id = (payload.reference_id or "").strip() or str(uuid.uuid4())
+    description = (payload.description or "").strip() or f"Product user balance adjustment: {amount}"
+    try:
+        CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=str(credit_account.pk),
+            amount=amount,
+            reason="admin_adjustment",
+            source_type="product_user_admin_adjustment",
+            source_id=reference_id,
+            idempotency_key=f"product_user_admin_adjustment:{workspace_product.pk}:{product_user.pk}:{reference_id}",
+            metadata={
+                "operator_id": str(request.api_user.pk),
+                "workspace_product_id": str(workspace_product.pk),
+                "description": description,
+            },
+            allow_negative=False,
+        )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    credit_account.refresh_from_db()
+    return _product_user_to_dict(product_user, {str(product_user.id): credit_account.balance})
+
+
 @router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/user-candidates")
 @_require_auth
 def list_workspace_product_user_candidates(
@@ -1229,6 +1338,7 @@ def create_workspace_product_package(
         raise HttpError(403, "Workspace admin permission required")
     try:
         values = validate_credit_package_payload(payload)
+        _ensure_package_payment_provider(workspace_product, values["payment_provider"])
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     package = CreditPackage.objects.create(
@@ -1237,7 +1347,8 @@ def create_workspace_product_package(
         description=payload.description,
         package_type=values["package_type"],
         price_amount=values["price_amount"],
-        price_currency=payload.price_currency,
+        price_currency=values["price_currency"],
+        payment_provider=values["payment_provider"],
         credit_amount=values["credit_amount"],
         request_count=payload.request_count,
         model_scope=values["model_scope"],
@@ -1245,6 +1356,11 @@ def create_workspace_product_package(
         is_active=payload.is_active,
         sort_order=payload.sort_order,
     )
+    try:
+        _sync_package_payment_mapping(package, workspace_product)
+    except ValueError as exc:
+        package.delete()
+        raise HttpError(400, str(exc)) from exc
     return _package_to_product_dict(package, workspace_product)
 
 
@@ -1263,13 +1379,15 @@ def update_workspace_product_package(
     package = get_object_or_404(CreditPackage, pk=package_id, workspace_product=workspace_product)
     try:
         values = validate_credit_package_payload(payload)
+        _ensure_package_payment_provider(workspace_product, values["payment_provider"])
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     package.name = payload.name
     package.description = payload.description
     package.package_type = values["package_type"]
     package.price_amount = values["price_amount"]
-    package.price_currency = payload.price_currency
+    package.price_currency = values["price_currency"]
+    package.payment_provider = values["payment_provider"]
     package.credit_amount = values["credit_amount"]
     package.request_count = payload.request_count
     package.model_scope = values["model_scope"]
@@ -1277,6 +1395,10 @@ def update_workspace_product_package(
     package.is_active = payload.is_active
     package.sort_order = payload.sort_order
     package.save()
+    try:
+        _sync_package_payment_mapping(package, workspace_product)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
     return _package_to_product_dict(package, workspace_product)
 
 

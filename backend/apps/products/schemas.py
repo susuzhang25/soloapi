@@ -122,6 +122,16 @@ class ProductUserAddIn(Schema):
     display_name: str | None = None
 
 
+class ProductUserPasswordResetIn(Schema):
+    new_password: str
+
+
+class ProductUserBalanceAdjustIn(Schema):
+    amount: str
+    description: str = ""
+    reference_id: str = ""
+
+
 class ProductModelsPatchIn(Schema):
     model_access_mode: str = "inherit"
     inherit_platform_models: bool = True

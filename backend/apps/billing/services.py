@@ -95,7 +95,7 @@ class PackageGrantService:
                         request_count=package.request_count,
                         model_scope=package.model_scope,
                         valid_days=package.valid_days,
-                        payment_provider=payment_provider,
+                        payment_provider=payment_provider or package.payment_provider,
                         expires_at=expires_at,
                         metadata=metadata or {},
                     )

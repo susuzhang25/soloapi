@@ -71,11 +71,16 @@ import { formatRoutedModel } from '@/lib/request-log-display'
 import type { RequestLogRecord } from '@/lib/request-log-api'
 import {
   createAdminCreditPackage,
+  createAdminPlan,
   cancelRechargeOrder,
   listAdminCreditPackages,
+  listAdminPlans,
   listAdminRechargeOrders,
   markRechargeOrderPaid,
+  updateAdminPlan,
   updateAdminCreditPackage,
+  type BillingPlan,
+  type BillingPlanPayload,
   type CreditPackage,
   type CreditPackagePayload,
   type RechargeOrder,
@@ -93,13 +98,16 @@ const series = ref<BusinessTimeseriesPoint[]>([])
 const usageRecords = ref<RequestLogRecord[]>([])
 const revenueRecords = ref<RevenueRecord[]>([])
 const creditPackages = ref<CreditPackage[]>([])
+const billingPlans = ref<BillingPlan[]>([])
 const rechargeOrders = ref<RechargeOrder[]>([])
 const usageTotal = ref(0)
 const revenueTotal = ref(0)
 const isLoading = ref(false)
 const isBillingLoading = ref(false)
 const isPackageDialogOpen = ref(false)
+const isPlanDialogOpen = ref(false)
 const isSubmittingPackage = ref(false)
+const isSubmittingPlan = ref(false)
 const orderActionId = ref<string | null>(null)
 const selectedBucket = ref('')
 const groupBy = ref<BusinessGroupBy>('day')
@@ -107,7 +115,9 @@ const rangeDays = ref(30)
 const modelFilter = ref('')
 const lossOnly = ref(false)
 const editingPackage = ref<CreditPackage | null>(null)
+const editingPlan = ref<BillingPlan | null>(null)
 const packageStatusTarget = ref<CreditPackage | null>(null)
+const packageManagementTab = ref<'subscription' | 'one_off'>('subscription')
 const orderStatusFilter = ref('all')
 const orderUserFilter = ref('')
 const orderSearch = ref('')
@@ -181,10 +191,23 @@ const packageForm = reactive({
   package_type: 'mixed' as CreditPackage['package_type'],
   price_amount: '',
   price_currency: 'CNY',
+  payment_provider: 'wx',
   credit_amount: '',
   request_count: '',
   model_scope: '*',
   valid_days: '',
+  is_active: true,
+  sort_order: '',
+})
+
+const planForm = reactive({
+  slug: '',
+  name: '',
+  description: '',
+  billing_interval: 'month' as 'month' | 'year',
+  price_amount: '',
+  price_currency: 'USD',
+  monthly_credits: '',
   is_active: true,
   sort_order: '',
 })
@@ -319,12 +342,26 @@ function resetPackageForm() {
   packageForm.package_type = 'mixed'
   packageForm.price_amount = ''
   packageForm.price_currency = 'CNY'
+  packageForm.payment_provider = 'wx'
   packageForm.credit_amount = ''
   packageForm.request_count = ''
   packageForm.model_scope = '*'
   packageForm.valid_days = ''
   packageForm.is_active = true
   packageForm.sort_order = ''
+}
+
+function resetPlanForm() {
+  editingPlan.value = null
+  planForm.slug = ''
+  planForm.name = ''
+  planForm.description = ''
+  planForm.billing_interval = 'month'
+  planForm.price_amount = ''
+  planForm.price_currency = 'USD'
+  planForm.monthly_credits = ''
+  planForm.is_active = true
+  planForm.sort_order = ''
 }
 
 function openCreatePackageDialog() {
@@ -335,6 +372,11 @@ function openCreatePackageDialog() {
   fetchAvailableModels()
 }
 
+function openCreatePlanDialog() {
+  resetPlanForm()
+  isPlanDialogOpen.value = true
+}
+
 function openEditPackageDialog(pkg: CreditPackage) {
   editingPackage.value = pkg
   packageForm.name = pkg.name
@@ -342,6 +384,7 @@ function openEditPackageDialog(pkg: CreditPackage) {
   packageForm.package_type = pkg.package_type
   packageForm.price_amount = pkg.price_amount
   packageForm.price_currency = pkg.price_currency || 'CNY'
+  packageForm.payment_provider = pkg.payment_provider || 'wx'
   packageForm.credit_amount = pkg.credit_amount
   packageForm.request_count = String(pkg.request_count || 0)
   packageForm.model_scope = pkg.model_scope || '*'
@@ -352,6 +395,20 @@ function openEditPackageDialog(pkg: CreditPackage) {
   isModelDropdownOpen.value = false
   isPackageDialogOpen.value = true
   fetchAvailableModels()
+}
+
+function openEditPlanDialog(plan: BillingPlan) {
+  editingPlan.value = plan
+  planForm.slug = plan.slug
+  planForm.name = plan.name
+  planForm.description = plan.description || ''
+  planForm.billing_interval = plan.billing_interval === 'year' ? 'year' : 'month'
+  planForm.price_amount = plan.price_amount
+  planForm.price_currency = plan.price_currency || 'USD'
+  planForm.monthly_credits = plan.monthly_credits
+  planForm.is_active = plan.is_active
+  planForm.sort_order = String(plan.sort_order || 0)
+  isPlanDialogOpen.value = true
 }
 
 function toText(value: unknown): string {
@@ -366,17 +423,40 @@ function buildPackagePayload(): CreditPackagePayload {
   const validDays = validDaysText ? Number(validDaysText) : null
   const sortOrder = sortOrderText ? Number(sortOrderText) : 0
   const modelScope = toText(packageForm.model_scope).trim() || '*'
+  const creditAmount = Number(toText(packageForm.credit_amount).trim() || 0)
+  const packageType = creditAmount > 0 && requestCount > 0
+    ? 'mixed'
+    : requestCount > 0
+      ? 'request_quota'
+      : 'credit'
   return {
     name: toText(packageForm.name).trim(),
     description: toText(packageForm.description).trim(),
-    package_type: packageForm.package_type,
+    package_type: packageType,
     price_amount: toText(packageForm.price_amount).trim() || '0',
     price_currency: toText(packageForm.price_currency).trim() || 'CNY',
+    payment_provider: toText(packageForm.payment_provider).trim() || 'wx',
     credit_amount: toText(packageForm.credit_amount).trim() || '0',
     request_count: Number.isFinite(requestCount) ? Math.trunc(requestCount) : 0,
     model_scope: modelScope,
     valid_days: validDays !== null && Number.isFinite(validDays) ? Math.trunc(validDays) : null,
     is_active: packageForm.is_active,
+    sort_order: Number.isFinite(sortOrder) ? Math.trunc(sortOrder) : 0,
+  }
+}
+
+function buildPlanPayload(): BillingPlanPayload {
+  const sortOrderText = toText(planForm.sort_order).trim()
+  const sortOrder = sortOrderText ? Number(sortOrderText) : 0
+  return {
+    slug: toText(planForm.slug).trim(),
+    name: toText(planForm.name).trim(),
+    description: toText(planForm.description).trim(),
+    billing_interval: planForm.billing_interval,
+    price_amount: toText(planForm.price_amount).trim() || '0',
+    price_currency: toText(planForm.price_currency).trim() || 'USD',
+    monthly_credits: toText(planForm.monthly_credits).trim() || '0',
+    is_active: planForm.is_active,
     sort_order: Number.isFinite(sortOrder) ? Math.trunc(sortOrder) : 0,
   }
 }
@@ -388,6 +468,7 @@ function packageToPayload(pkg: CreditPackage): CreditPackagePayload {
     package_type: pkg.package_type,
     price_amount: pkg.price_amount,
     price_currency: pkg.price_currency,
+    payment_provider: pkg.payment_provider || 'wx',
     credit_amount: pkg.credit_amount,
     request_count: pkg.request_count,
     model_scope: pkg.model_scope,
@@ -556,7 +637,8 @@ async function fetchBusiness() {
 async function fetchBillingManagement() {
   isBillingLoading.value = true
   try {
-    const [packagesResult, ordersResult] = await Promise.all([
+    const [plansResult, packagesResult, ordersResult] = await Promise.all([
+      listAdminPlans(connection.value),
       listAdminCreditPackages(connection.value),
       listAdminRechargeOrders(connection.value, {
         status: orderStatusFilter.value === 'all' ? undefined : orderStatusFilter.value,
@@ -564,12 +646,49 @@ async function fetchBillingManagement() {
         limit: 50,
       }),
     ])
+    billingPlans.value = plansResult
     creditPackages.value = packagesResult
     rechargeOrders.value = ordersResult
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isBillingLoading.value = false
+  }
+}
+
+async function submitPlanForm() {
+  if (!toText(planForm.name).trim() || !toText(planForm.slug).trim()) {
+    setFeedback('error', t('business.planNameRequired'))
+    return
+  }
+  const sortOrderText = toText(planForm.sort_order).trim()
+  if (
+    !Number.isFinite(Number(toText(planForm.price_amount).trim() || 0)) ||
+    !Number.isFinite(Number(toText(planForm.monthly_credits).trim() || 0)) ||
+    (sortOrderText && !Number.isFinite(Number(sortOrderText)))
+  ) {
+    setFeedback('error', t('business.packageNumberInvalid'))
+    return
+  }
+  isSubmittingPlan.value = true
+  feedback.value = null
+  try {
+    const payload = buildPlanPayload()
+    if (editingPlan.value) {
+      const updated = await updateAdminPlan(connection.value, editingPlan.value.id, payload)
+      billingPlans.value = billingPlans.value.map(item => (item.id === updated.id ? updated : item))
+      setFeedback('success', t('business.packageUpdated', { name: updated.name }))
+    } else {
+      const created = await createAdminPlan(connection.value, payload)
+      billingPlans.value = [created, ...billingPlans.value]
+      setFeedback('success', t('business.packageCreated', { name: created.name }))
+    }
+    isPlanDialogOpen.value = false
+    resetPlanForm()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isSubmittingPlan.value = false
   }
 }
 
@@ -827,16 +946,76 @@ onMounted(refreshAll)
             <div class="flex flex-wrap items-center justify-between gap-3">
               <CardTitle class="flex items-center gap-2 text-base font-medium">
                 <WalletCards class="size-4" />
-                {{ t('business.creditPackages') }}
+                {{ packageManagementTab === 'subscription' ? t('business.subscriptionPlans') : t('business.oneOffPackages') }}
               </CardTitle>
-              <Button size="sm" @click="openCreatePackageDialog">
+              <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+                <button
+                  :class="['rounded-md px-3 py-1.5 text-xs', packageManagementTab === 'subscription' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-50']"
+                  @click="packageManagementTab = 'subscription'"
+                >
+                  {{ t('business.subscriptionPlans') }}
+                </button>
+                <button
+                  :class="['rounded-md px-3 py-1.5 text-xs', packageManagementTab === 'one_off' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-50']"
+                  @click="packageManagementTab = 'one_off'"
+                >
+                  {{ t('business.oneOffPackages') }}
+                </button>
+              </div>
+              <Button v-if="packageManagementTab === 'subscription'" size="sm" @click="openCreatePlanDialog">
+                <Plus class="mr-2 size-4" />
+                {{ t('business.newSubscriptionPlan') }}
+              </Button>
+              <Button v-else size="sm" @click="openCreatePackageDialog">
                 <Plus class="mr-2 size-4" />
                 {{ t('business.newPackage') }}
               </Button>
             </div>
           </CardHeader>
           <CardContent>
-            <div class="w-full overflow-auto">
+            <div v-if="packageManagementTab === 'subscription'" class="w-full overflow-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{{ t('common.name') }}</TableHead>
+                    <TableHead>{{ t('business.billingInterval') }}</TableHead>
+                    <TableHead>{{ t('business.price') }}</TableHead>
+                    <TableHead>{{ t('business.benefits') }}</TableHead>
+                    <TableHead>{{ t('common.status') }}</TableHead>
+                    <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="plan in billingPlans" :key="plan.id">
+                    <TableCell>
+                      <div class="font-medium text-slate-900">{{ plan.name }}</div>
+                      <div class="mt-1 font-mono text-xs text-slate-500">{{ plan.slug }}</div>
+                    </TableCell>
+                    <TableCell>{{ plan.billing_interval === 'year' ? t('business.yearly') : t('business.monthly') }}</TableCell>
+                    <TableCell class="font-mono text-sm">{{ formatMoney(plan.price_amount, plan.price_currency) }}</TableCell>
+                    <TableCell class="text-xs text-slate-500">{{ formatCredits(plan.monthly_credits) }} {{ t('business.monthlyCredits') }}</TableCell>
+                    <TableCell>
+                      <span :class="['inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium', plan.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600']">
+                        <span :class="['size-1.5 rounded-full', plan.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
+                        {{ plan.is_active ? t('common.active') : t('common.disabled') }}
+                      </span>
+                    </TableCell>
+                    <TableCell class="text-right">
+                      <Button variant="secondary" size="sm" @click="openEditPlanDialog(plan)">
+                        <PencilLine class="mr-2 size-4" />
+                        {{ t('common.edit') }}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                  <TableRow v-if="!billingPlans.length">
+                    <TableCell colspan="6" class="py-12 text-center text-sm text-slate-500">
+                      {{ isBillingLoading ? t('business.loadingPackages') : t('business.noSubscriptionPlans') }}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+            <div v-else class="w-full overflow-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -1075,6 +1254,87 @@ onMounted(refreshAll)
       </div>
     </template>
 
+    <Dialog v-model:open="isPlanDialogOpen">
+      <DialogContent class="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{{ editingPlan ? t('business.editSubscriptionPlan') : t('business.newSubscriptionPlan') }}</DialogTitle>
+          <DialogDescription>
+            {{ t('business.subscriptionPlanDialogDescription') }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="grid gap-4 py-2">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label for="plan-name">{{ t('common.name') }}</Label>
+              <Input id="plan-name" v-model="planForm.name" :placeholder="t('business.planNamePlaceholder')" />
+            </div>
+            <div class="space-y-2">
+              <Label for="plan-slug">Slug</Label>
+              <Input id="plan-slug" v-model="planForm.slug" class="font-mono text-xs" placeholder="pro-monthly" />
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="plan-description">{{ t('business.packageDescription') }}</Label>
+            <Textarea id="plan-description" v-model="planForm.description" rows="3" :placeholder="t('business.packageDescriptionPlaceholder')" />
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-4">
+            <div class="space-y-2">
+              <Label>{{ t('business.billingInterval') }}</Label>
+              <Select v-model="planForm.billing_interval">
+                <SelectTrigger>
+                  <SelectValue :placeholder="t('business.billingInterval')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="month">{{ t('business.monthly') }}</SelectItem>
+                  <SelectItem value="year">{{ t('business.yearly') }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="space-y-2">
+              <Label for="plan-price">{{ t('business.price') }}</Label>
+              <Input id="plan-price" v-model="planForm.price_amount" type="number" min="0" step="0.01" placeholder="19.00" />
+            </div>
+            <div class="space-y-2">
+              <Label for="plan-currency">{{ t('business.currency') }}</Label>
+              <Input id="plan-currency" v-model="planForm.price_currency" class="font-mono text-xs" disabled />
+            </div>
+            <div class="space-y-2">
+              <Label for="plan-sort">{{ t('business.sortOrder') }}</Label>
+              <Input id="plan-sort" v-model="planForm.sort_order" type="number" step="1" placeholder="0" />
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="plan-monthly-credits">{{ t('business.monthlyCredits') }}</Label>
+            <Input id="plan-monthly-credits" v-model="planForm.monthly_credits" type="number" min="0" step="0.0001" placeholder="1000" />
+          </div>
+
+          <button
+            type="button"
+            :class="[
+              'inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
+              planForm.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600',
+            ]"
+            @click="planForm.is_active = !planForm.is_active"
+          >
+            <span :class="['size-1.5 rounded-full', planForm.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
+            {{ planForm.is_active ? t('business.activeOnStorefront') : t('business.hiddenFromStorefront') }}
+          </button>
+        </div>
+
+        <DialogFooter>
+          <Button variant="secondary" @click="isPlanDialogOpen = false">{{ t('common.cancel') }}</Button>
+          <Button :disabled="isSubmittingPlan" @click="submitPlanForm">
+            <LoaderCircle v-if="isSubmittingPlan" class="mr-2 size-4 animate-spin" />
+            {{ editingPlan ? t('common.saveChanges') : t('business.createPackage') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="isPackageDialogOpen">
       <DialogContent class="sm:max-w-2xl" @pointerDownOutside="onDialogPointerDownOutside" @interactOutside="onDialogPointerDownOutside">
         <DialogHeader>
@@ -1091,17 +1351,8 @@ onMounted(refreshAll)
               <Input id="package-name" v-model="packageForm.name" :placeholder="t('business.packageNamePlaceholder')" />
             </div>
             <div class="space-y-2">
-              <Label>{{ t('common.type') }}</Label>
-              <Select v-model="packageForm.package_type">
-                <SelectTrigger>
-                  <SelectValue :placeholder="t('business.packageType')" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="credit">{{ t('business.packageTypes.credit') }}</SelectItem>
-                  <SelectItem value="request_quota">{{ t('business.packageTypes.request_quota') }}</SelectItem>
-                  <SelectItem value="mixed">{{ t('business.packageTypes.mixed') }}</SelectItem>
-                </SelectContent>
-              </Select>
+              <Label for="package-sort-top">{{ t('business.sortOrder') }}</Label>
+              <Input id="package-sort-top" v-model="packageForm.sort_order" type="number" step="1" placeholder="0" />
             </div>
           </div>
 
@@ -1110,7 +1361,7 @@ onMounted(refreshAll)
             <Textarea id="package-description" v-model="packageForm.description" rows="3" :placeholder="t('business.packageDescriptionPlaceholder')" />
           </div>
 
-          <div class="grid gap-3 sm:grid-cols-3">
+          <div class="grid gap-3 sm:grid-cols-2">
             <div class="space-y-2">
               <Label for="package-price">{{ t('business.price') }}</Label>
               <Input id="package-price" v-model="packageForm.price_amount" type="number" min="0" step="0.01" placeholder="9.99" />
@@ -1127,10 +1378,6 @@ onMounted(refreshAll)
                   </SelectItem>
                 </SelectContent>
               </Select>
-            </div>
-            <div class="space-y-2">
-              <Label for="package-sort">{{ t('business.sortOrder') }}</Label>
-              <Input id="package-sort" v-model="packageForm.sort_order" type="number" step="1" placeholder="0" />
             </div>
           </div>
 

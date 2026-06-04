@@ -1148,6 +1148,7 @@ function onTabChange(tab: SettingsTab) {
                 <span class="flex items-center gap-2">
                   <CreditCard class="size-4 text-muted-foreground" />
                   <CardTitle class="text-base font-medium">{{ t('settings.mbdTitle') }}</CardTitle>
+                  <span class="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">CNY</span>
                 </span>
                 <span class="block text-sm text-muted-foreground">{{ t('settings.mbdDescription') }}</span>
               </span>
@@ -1201,6 +1202,7 @@ function onTabChange(tab: SettingsTab) {
                 <span class="flex items-center gap-2">
                   <CreditCard class="size-4 text-muted-foreground" />
                   <CardTitle class="text-base font-medium">{{ t('settings.paddleTitle') }}</CardTitle>
+                  <span class="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">USD</span>
                 </span>
                 <span class="block text-sm text-muted-foreground">{{ t('settings.paddleDescription') }}</span>
               </span>
@@ -1274,6 +1276,7 @@ function onTabChange(tab: SettingsTab) {
                 <span class="flex items-center gap-2">
                   <CreditCard class="size-4 text-muted-foreground" />
                   <CardTitle class="text-base font-medium">{{ t('settings.stripeTitle') }}</CardTitle>
+                  <span class="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">{{ paymentSettings.stripe_price_currency || 'USD' }}</span>
                 </span>
                 <span class="block text-sm text-muted-foreground">{{ t('settings.stripeDescription') }}</span>
               </span>
@@ -1340,6 +1343,7 @@ function onTabChange(tab: SettingsTab) {
                 <span class="flex items-center gap-2">
                   <CreditCard class="size-4 text-muted-foreground" />
                   <CardTitle class="text-base font-medium">{{ t('settings.alipayTitle') }}</CardTitle>
+                  <span class="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">CNY</span>
                 </span>
                 <span class="block text-sm text-muted-foreground">{{ t('settings.alipayDescription') }}</span>
               </span>
@@ -1408,6 +1412,7 @@ function onTabChange(tab: SettingsTab) {
                 <span class="flex items-center gap-2">
                   <CreditCard class="size-4 text-muted-foreground" />
                   <CardTitle class="text-base font-medium">{{ t('settings.wechatPayTitle') }}</CardTitle>
+                  <span class="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">CNY</span>
                 </span>
                 <span class="block text-sm text-muted-foreground">{{ t('settings.wechatPayDescription') }}</span>
               </span>
