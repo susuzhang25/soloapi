@@ -23,6 +23,9 @@ from apps.workspaces.models import Workspace
 
 PADDLE_API_URL = "https://api.paddle.com"
 PADDLE_SANDBOX_API_URL = "https://sandbox-api.paddle.com"
+PADDLE_MINIMUM_MINOR_UNITS = {
+    "USD": 70,
+}
 
 
 @dataclass(frozen=True)
@@ -105,12 +108,19 @@ class PaddleBillingService:
 
     @staticmethod
     def amount_to_minor_units(amount: Decimal, currency: str) -> str:
+        currency_code = currency.upper()
         cents = Decimal(str(amount)) * Decimal("100")
         if cents != cents.to_integral_value():
             raise ValueError("Paddle price amount must be in whole cents")
         value = int(cents)
         if value <= 0:
             raise ValueError("Paddle price amount must be greater than zero")
+        minimum = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code)
+        if minimum is not None and value < minimum:
+            raise ValueError(
+                f"Paddle minimum payment amount for {currency_code} is "
+                f"{Decimal(minimum) / Decimal('100'):.2f} {currency_code}"
+            )
         return str(value)
 
     @classmethod
