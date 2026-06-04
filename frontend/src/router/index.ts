@@ -30,6 +30,11 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     {
+      path: '/login',
+      name: 'oauth-login',
+      component: LoginView,
+    },
+    {
       path: '/admin/login',
       name: 'login',
       component: LoginView,
@@ -105,17 +110,19 @@ router.beforeEach((to) => {
   const token = getToken(to.path)
   
   // 登录页面逻辑
-  if (to.path === '/admin/login' || to.path === '/user/login') {
+  if (to.path === '/login' || to.path === '/admin/login' || to.path === '/user/login') {
     if (token) {
       // 验证 token 有效性
       const payload = validateToken(token)
-      if (payload) {
+      if (payload && !to.query.code) {
         // Token 有效，重定向到对应的仪表板
-        const redirectPath = to.path === '/admin/login' ? '/admin/dashboard' : '/user/dashboard'
+        const redirectPath = payload.role === 'admin' ? '/admin/dashboard' : '/user/dashboard'
         return { path: redirectPath }
       } else {
         // Token 无效，清除并允许访问登录页
-        clearAuth()
+        if (!payload) {
+          clearAuth()
+        }
       }
     }
     return true

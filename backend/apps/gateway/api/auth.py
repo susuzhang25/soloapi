@@ -289,14 +289,18 @@ def github_login(request, payload: GithubLoginIn):
     if not (settings.github_login_enabled and settings.github_client_id and settings.github_client_secret):
         raise HttpError(400, "GitHub login is not enabled")
     try:
+        token_data = {
+            "client_id": settings.github_client_id,
+            "client_secret": settings.github_client_secret,
+            "code": payload.code,
+        }
+        redirect_uri = (payload.redirect_uri or "").strip()
+        if redirect_uri:
+            token_data["redirect_uri"] = redirect_uri
         token_response = httpx.post(
             "https://github.com/login/oauth/access_token",
             headers={"Accept": "application/json"},
-            data={
-                "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret,
-                "code": payload.code,
-            },
+            data=token_data,
             timeout=10,
         )
         token_response.raise_for_status()

@@ -73,6 +73,7 @@ import {
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
+const githubCallbackUrl = computed(() => `${window.location.origin}/login`)
 
 // ── Tab state ─────────────────────────────────────────────────────────────────
 type SettingsTab = 'backup' | 'gateway' | 'payment' | 'login'
@@ -1650,7 +1651,10 @@ function onTabChange(tab: SettingsTab) {
                   <EyeOff v-else class="size-4" />
                 </Button>
               </div>
-              <p class="text-xs text-muted-foreground">{{ t('settings.githubCallbackHelp') }}</p>
+              <p class="text-xs text-muted-foreground">
+                {{ t('settings.githubCallbackHelp') }}
+                <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">{{ githubCallbackUrl }}</code>
+              </p>
             </div>
           </CardContent>
         </Card>

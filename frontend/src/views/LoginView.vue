@@ -213,7 +213,7 @@ async function handleGoogleCredential(response: { credential?: string }) {
 }
 
 function githubRedirectUri(): string {
-  return `${window.location.origin}${window.location.pathname}`
+  return `${window.location.origin}/login`
 }
 
 function startGithubLogin() {
@@ -246,7 +246,7 @@ async function handleGithubCallback() {
     const r = await fetch(`${apiBase()}/auth/github-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, redirect_uri: githubRedirectUri() }),
     })
     if (!r.ok) {
       const data = await r.json().catch(() => ({}))

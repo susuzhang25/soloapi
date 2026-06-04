@@ -118,6 +118,7 @@ class PublicGithubLoginSettingsOut(Schema):
 
 class GithubLoginIn(Schema):
     code: str
+    redirect_uri: str = ""
 
 
 class LoginSettingsTestEmailIn(Schema):

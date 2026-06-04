@@ -108,6 +108,13 @@ const pageDescription = computed(() => (
   showOrders.value ? t('user.credits.ordersDescription') : t('user.credits.description')
 ))
 
+function creditText(key: string, fallbackZh: string, fallbackEn: string = fallbackZh): string {
+  const fullKey = `user.credits.${key}`
+  const label = t(fullKey)
+  if (label !== fullKey) return label
+  return locale.value.startsWith('zh') ? fallbackZh : fallbackEn
+}
+
 const visiblePackages = computed(() => {
   const rows = packages.value.filter((pkg) => Number(pkg.credit_amount || 0) > 0 || pkg.request_count > 0)
   return rows.sort((a, b) => {
@@ -247,7 +254,7 @@ function packageDescription(pkg: CreditPackage): string {
 }
 
 function primaryMetric(pkg: CreditPackage): { value: string; label: string } {
-  return { value: packageBenefits(pkg), label: t('user.credits.includedBenefits') }
+  return { value: packageBenefits(pkg), label: creditText('includedBenefits', '包含内容', 'Included benefits') }
 }
 
 function packageBenefits(pkg: {
@@ -845,7 +852,7 @@ onUnmounted(clearCheckoutPoll)
           )"
           @click="packageTab = 'one_off'"
         >
-          {{ t('user.credits.oneOffPackagesTab') }}
+          {{ creditText('oneOffPackagesTab', '单独购买套餐', 'One-off Packages') }}
         </button>
       </div>
 
@@ -853,7 +860,7 @@ onUnmounted(clearCheckoutPoll)
         <LoaderCircle class="size-6 animate-spin" />
       </div>
       <div v-else-if="packageTab === 'subscription' && !planGroups.length" class="rounded-lg border border-dashed border-slate-200 bg-white py-14 text-center text-sm text-muted-foreground">
-        {{ t('user.credits.noActivePlans') }}
+        {{ creditText('noActivePlans', '暂无可用会员订阅', 'No active subscriptions') }}
       </div>
       <div v-else-if="packageTab === 'subscription'" class="grid gap-5 lg:grid-cols-3">
         <article
@@ -876,7 +883,7 @@ onUnmounted(clearCheckoutPoll)
               )"
               @click="selectedPlanIntervals[group.key] = plan.billing_interval === 'year' ? 'year' : 'month'"
             >
-              {{ plan.billing_interval === 'year' ? t('user.credits.yearly') : t('user.credits.monthly') }}
+              {{ plan.billing_interval === 'year' ? creditText('yearly', '年付', 'Yearly') : creditText('monthly', '月付', 'Monthly') }}
             </button>
           </div>
 
@@ -884,12 +891,12 @@ onUnmounted(clearCheckoutPoll)
             <div class="flex items-baseline gap-1">
               <span class="text-lg text-slate-400">{{ selectedPlanForGroup(group).price_currency === 'USD' ? '$' : '¥' }}</span>
               <span class="text-5xl font-semibold tracking-tight text-slate-950">{{ selectedPlanForGroup(group).price_amount }}</span>
-              <span class="text-xs font-medium text-slate-500">{{ selectedPlanForGroup(group).price_currency }} / {{ selectedPlanForGroup(group).billing_interval === 'year' ? t('user.credits.year') : t('user.credits.month') }}</span>
+              <span class="text-xs font-medium text-slate-500">{{ selectedPlanForGroup(group).price_currency }} / {{ selectedPlanForGroup(group).billing_interval === 'year' ? creditText('year', '年', 'year') : creditText('month', '月', 'month') }}</span>
             </div>
           </div>
 
           <div class="mt-6 border-t border-slate-100 pt-5">
-            <div class="text-sm font-semibold text-slate-950">{{ t('user.credits.includedBenefits') }}</div>
+            <div class="text-sm font-semibold text-slate-950">{{ creditText('includedBenefits', '包含内容', 'Included benefits') }}</div>
             <div class="mt-2 flex items-baseline gap-2">
               <span class="text-4xl font-semibold tracking-tight text-slate-950">{{ formatNumber(selectedPlanForGroup(group).monthly_credits) }}</span>
               <span class="text-sm text-slate-500">{{ t('user.credits.monthlyCredits') }}</span>
