@@ -74,6 +74,11 @@ const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 const githubCallbackUrl = computed(() => `${window.location.origin}/login`)
+const googleRedirectUrls = computed(() => [
+  `${window.location.origin}/admin/login`,
+  `${window.location.origin}/user/login`,
+  `${window.location.origin}/login`,
+])
 const googleOauthClientUrl = 'https://console.cloud.google.com/apis/credentials/oauthclient'
 const githubOauthClientUrl = 'https://github.com/settings/applications/new'
 const resendApiKeyUrl = 'https://resend.com/api-keys'
@@ -1625,6 +1630,19 @@ function onTabChange(tab: SettingsTab) {
                 :placeholder="t('settings.googleClientIdsPlaceholder')"
               />
               <p class="text-xs text-muted-foreground">{{ t('settings.googleClientIdsHelp') }}</p>
+            </div>
+            <div class="space-y-2 rounded-md border border-border/70 bg-muted/30 p-3">
+              <p class="text-xs font-medium text-muted-foreground">{{ t('settings.googleRedirectUris') }}</p>
+              <div class="space-y-1">
+                <div
+                  v-for="url in googleRedirectUrls"
+                  :key="url"
+                  class="break-all rounded border border-border/60 bg-background px-2 py-1.5 font-mono text-xs text-foreground"
+                >
+                  {{ url }}
+                </div>
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.googleRedirectUrisHelp') }}</p>
             </div>
           </CardContent>
         </Card>

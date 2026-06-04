@@ -1128,6 +1128,8 @@ export const messages = {
       googleClientIdLink: '获取 Google Client ID',
       googleClientIdsPlaceholder: '多个 Client ID 可用逗号、空格或换行分隔',
       googleClientIdsHelp: '登录页会使用第一个 Client ID 渲染 Google 按钮，后端会接受列表中的任意 Client ID。',
+      googleRedirectUris: 'Google Authorized redirect URIs',
+      googleRedirectUrisHelp: '请把以上地址添加到 Google Cloud OAuth Client 的 Authorized redirect URIs。Google 要求协议、域名、端口和路径完全一致。',
     },
   },
   'en-US': {
@@ -2251,6 +2253,8 @@ export const messages = {
       googleClientIdLink: 'Get Google Client ID',
       googleClientIdsPlaceholder: 'Separate multiple Client IDs with commas, spaces, or new lines',
       googleClientIdsHelp: 'The login page uses the first Client ID for the Google button. The backend accepts any listed Client ID.',
+      googleRedirectUris: 'Google Authorized redirect URIs',
+      googleRedirectUrisHelp: 'Add these URLs to the Google Cloud OAuth Client Authorized redirect URIs. Google requires the scheme, domain, port, and path to match exactly.',
     },
   },
 } as const
