@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 import { cn } from '@/lib/utils'
+import { clearAuth } from '@/utils/auth'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,6 +16,7 @@ const adminToken = useStorage('soloapi.admin.token', '')
 const openNavGroups = useStorage<Record<string, boolean>>('soloapi.admin.nav.openGroups', {})
 
 function handleLogout() {
+  clearAuth()
   adminToken.value = ''
   router.replace('/admin/login')
 }

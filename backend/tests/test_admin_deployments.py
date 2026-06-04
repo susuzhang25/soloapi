@@ -83,6 +83,8 @@ def test_cloudflare_probe_extracts_token_policy_permissions(monkeypatch):
                 )
             if path == "/accounts":
                 return Response(200, {"success": True, "result": [{"id": "abc", "name": "Jiuge"}]})
+            if path == "/zones":
+                return Response(200, {"success": True, "result": [{"id": "zone_1", "name": "soloapi.cloud", "status": "active"}]})
             raise AssertionError(path)
 
     monkeypatch.setattr("gateway.services.deployment_integrations.httpx.Client", FakeClient)
@@ -93,13 +95,75 @@ def test_cloudflare_probe_extracts_token_policy_permissions(monkeypatch):
     assert result.permissions[0]["name"] == "Workers Scripts Write"
     assert result.permissions[0]["label"] == "workers_scripts_write"
     assert result.metadata["accounts"] == [{"id": "abc", "name": "Jiuge"}]
+    assert result.metadata["zones"] == [{"id": "zone_1", "name": "soloapi.cloud", "status": "active"}]
     assert ("/user/tokens/verify", None) in calls
+
+
+def test_cloudflare_probe_supports_account_scoped_token_verify(monkeypatch):
+    calls = []
+
+    class Response:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self.payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, path, params=None):
+            calls.append((path, params))
+            if path == "/accounts/acc_1/tokens/verify":
+                return Response(200, {"success": True, "result": {"id": "tok_1", "status": "active"}})
+            if path == "/user/tokens":
+                return Response(403, {"success": False, "errors": [{"message": "forbidden"}]})
+            if path == "/accounts":
+                return Response(403, {"success": False, "errors": [{"message": "forbidden"}]})
+            if path == "/accounts/acc_1":
+                return Response(200, {"success": True, "result": {"id": "acc_1", "name": "Scoped Account"}})
+            if path == "/zones":
+                return Response(200, {"success": True, "result": []})
+            if path == "/accounts/acc_1/d1/database":
+                return Response(200, {"success": True, "result": [{"name": "db"}]})
+            if path == "/accounts/acc_1/r2/buckets":
+                return Response(200, {"success": True, "result": {"buckets": [{"name": "bucket"}]}})
+            if path == "/accounts/acc_1/pages/projects":
+                return Response(200, {"success": True, "result": [{"name": "pages"}]})
+            raise AssertionError(path)
+
+    monkeypatch.setattr("gateway.services.deployment_integrations.httpx.Client", FakeClient)
+
+    result = probe_cloudflare("token", account_id="acc_1")
+
+    assert result.status == "healthy"
+    assert result.error == ""
+    assert result.metadata["token_policy_readable"] is False
+    assert result.metadata["accounts"] == [{"id": "acc_1", "name": "Scoped Account"}]
+    assert result.metadata["zones"] == []
+    assert result.metadata["d1_database_list"] == {"status": "ok", "count": 1}
+    assert result.metadata["r2_bucket_list"] == {"status": "ok", "count": 1}
+    assert result.metadata["pages_project_list"] == {"status": "ok", "count": 1}
+    assert any(item["name"] == "D1 database list" and item["status"] == "ok" for item in result.capabilities)
+    assert any(item["name"] == "R2 bucket list" and item["status"] == "ok" for item in result.capabilities)
+    assert any(item["name"] == "Pages project list" and item["status"] == "ok" for item in result.capabilities)
+    assert ("/accounts/acc_1/tokens/verify", None) in calls
 
 
 @pytest.mark.django_db(transaction=True)
 def test_admin_cloudflare_connect_masks_secret_and_saves_permissions(monkeypatch):
-    def fake_probe(api_token):
+    def fake_probe(api_token, account_id=""):
         assert api_token == "cf-secret-token"
+        assert account_id == "acc_1"
         return ProbeResult(
             status="healthy",
             permissions=[

@@ -1,9 +1,9 @@
+import getpass
 import hashlib
 import hmac
 import json
 import os
 import platform
-import getpass
 import shutil
 import subprocess
 import tempfile
@@ -90,8 +90,66 @@ def _cloudflare_error(response: httpx.Response) -> str:
     return str(payload)[:2000]
 
 
-def probe_cloudflare(api_token: str) -> ProbeResult:
+def _cloudflare_token(integration: DeploymentIntegration) -> str:
+    token = str((integration.secret_config or {}).get("api_token") or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return token
+
+
+def _cloudflare_zone_id(client: httpx.Client, zone_name: str) -> str:
+    response = client.get("/zones", params={"name": zone_name, "status": "active", "per_page": 1})
+    if response.status_code >= 400:
+        raise ValueError(f"Cloudflare zone lookup failed: {_cloudflare_error(response)}")
+    payload = response.json()
+    zones = payload.get("result") if isinstance(payload, dict) else []
+    zone_id = str((zones or [{}])[0].get("id") or "").strip()
+    if not zone_id:
+        raise ValueError(f"Cloudflare zone not found: {zone_name}")
+    return zone_id
+
+
+def upsert_cloudflare_cname_record(
+    integration: DeploymentIntegration,
+    *,
+    zone_name: str,
+    record_name: str,
+    target: str,
+) -> dict[str, Any]:
+    token = _cloudflare_token(integration)
+    if not token:
+        raise ValueError("Cloudflare API token is missing")
+    headers = {"Authorization": f"Bearer {token}"}
+    record_name = record_name.strip().lower().rstrip(".")
+    target = target.strip().lower().rstrip(".")
+    with httpx.Client(base_url="https://api.cloudflare.com/client/v4", headers=headers, timeout=20) as client:
+        zone_id = _cloudflare_zone_id(client, zone_name)
+        existing_response = client.get(
+            f"/zones/{zone_id}/dns_records",
+            params={"type": "CNAME", "name": record_name, "per_page": 1},
+        )
+        if existing_response.status_code >= 400:
+            raise ValueError(f"Cloudflare DNS record lookup failed: {_cloudflare_error(existing_response)}")
+        existing_payload = existing_response.json()
+        existing = (existing_payload.get("result") if isinstance(existing_payload, dict) else []) or []
+        body = {"type": "CNAME", "name": record_name, "content": target, "ttl": 1, "proxied": False}
+        if existing:
+            record_id = str(existing[0].get("id") or "")
+            response = client.put(f"/zones/{zone_id}/dns_records/{record_id}", json=body)
+            action = "updated"
+        else:
+            response = client.post(f"/zones/{zone_id}/dns_records", json=body)
+            action = "created"
+        if response.status_code >= 400:
+            raise ValueError(f"Cloudflare DNS record {action} failed: {_cloudflare_error(response)}")
+        payload = response.json()
+    result = payload.get("result") if isinstance(payload, dict) else {}
+    return {"provider": "cloudflare", "action": action, "zone_id": zone_id, "record": result}
+
+
+def probe_cloudflare(api_token: str, account_id: str = "") -> ProbeResult:
     api_token = api_token.strip()
+    account_id = (account_id or "").strip()
     if api_token.lower().startswith("bearer "):
         api_token = api_token[7:].strip()
     headers = {"Authorization": f"Bearer {api_token}"}
@@ -101,7 +159,8 @@ def probe_cloudflare(api_token: str) -> ProbeResult:
     errors: list[str] = []
 
     with httpx.Client(base_url="https://api.cloudflare.com/client/v4", headers=headers, timeout=20) as client:
-        verify_response = client.get("/user/tokens/verify")
+        verify_path = f"/accounts/{account_id}/tokens/verify" if account_id else "/user/tokens/verify"
+        verify_response = client.get(verify_path)
         if verify_response.status_code >= 400:
             return ProbeResult(
                 status="error",
@@ -143,10 +202,22 @@ def probe_cloudflare(api_token: str) -> ProbeResult:
                     }
                 )
             else:
-                errors.append("Token list succeeded, but the current token was not found in the first page.")
+                metadata["token_policy_readable"] = False
+                capabilities.append(
+                    {
+                        "name": "Token policy read",
+                        "status": "unavailable",
+                        "detail": "Current token was not found in the token list response.",
+                    }
+                )
         else:
-            errors.append(
-                "Unable to read full token policies. Grant this token 'User API Tokens Read' to display all permissions."
+            metadata["token_policy_readable"] = False
+            capabilities.append(
+                {
+                    "name": "Token policy read",
+                    "status": "unavailable",
+                    "detail": "Cloudflare did not allow reading token policies; resource probes are used instead.",
+                }
             )
             metadata["token_list_error"] = _cloudflare_error(tokens_response)
 
@@ -166,6 +237,69 @@ def probe_cloudflare(api_token: str) -> ProbeResult:
             )
         else:
             metadata["account_list_error"] = _cloudflare_error(accounts_response)
+            if account_id:
+                account_response = client.get(f"/accounts/{account_id}")
+                if account_response.status_code < 400:
+                    account_payload = account_response.json()
+                    account = account_payload.get("result") or {}
+                    metadata["accounts"] = [{"id": account.get("id"), "name": account.get("name")}]
+                    capabilities.append(
+                        {
+                            "name": "Account read",
+                            "status": "ok",
+                            "detail": account.get("name") or account_id,
+                        }
+                    )
+                else:
+                    metadata["account_read_error"] = _cloudflare_error(account_response)
+
+        zones_response = client.get("/zones", params={"per_page": 50})
+        if zones_response.status_code < 400:
+            zones_payload = zones_response.json()
+            zones = zones_payload.get("result") or []
+            metadata["zones"] = [
+                {"id": item.get("id"), "name": item.get("name"), "status": item.get("status")}
+                for item in zones
+                if isinstance(item, dict)
+            ]
+            capabilities.append(
+                {
+                    "name": "Zone list",
+                    "status": "ok",
+                    "detail": f"{len(zones)} zone(s)",
+                }
+            )
+        else:
+            metadata["zone_list_error"] = _cloudflare_error(zones_response)
+
+        resource_probes = [
+            ("D1 database list", f"/accounts/{account_id}/d1/database"),
+            ("R2 bucket list", f"/accounts/{account_id}/r2/buckets"),
+            ("Pages project list", f"/accounts/{account_id}/pages/projects"),
+        ]
+        if account_id:
+            for name, path in resource_probes:
+                response = client.get(path)
+                metadata_key = name.lower().replace(" ", "_")
+                if response.status_code < 400:
+                    payload = response.json()
+                    result = payload.get("result")
+                    if isinstance(result, dict) and "buckets" in result:
+                        count = len(result.get("buckets") or [])
+                    elif isinstance(result, list):
+                        count = len(result)
+                    else:
+                        count = None
+                    metadata[metadata_key] = {"status": "ok", "count": count}
+                    capabilities.append(
+                        {
+                            "name": name,
+                            "status": "ok",
+                            "detail": f"{count} item(s)" if count is not None else "available",
+                        }
+                    )
+                else:
+                    metadata[metadata_key] = {"status": "unavailable", "error": _cloudflare_error(response)}
 
     status = "healthy" if not errors else "healthy"
     return ProbeResult(
@@ -232,6 +366,113 @@ def _tencent_error(data: dict[str, Any]) -> str:
     if isinstance(error, dict):
         return f"{error.get('Code')}: {error.get('Message')}"
     return ""
+
+
+def _tencent_record_prefix(record_name: str, zone_name: str) -> str:
+    record_name = record_name.strip().lower().rstrip(".")
+    zone_name = zone_name.strip().lower().rstrip(".")
+    suffix = f".{zone_name}"
+    if record_name == zone_name:
+        return "@"
+    if not record_name.endswith(suffix):
+        raise ValueError(f"Record {record_name} is not under zone {zone_name}")
+    return record_name[: -len(suffix)]
+
+
+def upsert_tencent_cname_record(
+    integration: DeploymentIntegration,
+    *,
+    zone_name: str,
+    record_name: str,
+    target: str,
+) -> dict[str, Any]:
+    secrets_config = integration.secret_config or {}
+    public = integration.public_config or {}
+    secret_id = str(secrets_config.get("secret_id") or "").strip()
+    secret_key = str(secrets_config.get("secret_key") or "").strip()
+    if not secret_id or not secret_key:
+        raise ValueError("Tencent Cloud credentials are missing")
+    region = str(public.get("region") or "")
+    record_line = str(public.get("record_line") or "默认")
+    subdomain = _tencent_record_prefix(record_name, zone_name)
+    common = {
+        "Domain": zone_name,
+        "Subdomain": subdomain,
+        "RecordType": "CNAME",
+    }
+    list_data = _tencent_request(
+        secret_id=secret_id,
+        secret_key=secret_key,
+        service="dnspod",
+        action="DescribeRecordList",
+        version="2021-03-23",
+        region=region,
+        params=common,
+    )
+    error = _tencent_error(list_data)
+    if error:
+        raise ValueError(f"Tencent DNS record lookup failed: {error}")
+    response = list_data.get("Response") if isinstance(list_data, dict) else {}
+    records = response.get("RecordList") if isinstance(response, dict) else []
+    target = target.strip().lower().rstrip(".")
+    if records:
+        record_id = int(records[0].get("RecordId"))
+        params = {
+            "Domain": zone_name,
+            "RecordId": record_id,
+            "SubDomain": subdomain,
+            "RecordType": "CNAME",
+            "RecordLine": record_line,
+            "Value": target,
+        }
+        action = "ModifyRecord"
+    else:
+        params = {
+            "Domain": zone_name,
+            "SubDomain": subdomain,
+            "RecordType": "CNAME",
+            "RecordLine": record_line,
+            "Value": target,
+        }
+        action = "CreateRecord"
+    data = _tencent_request(
+        secret_id=secret_id,
+        secret_key=secret_key,
+        service="dnspod",
+        action=action,
+        version="2021-03-23",
+        region=region,
+        params=params,
+    )
+    error = _tencent_error(data)
+    if error:
+        raise ValueError(f"Tencent DNS record upsert failed: {error}")
+    return {"provider": "tencent", "action": action, "response": data.get("Response", data)}
+
+
+def upsert_managed_domain_cname_record(
+    integration: DeploymentIntegration,
+    *,
+    zone_name: str,
+    record_name: str,
+    target: str,
+) -> dict[str, Any]:
+    zone_name = zone_name.strip().lower().rstrip(".")
+    if integration.provider == "cloudflare":
+        return upsert_cloudflare_cname_record(
+            integration,
+            zone_name=zone_name,
+            record_name=record_name,
+            target=target,
+        )
+    if integration.provider == "tencent":
+        return upsert_tencent_cname_record(
+            integration,
+            zone_name=zone_name,
+            record_name=record_name,
+            target=target,
+        )
+    raise ValueError(f"Unsupported DNS provider: {integration.provider}")
 
 
 def probe_tencent(secret_id: str, secret_key: str, region: str = "ap-guangzhou") -> ProbeResult:

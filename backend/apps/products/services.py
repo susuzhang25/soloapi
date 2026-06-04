@@ -260,12 +260,12 @@ def normalize_domain(value: str) -> str:
     return domain
 
 
-def normalize_subdomain_prefix(value: str) -> str:
+def normalize_subdomain_prefix(value: str, *, enforce_reserved: bool = True) -> str:
     prefix = (value or "").strip().lower()
     prefix = re.sub(r"[^a-z0-9-]+", "-", prefix).strip("-")
     if not prefix or len(prefix) > 63:
         raise ValueError("Invalid subdomain prefix")
-    if prefix in RESERVED_SUBDOMAIN_PREFIXES:
+    if enforce_reserved and prefix in RESERVED_SUBDOMAIN_PREFIXES:
         raise ValueError("This subdomain prefix is reserved")
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", prefix):
         raise ValueError("Invalid subdomain prefix")

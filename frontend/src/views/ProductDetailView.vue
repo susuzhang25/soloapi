@@ -185,7 +185,7 @@ const packageForm = ref<ProductCreditPackagePayload>({
 })
 
 const domainForm = ref({
-  domain_type: 'subdomain' as 'subdomain' | 'custom',
+  domain_type: 'platform_subdomain' as 'platform_subdomain' | 'managed_domain' | 'custom',
   base_domain: '',
   subdomain_prefix: '',
   custom_domain: '',
@@ -213,6 +213,7 @@ const bindingForm = ref({
 })
 
 const tabs = computed<Array<{ id: Tab; label: string; capability?: string }>>(() => {
+  if (!product.value) return []
   const enabled = product.value?.enabled_capabilities || {}
   const items: Array<{ id: Tab; label: string; capability?: string }> = [{ id: 'overview', label: '概览' }]
   if (enabled.usage_metering) items.push({ id: 'analytics', label: '数据分析', capability: 'usage_metering' })
@@ -405,9 +406,8 @@ function syncForms() {
   if (productLoginSettings.value) {
     loginForm.value = JSON.parse(JSON.stringify(productLoginSettings.value))
   }
-  if (!domainForm.value.base_domain && domainZones.value[0]?.domain) {
-    domainForm.value.base_domain = domainZones.value[0].domain
-    domainForm.value.deployment_integration_id = domainZones.value[0].deployment_integration_id || ''
+  if (!domainForm.value.base_domain) {
+    syncDomainTypeDefaults()
   }
 }
 
@@ -420,6 +420,7 @@ async function loadAll() {
   feedback.value = null
   try {
     const productData = await getProduct(connection.value, workspaceId.value, productId.value)
+    product.value = productData
     const enabled = productData.enabled_capabilities || {}
     const [resourceData, integrationList, summaryData, usersData, modelsData, paymentData, packagesData, domainsData, zonesData, loginSettingsData] = await Promise.all([
       getProductResources(connection.value, workspaceId.value, productId.value),
@@ -433,7 +434,6 @@ async function loadAll() {
       listDomainZones(connection.value, workspaceId.value),
       getProductLoginSettings(connection.value, workspaceId.value, productId.value),
     ])
-    product.value = productData
     resources.value = resourceData
     consoleSummary.value = summaryData
     productUsers.value = usersData
@@ -728,9 +728,37 @@ function selectedDomainZone(): DomainZone | undefined {
   return domainZones.value.find((item) => item.domain === domainForm.value.base_domain)
 }
 
+function platformBaseDomain() {
+  return domainZones.value.find((item) => item.provider === 'manual' && item.domain === 'soloapi.cloud')?.domain || 'soloapi.cloud'
+}
+
+function managedDomainZones() {
+  return domainZones.value.filter((item) => item.domain && item.domain !== platformBaseDomain())
+}
+
+function domainTypeLabel(domain: ProductDomain) {
+  if (domain.domain_type === 'custom') return '自定义域名'
+  if (domain.domain_type === 'managed_domain') return '托管域名'
+  if (domain.domain_type === 'platform_subdomain') return '平台二级域名'
+  return domain.domain.endsWith(`.${platformBaseDomain()}`) ? '平台二级域名' : '托管域名'
+}
+
 function syncDomainZoneProvider() {
   const zone = selectedDomainZone()
   domainForm.value.deployment_integration_id = zone?.deployment_integration_id || ''
+}
+
+function syncDomainTypeDefaults() {
+  if (domainForm.value.domain_type === 'platform_subdomain') {
+    domainForm.value.base_domain = platformBaseDomain()
+    domainForm.value.deployment_integration_id = ''
+    return
+  }
+  if (domainForm.value.domain_type === 'managed_domain') {
+    const zone = managedDomainZones()[0] || domainZones.value[0]
+    domainForm.value.base_domain = zone?.domain || ''
+    domainForm.value.deployment_integration_id = zone?.deployment_integration_id || ''
+  }
 }
 
 async function addProductDomainBinding() {
@@ -988,7 +1016,7 @@ onMounted(loadAll)
       <span>{{ feedback.message }}</span>
     </div>
 
-    <div class="inline-flex rounded-md border border-slate-200 bg-white p-1">
+    <div v-if="product" class="inline-flex rounded-md border border-slate-200 bg-white p-1">
       <button
         v-for="tab in tabs"
         :key="tab.id"
@@ -1000,6 +1028,9 @@ onMounted(loadAll)
       >
         {{ tab.label }}
       </button>
+    </div>
+    <div v-else class="inline-flex h-10 w-[520px] max-w-full rounded-md border border-slate-200 bg-white p-1">
+      <div class="h-8 w-full animate-pulse rounded bg-slate-100" />
     </div>
 
     <section v-if="activeTab === 'overview'" class="space-y-4">
@@ -1423,7 +1454,7 @@ onMounted(loadAll)
                     <div class="font-medium text-slate-900">{{ domain.domain }}</div>
                     <div v-if="domain.is_primary" class="text-xs text-slate-500">主域名</div>
                   </TableCell>
-                  <TableCell>{{ domain.domain_type === 'subdomain' ? '二级域名' : '自定义域名' }}</TableCell>
+                  <TableCell>{{ domainTypeLabel(domain) }}</TableCell>
                   <TableCell>{{ domain.dns_provider || 'manual' }}</TableCell>
                   <TableCell><Badge :variant="statusVariant(domain.status)">{{ domain.status }}</Badge></TableCell>
                   <TableCell class="text-right">
@@ -1448,16 +1479,17 @@ onMounted(loadAll)
           <CardContent class="space-y-4">
             <div class="grid gap-2">
               <Label>类型</Label>
-              <select v-model="domainForm.domain_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
-                <option value="subdomain">平台二级域名</option>
+              <select v-model="domainForm.domain_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm" @change="syncDomainTypeDefaults">
+                <option value="platform_subdomain">平台二级域名</option>
+                <option value="managed_domain">托管域名</option>
                 <option value="custom">自定义域名</option>
               </select>
             </div>
-            <template v-if="domainForm.domain_type === 'subdomain'">
+            <template v-if="domainForm.domain_type === 'platform_subdomain' || domainForm.domain_type === 'managed_domain'">
               <div class="grid gap-2">
                 <Label>托管主域名</Label>
-                <select v-model="domainForm.base_domain" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm" @change="syncDomainZoneProvider">
-                  <option v-for="zone in domainZones" :key="`${zone.provider}-${zone.domain}`" :value="zone.domain">
+                <select v-model="domainForm.base_domain" :disabled="domainForm.domain_type === 'platform_subdomain'" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50" @change="syncDomainZoneProvider">
+                  <option v-for="zone in (domainForm.domain_type === 'platform_subdomain' ? domainZones.filter((item) => item.domain === platformBaseDomain()) : managedDomainZones())" :key="`${zone.provider}-${zone.domain}`" :value="zone.domain">
                     {{ zone.domain }} / {{ zone.deployment_integration_name }}{{ zone.wildcard_ready ? ' / wildcard' : '' }}
                   </option>
                 </select>

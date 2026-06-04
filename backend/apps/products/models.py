@@ -387,6 +387,8 @@ class ProductDeploymentBinding(models.Model):
 
 class ProductDomain(models.Model):
     DOMAIN_TYPE_CHOICES = [
+        ("platform_subdomain", "Platform subdomain"),
+        ("managed_domain", "Managed domain"),
         ("subdomain", "Subdomain"),
         ("custom", "Custom domain"),
     ]
@@ -404,7 +406,7 @@ class ProductDomain(models.Model):
         related_name="domains",
     )
     domain = models.CharField(max_length=255, unique=True)
-    domain_type = models.CharField(max_length=32, choices=DOMAIN_TYPE_CHOICES, default="subdomain")
+    domain_type = models.CharField(max_length=32, choices=DOMAIN_TYPE_CHOICES, default="platform_subdomain")
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="pending")
     verification_token = models.CharField(max_length=128, blank=True, default="")
     is_primary = models.BooleanField(default=False)

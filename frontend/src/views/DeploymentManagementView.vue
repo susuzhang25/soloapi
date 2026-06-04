@@ -200,6 +200,15 @@ function capabilityBadges(item: DeploymentIntegration): Array<{ name: string; st
   return badges
 }
 
+function verifiedCapabilityCount(item: DeploymentIntegration) {
+  const capabilities = capabilityBadges(item)
+  return capabilities.filter((cap) => ['ok', 'active', 'healthy', 'available'].includes(String(cap.status).toLowerCase())).length
+}
+
+function effectivePermissionCount(item: DeploymentIntegration) {
+  return item.permissions.length || verifiedCapabilityCount(item)
+}
+
 async function fetchIntegrations() {
   isLoading.value = true
   feedback.value = null
@@ -399,7 +408,7 @@ onMounted(fetchIntegrations)
       <div class="rounded-md border border-slate-200 bg-white px-4 py-3">
         <div class="text-xs text-slate-500">可用权限组</div>
         <div class="mt-1 text-xl font-semibold text-slate-900">
-          {{ integrations.reduce((sum, item) => sum + item.permissions.length, 0) }}
+          {{ integrations.reduce((sum, item) => sum + effectivePermissionCount(item), 0) }}
         </div>
       </div>
     </div>
@@ -444,7 +453,7 @@ onMounted(fetchIntegrations)
                 <TableHead>名称</TableHead>
                 <TableHead>状态</TableHead>
                 <TableHead>Token</TableHead>
-                <TableHead>权限</TableHead>
+                <TableHead>权限/能力</TableHead>
                 <TableHead>最后探测</TableHead>
                 <TableHead class="text-right">操作</TableHead>
               </TableRow>
@@ -454,7 +463,7 @@ onMounted(fetchIntegrations)
                 <TableCell class="font-medium">{{ item.name }}</TableCell>
                 <TableCell><Badge :variant="statusVariant(item.status)">{{ statusLabel(item.status) }}</Badge></TableCell>
                 <TableCell class="font-mono text-xs">{{ item.secret_preview.api_token || item.secret_preview.secret_id || item.secret_preview.access_key_id || '-' }}</TableCell>
-                <TableCell>{{ item.permissions.length }}</TableCell>
+                <TableCell>{{ effectivePermissionCount(item) }}</TableCell>
                 <TableCell>{{ formatTime(item.last_checked_at) }}</TableCell>
                 <TableCell>
                   <div class="flex justify-end gap-1">
@@ -603,7 +612,7 @@ onMounted(fetchIntegrations)
               </TableRow>
               <TableRow v-if="!selectedIntegration || !selectedIntegration.permissions.length">
                 <TableCell colspan="4" class="h-24 text-center text-slate-500">
-                  没有读取到权限列表；如果 Cloudflare 只验证成功但这里为空，请给令牌增加 User API Tokens Read 后重新探测。
+                  没有读取到令牌策略；Cloudflare 已通过资源探测确认账号、域名、D1、R2 或 Pages 权限。
                 </TableCell>
               </TableRow>
             </TableBody>

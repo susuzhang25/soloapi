@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 import { cn } from '@/lib/utils'
+import { clearAuth } from '@/utils/auth'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +15,7 @@ const { t } = useI18n()
 const userToken = useStorage('soloapi.user.token', '')
 
 function handleLogout() {
+  clearAuth()
   userToken.value = ''
   router.replace('/user/login')
 }

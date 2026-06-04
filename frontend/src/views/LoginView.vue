@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 
+const LOGIN_FETCH_TIMEOUT_MS = 8000
+
 const router = useRouter()
 const { t } = useI18n()
 
@@ -49,8 +51,8 @@ const productMode = computed(() => loginContext.value?.kind === 'product')
 const brandName = computed(() => productMode.value ? (loginContext.value?.name || 'SoloAPI Product') : 'SoloAPI')
 const brandDescription = computed(() =>
   productMode.value
-    ? (loginContext.value?.description || '登录后进入产品用户中心。')
-    : 'SoloAPI 不仅是 API 网关 — 更是面向 AI 应用的开源产品后端平台。涵盖用户、积分、模型网关、用量计费、任务追踪与交付物管理。',
+    ? (loginContext.value?.description || t('login.productBrandDescription'))
+    : t('login.brandDescription'),
 )
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
@@ -62,13 +64,23 @@ function apiBase(): string {
   return baseUrl.value.trim().replace(/\/+$/, '') || window.location.origin
 }
 
+async function loginFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), LOGIN_FETCH_TIMEOUT_MS)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
 async function detectSetupState() {
   if (productMode.value || window.location.pathname !== '/admin/login') {
     mode.value = 'login'
     return
   }
   try {
-    const r = await fetch(`${apiBase()}/auth/setup-status`)
+    const r = await loginFetch(`${apiBase()}/auth/setup-status`)
     if (r.ok) {
       const data = await r.json()
       mode.value = data.needs_setup ? 'register' : 'login'
@@ -121,7 +133,7 @@ function storeAuthToken(token: string, role: string) {
 
 async function loadGoogleSettings() {
   try {
-    const r = await fetch(`${apiBase()}/auth/google-settings`, { headers: authHeaders() })
+    const r = await loginFetch(`${apiBase()}/auth/google-settings`, { headers: authHeaders() })
     if (!r.ok) return
     const data = await r.json()
     googleLoginEnabled.value = !!data.enabled
@@ -133,7 +145,7 @@ async function loadGoogleSettings() {
 
 async function loadGithubSettings() {
   try {
-    const r = await fetch(`${apiBase()}/auth/github-settings`, { headers: authHeaders() })
+    const r = await loginFetch(`${apiBase()}/auth/github-settings`, { headers: authHeaders() })
     if (!r.ok) return
     const data = await r.json()
     githubLoginEnabled.value = !!data.enabled
@@ -145,7 +157,7 @@ async function loadGithubSettings() {
 
 async function loadEmailSettings() {
   try {
-    const r = await fetch(`${apiBase()}/auth/email-settings`, { headers: authHeaders() })
+    const r = await loginFetch(`${apiBase()}/auth/email-settings`, { headers: authHeaders() })
     if (!r.ok) return
     const data = await r.json()
     emailPasswordLoginEnabled.value = !!data.email_login_enabled
@@ -165,7 +177,7 @@ async function loadEmailSettings() {
 
 async function loadLoginContext() {
   try {
-    const r = await fetch(`${apiBase()}/auth/login-context`, { headers: authHeaders() })
+    const r = await loginFetch(`${apiBase()}/auth/login-context`, { headers: authHeaders() })
     if (!r.ok) return
     loginContext.value = await r.json()
   } catch {
@@ -178,7 +190,7 @@ async function handleGoogleCredential(response: { credential?: string }) {
   error.value = ''
   isGoogleSubmitting.value = true
   try {
-    const r = await fetch(`${apiBase()}/auth/google-login`, {
+    const r = await loginFetch(`${apiBase()}/auth/google-login`, {
       method: 'POST',
       headers: authHeaders(true),
       body: JSON.stringify({ credential: response.credential }),
@@ -268,7 +280,7 @@ async function handleGithubCallback() {
   isGithubSubmitting.value = true
   error.value = ''
   try {
-    const r = await fetch(`${apiBase()}/auth/github-login`, {
+    const r = await loginFetch(`${apiBase()}/auth/github-login`, {
       method: 'POST',
       headers: authHeaders(true),
       body: JSON.stringify({ code, redirect_uri: githubRedirectUri() }),
@@ -291,7 +303,7 @@ async function sendEmailCode(purpose: 'register' | 'login') {
   error.value = ''
   isSendingCode.value = true
   try {
-    const r = await fetch(`${apiBase()}/auth/email-code`, {
+    const r = await loginFetch(`${apiBase()}/auth/email-code`, {
       method: 'POST',
       headers: authHeaders(true),
       body: JSON.stringify({ email: username.value, purpose }),
@@ -314,7 +326,7 @@ async function handleSubmit() {
   try {
     if (mode.value === 'register') {
       // Create the first admin, then immediately log in with the same creds.
-      const reg = await fetch(`${apiBase()}/auth/register-admin`, {
+      const reg = await loginFetch(`${apiBase()}/auth/register-admin`, {
         method: 'POST',
         headers: authHeaders(true),
         body: JSON.stringify({ email: username.value, password: password.value }),
@@ -337,7 +349,7 @@ async function handleSubmit() {
         ? { email: username.value, code: verificationCode.value }
         : { username: username.value, password: password.value }
 
-    const response = await fetch(`${apiBase()}${endpoint}`, {
+    const response = await loginFetch(`${apiBase()}${endpoint}`, {
       method: 'POST',
       headers: authHeaders(true),
       body: JSON.stringify(body),
@@ -378,8 +390,8 @@ async function handleSubmit() {
         </div>
 
         <h1 class="text-4xl leading-tight font-bold text-slate-800">
-          面向 AI 应用的<br>
-          <span class="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">产品后端基础平台</span>
+          {{ t('login.heroTitleLine1') }}<br>
+          <span class="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">{{ t('login.heroTitleHighlight') }}</span>
         </h1>
 
         <p class="text-lg leading-relaxed text-slate-500">
@@ -388,20 +400,20 @@ async function handleSubmit() {
 
         <div class="flex flex-wrap gap-x-6 gap-y-3 pt-4">
           <div class="space-y-1">
-            <div class="text-sm font-semibold text-slate-700">模型网关</div>
-            <div class="text-xs text-slate-400">多提供商路由调度</div>
+            <div class="text-sm font-semibold text-slate-700">{{ t('login.featureGatewayTitle') }}</div>
+            <div class="text-xs text-slate-400">{{ t('login.featureGatewayDescription') }}</div>
           </div>
           <div class="space-y-1">
-            <div class="text-sm font-semibold text-slate-700">用量计费</div>
-            <div class="text-xs text-slate-400">使用量与账单管理</div>
+            <div class="text-sm font-semibold text-slate-700">{{ t('login.featureBillingTitle') }}</div>
+            <div class="text-xs text-slate-400">{{ t('login.featureBillingDescription') }}</div>
           </div>
           <div class="space-y-1">
-            <div class="text-sm font-semibold text-slate-700">用户管理</div>
-            <div class="text-xs text-slate-400">积分与密钥管理</div>
+            <div class="text-sm font-semibold text-slate-700">{{ t('login.featureUsersTitle') }}</div>
+            <div class="text-xs text-slate-400">{{ t('login.featureUsersDescription') }}</div>
           </div>
           <div class="space-y-1">
-            <div class="text-sm font-semibold text-slate-700">开源</div>
-            <div class="text-xs text-slate-400">AGPL + 商业授权</div>
+            <div class="text-sm font-semibold text-slate-700">{{ t('login.featureOpenSourceTitle') }}</div>
+            <div class="text-xs text-slate-400">{{ t('login.featureOpenSourceDescription') }}</div>
           </div>
         </div>
       </div>
@@ -424,10 +436,10 @@ async function handleSubmit() {
 
         <div class="space-y-2">
           <h2 class="text-2xl font-semibold text-slate-900">
-            {{ mode === 'register' ? t('login.firstAdminTitle') : productMode ? `${brandName} 登录` : t('login.title') }}
+            {{ mode === 'register' ? t('login.firstAdminTitle') : productMode ? t('login.productTitle', { name: brandName }) : t('login.title') }}
           </h2>
           <p class="text-sm text-slate-500">
-            {{ mode === 'register' ? t('login.firstAdminDescription') : productMode ? '使用产品账号登录或注册' : t('login.description') }}
+            {{ mode === 'register' ? t('login.firstAdminDescription') : productMode ? t('login.productDescription') : t('login.description') }}
           </p>
         </div>
 
@@ -618,7 +630,7 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <p class="text-center text-xs text-slate-400">SoloAPI &mdash; 面向 AI 应用的开源产品后端平台</p>
+        <p class="text-center text-xs text-slate-400">{{ t('login.footer') }}</p>
       </div>
     </div>
   </div>

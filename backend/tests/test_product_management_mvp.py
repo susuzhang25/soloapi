@@ -24,14 +24,14 @@ from apps.products.schemas import (
     ProductBillingPatchIn,
     ProductCreateIn,
     ProductDeploymentBindingIn,
+    ProductDomainCreateIn,
     ProductModelsPatchIn,
     ProductPaymentPatchIn,
     ProductUserAddIn,
     ProductUserBalanceAdjustIn,
-    ProductUserPatchIn,
     ProductUserPasswordResetIn,
+    ProductUserPatchIn,
 )
-from apps.products.services import ProductInstallationService
 from apps.users.models import User
 from apps.users.schemas import UserCreateIn
 from apps.workspaces.models import Workspace, WorkspaceMember
@@ -509,6 +509,99 @@ def test_builtin_tokenrouter_appears_in_product_list_before_enable():
 
 
 @pytest.mark.django_db(transaction=True)
+def test_product_subdomain_allows_www_on_external_base_domain_but_not_platform_base():
+    from apps.products.api_workspace import create_workspace_product_domain, enable_tokenrouter_product
+
+    user, workspace = _workspace_with_member("product-domain-owner")
+    enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    workspace_product = WorkspaceProduct.objects.get(pk=enabled["workspace_product_id"])
+
+    external_domain = create_workspace_product_domain.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductDomainCreateIn(
+            domain_type="managed_domain",
+            subdomain_prefix="www",
+            base_domain="jiuge.ai",
+            is_primary=False,
+        ),
+    )
+
+    assert external_domain["domain"] == "www.jiuge.ai"
+    assert external_domain["domain_type"] == "managed_domain"
+    assert external_domain["status"] == "active"
+
+    with pytest.raises(HttpError, match="This subdomain prefix is reserved"):
+        create_workspace_product_domain.__wrapped__(
+            SimpleNamespace(api_user=user),
+            str(workspace.pk),
+            str(workspace_product.pk),
+            ProductDomainCreateIn(
+                domain_type="platform_subdomain",
+                subdomain_prefix="www",
+                base_domain="soloapi.cloud",
+                is_primary=False,
+            ),
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_managed_product_domain_syncs_dns_with_selected_provider(monkeypatch):
+    from apps.products.api_workspace import create_workspace_product_domain, enable_tokenrouter_product
+
+    calls = []
+
+    def fake_upsert(integration, *, zone_name, record_name, target):
+        calls.append(
+            {
+                "integration_id": str(integration.pk),
+                "zone_name": zone_name,
+                "record_name": record_name,
+                "target": target,
+            }
+        )
+        return {"provider": integration.provider, "action": "created"}
+
+    monkeypatch.setattr("apps.products.api_workspace.upsert_managed_domain_cname_record", fake_upsert)
+    user, workspace = _workspace_with_member("product-domain-dns-owner")
+    integration = DeploymentIntegration.objects.create(
+        provider="cloudflare",
+        name="Cloudflare DNS",
+        public_config={"account_id": "acc_1"},
+        secret_config={"api_token": "token"},
+        status="healthy",
+    )
+    enabled = enable_tokenrouter_product.__wrapped__(SimpleNamespace(api_user=user), str(workspace.pk))
+    workspace_product = WorkspaceProduct.objects.get(pk=enabled["workspace_product_id"])
+
+    domain = create_workspace_product_domain.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        str(workspace_product.pk),
+        ProductDomainCreateIn(
+            domain_type="managed_domain",
+            subdomain_prefix="www",
+            base_domain="jiuge.ai",
+            deployment_integration_id=str(integration.pk),
+            is_primary=False,
+        ),
+    )
+
+    assert domain["domain"] == "www.jiuge.ai"
+    assert domain["dns_provider"] == "cloudflare"
+    assert domain["deployment_integration_id"] == str(integration.pk)
+    assert calls == [
+        {
+            "integration_id": str(integration.pk),
+            "zone_name": "jiuge.ai",
+            "record_name": "www.jiuge.ai",
+            "target": "soloapi.cloud",
+        }
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
 def test_product_level_models_payment_packages_and_users():
     from apps.products.api_workspace import (
         add_workspace_product_user,
@@ -692,10 +785,10 @@ def test_product_admin_can_reset_product_user_password_adjust_balance_and_user_s
     from apps.billing.api_user import get_billing_catalog
     from apps.products.api_workspace import (
         add_workspace_product_user,
+        adjust_workspace_product_user_balance,
         create_workspace_product_package,
         enable_tokenrouter_product,
         reset_workspace_product_user_password,
-        adjust_workspace_product_user_balance,
     )
 
     owner, workspace = _workspace_with_member("product-user-admin-tools")

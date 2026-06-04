@@ -164,7 +164,7 @@ class ProductDomainCreateIn(Schema):
     domain: str = ""
     subdomain_prefix: str = ""
     base_domain: str = ""
-    domain_type: str = "subdomain"
+    domain_type: str = "platform_subdomain"
     deployment_integration_id: str | None = None
     is_primary: bool = True
 

@@ -149,7 +149,7 @@ def connect_cloudflare(request, payload: CloudflareConnectIn):
         status="unknown",
     )
     try:
-        result = probe_cloudflare(payload.api_token.strip())
+        result = probe_cloudflare(payload.api_token.strip(), account_id=payload.account_id.strip())
     except Exception as exc:
         integration.status = "error"
         integration.last_error = str(exc)[:4000]
@@ -255,7 +255,10 @@ def refresh_deployment_integration(request, integration_id: UUID):
     public = integration.public_config or {}
     try:
         if integration.provider == "cloudflare":
-            result = probe_cloudflare(str(secrets.get("api_token") or ""))
+            result = probe_cloudflare(
+                str(secrets.get("api_token") or ""),
+                account_id=str(public.get("account_id") or ""),
+            )
         elif integration.provider == "tencent":
             result = probe_tencent(
                 secret_id=str(secrets.get("secret_id") or ""),

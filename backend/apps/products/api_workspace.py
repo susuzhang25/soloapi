@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from gateway.api.deps import _append_soloapi_provider_refs, _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
 from gateway.models import ApiKey, DeploymentIntegration, ModelMapping, RequestLog, VirtualModel
+from gateway.services.deployment_integrations import upsert_managed_domain_cname_record
 from ninja import Body, Router
 from ninja.errors import HttpError
 
@@ -65,22 +66,22 @@ from apps.products.schemas import (
     ProductReleaseRollbackIn,
     ProductUserAddIn,
     ProductUserBalanceAdjustIn,
-    ProductUserPatchIn,
     ProductUserPasswordResetIn,
+    ProductUserPatchIn,
 )
 from apps.products.services import (
     TOKENROUTER_SLUG,
     ProductInstallationService,
+    normalize_domain,
+    normalize_subdomain_prefix,
+    product_base_domain,
     product_billing_config,
     product_enabled_model_ids,
     product_login_config,
     product_model_config,
     product_payment_config,
-    normalize_domain,
-    normalize_subdomain_prefix,
-    product_base_domain,
-    set_product_login_config,
     set_product_capability_config,
+    set_product_login_config,
 )
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
@@ -251,6 +252,25 @@ def _domain_provider_records() -> list[dict]:
             }
         )
     return records
+
+
+def _sync_managed_domain_dns(
+    *,
+    deployment_integration: DeploymentIntegration | None,
+    base_domain: str,
+    domain_name: str,
+) -> None:
+    if not deployment_integration:
+        return
+    try:
+        upsert_managed_domain_cname_record(
+            deployment_integration,
+            zone_name=base_domain,
+            record_name=domain_name,
+            target=product_base_domain(),
+        )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
 
 
 def _workspace_or_404(workspace_id: str) -> Workspace:
@@ -1444,8 +1464,10 @@ def create_workspace_product_domain(
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
     if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
-    domain_type = (payload.domain_type or "subdomain").strip().lower()
-    if domain_type not in {"subdomain", "custom"}:
+    domain_type = (payload.domain_type or "platform_subdomain").strip().lower()
+    if domain_type == "subdomain":
+        domain_type = "platform_subdomain"
+    if domain_type not in {"platform_subdomain", "managed_domain", "custom"}:
         raise HttpError(400, "Invalid domain type")
     deployment_integration = None
     dns_provider = "manual"
@@ -1457,9 +1479,13 @@ def create_workspace_product_domain(
         )
         dns_provider = deployment_integration.provider
     try:
-        if domain_type == "subdomain":
-            prefix = normalize_subdomain_prefix(payload.subdomain_prefix or payload.domain.split(".", 1)[0])
-            base = normalize_domain(payload.base_domain or product_base_domain())
+        base = ""
+        if domain_type in {"platform_subdomain", "managed_domain"}:
+            base = normalize_domain(product_base_domain() if domain_type == "platform_subdomain" else (payload.base_domain or product_base_domain()))
+            prefix = normalize_subdomain_prefix(
+                payload.subdomain_prefix or payload.domain.split(".", 1)[0],
+                enforce_reserved=domain_type == "platform_subdomain",
+            )
             domain_name = normalize_domain(f"{prefix}.{base}")
         else:
             domain_name = normalize_domain(payload.domain)
@@ -1467,6 +1493,12 @@ def create_workspace_product_domain(
         raise HttpError(400, str(exc)) from exc
     if ProductDomain.objects.filter(domain=domain_name).exists():
         raise HttpError(400, "Domain is already bound")
+    if domain_type == "managed_domain":
+        _sync_managed_domain_dns(
+            deployment_integration=deployment_integration,
+            base_domain=base,
+            domain_name=domain_name,
+        )
     with db_transaction.atomic():
         if payload.is_primary:
             ProductDomain.objects.filter(workspace_product=workspace_product, is_primary=True).update(is_primary=False)
@@ -1474,13 +1506,13 @@ def create_workspace_product_domain(
             workspace_product=workspace_product,
             domain=domain_name,
             domain_type=domain_type,
-            status="active" if domain_type == "subdomain" else "pending",
+            status="active" if domain_type in {"platform_subdomain", "managed_domain"} else "pending",
             verification_token=secrets.token_urlsafe(24),
             is_primary=payload.is_primary,
             dns_provider=dns_provider,
             deployment_integration=deployment_integration,
             created_by=request.api_user,
-            verified_at=timezone.now() if domain_type == "subdomain" else None,
+            verified_at=timezone.now() if domain_type in {"platform_subdomain", "managed_domain"} else None,
         )
     return _product_domain_to_dict(domain)
 

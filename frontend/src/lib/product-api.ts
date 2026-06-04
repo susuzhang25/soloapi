@@ -227,7 +227,7 @@ export interface ProductDomain {
   id: string
   workspace_product_id: string
   domain: string
-  domain_type: 'subdomain' | 'custom'
+  domain_type: 'platform_subdomain' | 'managed_domain' | 'subdomain' | 'custom'
   status: 'pending' | 'verified' | 'active' | 'disabled'
   is_primary: boolean
   dns_provider: string
@@ -261,7 +261,7 @@ export interface ProductDomainCreatePayload {
   domain?: string
   subdomain_prefix?: string
   base_domain?: string
-  domain_type?: 'subdomain' | 'custom'
+  domain_type?: 'platform_subdomain' | 'managed_domain' | 'custom'
   deployment_integration_id?: string | null
   is_primary?: boolean
 }
