@@ -20,11 +20,12 @@ from apps.payment.schemas import (
     PublicGoogleLoginSettingsOut,
 )
 from apps.products.services import ProductInstallationService
+from apps.products.services import product_login_config, resolve_product_domain_context
 from apps.users.email_auth import (
     create_verification_code,
     normalize_email,
+    resend_configured,
     send_verification_email,
-    smtp_configured,
     verify_email_code,
 )
 from apps.users.models import User
@@ -55,6 +56,76 @@ _google_jwk_client = PyJWKClient(
 def setup_status(request):
     needs_setup = not User.objects.filter(role="admin").exists()
     return {"needs_setup": needs_setup}
+
+
+def _login_context(request):
+    context = resolve_product_domain_context(request)
+    if context.kind == "product" and context.workspace_product:
+        product = context.workspace_product
+        config = product_login_config(product)
+        domains = list(
+            product.domains.filter(status="active").order_by("-is_primary", "domain").values_list("domain", flat=True)
+        )
+        return {
+            "kind": "product",
+            "host": context.host,
+            "source": context.source,
+            "workspace_product_id": str(product.pk),
+            "workspace_id": str(product.workspace_id),
+            "slug": product.product_definition.slug,
+            "name": product.instance_name or product.product_definition.name,
+            "description": product.product_definition.description,
+            "domains": domains,
+            "email_login_enabled": config["email_login_enabled"],
+            "email_registration_enabled": config["email_registration_enabled"],
+            "email_code_login_enabled": config["email_code_login_enabled"],
+            "google": {
+                "enabled": bool(config["google"]["enabled"] and config["google"]["client_id"]),
+                "client_id": config["google"]["client_id"],
+            },
+            "github": {
+                "enabled": bool(
+                    config["github"]["enabled"]
+                    and config["github"]["client_id"]
+                    and config["github"]["client_secret"]
+                ),
+                "client_id": config["github"]["client_id"],
+            },
+        }
+    return {
+        "kind": "platform",
+        "host": context.host,
+        "source": context.source,
+    }
+
+
+def _product_workspace_from_request(request):
+    context = resolve_product_domain_context(request)
+    if context.kind == "product" and context.workspace_product:
+        return context.workspace_product
+    return None
+
+
+def _product_or_platform_login_settings(request) -> tuple[PaymentSettings, dict | None]:
+    product = _product_workspace_from_request(request)
+    if product:
+        return PaymentSettings.load(), product_login_config(product)
+    return PaymentSettings.load(), None
+
+
+def _ensure_request_product_user(request, user: User, source: str = "self_signup") -> None:
+    product = _product_workspace_from_request(request)
+    if product and user.role == "user" and not user.is_staff and not user.is_superuser:
+        ProductInstallationService.ensure_product_signup_context(
+            workspace_product=product,
+            account=user,
+            source=source,
+        )
+
+
+@auth_api.get("/login-context", tags=["Auth"])
+def login_context(request):
+    return _login_context(request)
 
 
 def _google_client_ids(settings: PaymentSettings | None = None) -> list[str]:
@@ -92,7 +163,6 @@ def _get_or_create_social_user(*, email: str, display_name: str, username_prefix
         )
         user.set_unusable_password()
         user.save()
-        ProductInstallationService.bootstrap_account(user)
     elif display_name and not user.display_name:
         user.display_name = display_name
         user.save(update_fields=["display_name"])
@@ -144,8 +214,9 @@ def _github_primary_email(access_token: str) -> tuple[str, str]:
 
 @auth_api.post("/login", response=AuthOut, tags=["Auth"])
 def login(request, payload: LoginIn):
-    settings = PaymentSettings.load()
-    if not settings.email_login_enabled:
+    settings, product_settings = _product_or_platform_login_settings(request)
+    email_login_enabled = product_settings["email_login_enabled"] if product_settings else settings.email_login_enabled
+    if not email_login_enabled:
         raise HttpError(400, "Email login is not enabled")
     identifier = payload.username.strip()
     user_obj = User.objects.filter(email__iexact=identifier).first()
@@ -156,12 +227,19 @@ def login(request, payload: LoginIn):
         raise HttpError(401, "用户名或密码错误")
     if user.status != "active":
         raise HttpError(403, "账号已被停用")
+    _ensure_request_product_user(request, user, source="self_signup")
     return _issue_auth_token(user)
 
 
 @auth_api.get("/google-settings", response=PublicGoogleLoginSettingsOut, tags=["Auth"])
 def google_settings(request):
-    settings = PaymentSettings.load()
+    settings, product_settings = _product_or_platform_login_settings(request)
+    if product_settings:
+        client_id = product_settings["google"]["client_id"]
+        return {
+            "enabled": bool(product_settings["google"]["enabled"] and client_id),
+            "client_id": client_id if product_settings["google"]["enabled"] else "",
+        }
     client_ids = _google_client_ids(settings)
     return {
         "enabled": bool(settings.google_login_enabled and client_ids),
@@ -171,18 +249,32 @@ def google_settings(request):
 
 @auth_api.get("/email-settings", response=PublicEmailAuthSettingsOut, tags=["Auth"])
 def email_settings(request):
-    settings = PaymentSettings.load()
+    settings, product_settings = _product_or_platform_login_settings(request)
+    email_login_enabled = product_settings["email_login_enabled"] if product_settings else settings.email_login_enabled
+    email_registration_enabled = (
+        product_settings["email_registration_enabled"] if product_settings else settings.email_registration_enabled
+    )
+    email_code_login_enabled = (
+        product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    )
     return {
-        "email_login_enabled": settings.email_login_enabled,
-        "email_registration_enabled": settings.email_registration_enabled,
-        "email_code_login_enabled": settings.email_code_login_enabled,
-        "smtp_configured": smtp_configured(settings),
+        "email_login_enabled": email_login_enabled,
+        "email_registration_enabled": email_registration_enabled,
+        "email_code_login_enabled": email_code_login_enabled,
+        "smtp_configured": resend_configured(settings),
+        "resend_configured": resend_configured(settings),
     }
 
 
 @auth_api.get("/github-settings", response=PublicGithubLoginSettingsOut, tags=["Auth"])
 def github_settings(request):
-    settings = PaymentSettings.load()
+    settings, product_settings = _product_or_platform_login_settings(request)
+    if product_settings:
+        github = product_settings["github"]
+        return {
+            "enabled": bool(github["enabled"] and github["client_id"] and github["client_secret"]),
+            "client_id": github["client_id"] if github["enabled"] else "",
+        }
     return {
         "enabled": bool(settings.github_login_enabled and settings.github_client_id and settings.github_client_secret),
         "client_id": settings.github_client_id if settings.github_login_enabled else "",
@@ -191,17 +283,19 @@ def github_settings(request):
 
 @auth_api.post("/email-code", response=EmailCodeRequestOut, tags=["Auth"])
 def send_email_code(request, payload: EmailCodeRequestIn):
-    settings = PaymentSettings.load()
+    settings, product_settings = _product_or_platform_login_settings(request)
     email = normalize_email(payload.email)
     purpose = (payload.purpose or "register").strip().lower()
     if purpose not in {"register", "login"}:
         raise HttpError(400, "Unsupported email verification purpose")
-    if purpose == "register" and not settings.email_registration_enabled:
+    registration_enabled = product_settings["email_registration_enabled"] if product_settings else settings.email_registration_enabled
+    code_login_enabled = product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    if purpose == "register" and not registration_enabled:
         raise HttpError(400, "Email registration is not enabled")
-    if purpose == "login" and not settings.email_code_login_enabled:
+    if purpose == "login" and not code_login_enabled:
         raise HttpError(400, "Email code login is not enabled")
-    if not smtp_configured(settings):
-        raise HttpError(400, "SMTP email provider is not configured")
+    if not resend_configured(settings):
+        raise HttpError(400, "Resend email provider is not configured")
     existing_user = User.objects.filter(email__iexact=email).first()
     if purpose == "register" and existing_user:
         raise HttpError(400, "Email already exists")
@@ -218,8 +312,10 @@ def send_email_code(request, payload: EmailCodeRequestIn):
 
 @auth_api.post("/email-register", response=AuthOut, tags=["Auth"])
 def email_register(request, payload: EmailRegisterIn):
-    settings = PaymentSettings.load()
-    if not settings.email_registration_enabled:
+    settings, product_settings = _product_or_platform_login_settings(request)
+    if not product_settings:
+        raise HttpError(400, "Email registration must use a product login domain")
+    if not product_settings["email_registration_enabled"]:
         raise HttpError(400, "Email registration is not enabled")
     email = normalize_email(payload.email)
     if User.objects.filter(email__iexact=email).exists():
@@ -235,14 +331,15 @@ def email_register(request, payload: EmailRegisterIn):
         display_name=payload.display_name or email.split("@", 1)[0],
         role="user",
     )
-    ProductInstallationService.bootstrap_account(user)
+    _ensure_request_product_user(request, user, source="self_signup")
     return _issue_auth_token(user)
 
 
 @auth_api.post("/email-login", response=AuthOut, tags=["Auth"])
 def email_code_login(request, payload: EmailCodeLoginIn):
-    settings = PaymentSettings.load()
-    if not settings.email_code_login_enabled:
+    settings, product_settings = _product_or_platform_login_settings(request)
+    code_login_enabled = product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    if not code_login_enabled:
         raise HttpError(400, "Email code login is not enabled")
     email = normalize_email(payload.email)
     user = User.objects.filter(email__iexact=email).first()
@@ -254,15 +351,19 @@ def email_code_login(request, payload: EmailCodeLoginIn):
         raise HttpError(400, str(exc)) from exc
     if user.status != "active":
         raise HttpError(403, "Account is disabled")
-    ProductInstallationService.bootstrap_account(user)
+    _ensure_request_product_user(request, user, source="self_signup")
     return _issue_auth_token(user)
 
 
 @auth_api.post("/google-login", response=AuthOut, tags=["Auth"])
 def google_login(request, payload: GoogleLoginIn):
-    settings = PaymentSettings.load()
-    client_ids = _google_client_ids(settings)
-    if not settings.google_login_enabled or not client_ids:
+    settings, product_settings = _product_or_platform_login_settings(request)
+    if product_settings:
+        google = product_settings["google"]
+        client_ids = [google["client_id"]] if google["enabled"] and google["client_id"] else []
+    else:
+        client_ids = _google_client_ids(settings)
+    if not client_ids or (not product_settings and not settings.google_login_enabled):
         raise HttpError(400, "Google login is not enabled")
     claims = _decode_google_credential(payload.credential, client_ids)
     email = str(claims.get("email") or "").strip().lower()
@@ -279,19 +380,28 @@ def google_login(request, payload: GoogleLoginIn):
 
     if user.status != "active":
         raise HttpError(403, "Account is disabled")
-    ProductInstallationService.bootstrap_account(user)
+    _ensure_request_product_user(request, user, source="self_signup")
     return _issue_auth_token(user)
 
 
 @auth_api.post("/github-login", response=AuthOut, tags=["Auth"])
 def github_login(request, payload: GithubLoginIn):
-    settings = PaymentSettings.load()
-    if not (settings.github_login_enabled and settings.github_client_id and settings.github_client_secret):
+    settings, product_settings = _product_or_platform_login_settings(request)
+    if product_settings:
+        github = product_settings["github"]
+        github_enabled = bool(github["enabled"] and github["client_id"] and github["client_secret"])
+        github_client_id = github["client_id"]
+        github_client_secret = github["client_secret"]
+    else:
+        github_enabled = bool(settings.github_login_enabled and settings.github_client_id and settings.github_client_secret)
+        github_client_id = settings.github_client_id
+        github_client_secret = settings.github_client_secret
+    if not github_enabled:
         raise HttpError(400, "GitHub login is not enabled")
     try:
         token_data = {
-            "client_id": settings.github_client_id,
-            "client_secret": settings.github_client_secret,
+            "client_id": github_client_id,
+            "client_secret": github_client_secret,
             "code": payload.code,
         }
         redirect_uri = (payload.redirect_uri or "").strip()
@@ -317,7 +427,7 @@ def github_login(request, payload: GithubLoginIn):
     user = _get_or_create_social_user(email=email, display_name=display_name, username_prefix="github-user")
     if user.status != "active":
         raise HttpError(403, "Account is disabled")
-    ProductInstallationService.bootstrap_account(user)
+    _ensure_request_product_user(request, user, source="self_signup")
     return _issue_auth_token(user)
 
 

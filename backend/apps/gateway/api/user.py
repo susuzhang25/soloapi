@@ -20,7 +20,22 @@ from ninja.errors import HttpError
 from apps.billing.models import UserRequestQuota
 from apps.billing.schemas import RequestQuotaOut
 from apps.products.models import ModelPricing
-from apps.products.services import ProductInstallationService, product_enabled_model_ids
+from apps.products.services import BootstrapResult, ProductInstallationService, product_enabled_model_ids, resolve_product_domain_context
+
+
+def _user_product_context_or_403(request):
+    account = request.api_user
+    domain_context = resolve_product_domain_context(request)
+    if domain_context.kind == "product" and domain_context.workspace_product:
+        product_user = domain_context.workspace_product.product_users.filter(account=account, status="active").first()
+        if not product_user:
+            raise HttpError(403, "No product access assigned")
+        credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
+        return BootstrapResult(domain_context.workspace_product.workspace, domain_context.workspace_product, product_user, credit_account)
+    product_context = ProductInstallationService.existing_account_context(account)
+    if product_context is None:
+        raise HttpError(403, "No product access assigned")
+    return product_context
 
 
 def _usage_period_stats(logs):
@@ -83,7 +98,7 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
         except Exception:
             pass
 
-    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    product_context = _user_product_context_or_403(request)
     key = ApiKey.objects.create(
         name=name,
         key_hash=key_hash,
@@ -130,7 +145,7 @@ def delete_my_key(request, key_id: str):
 @api.get("/user/models", response=list[UserModelOut], tags=["User"])
 @_require_auth
 def list_user_models(request):
-    product_context = ProductInstallationService.bootstrap_account(request.api_user)
+    product_context = _user_product_context_or_403(request)
     enabled_model_ids = product_enabled_model_ids(product_context.workspace_product)
     pricing = list(ModelPricing.objects.filter(is_active=True, model_id__in=enabled_model_ids))
     mappings = ModelMapping.objects.select_related("provider").filter(is_active=True)

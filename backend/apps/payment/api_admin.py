@@ -51,14 +51,10 @@ def login_settings_to_dict(settings: PaymentSettings) -> dict:
         "email_login_enabled": settings.email_login_enabled,
         "email_registration_enabled": settings.email_registration_enabled,
         "email_code_login_enabled": settings.email_code_login_enabled,
-        "smtp_enabled": settings.smtp_enabled,
-        "smtp_host": settings.smtp_host or "",
-        "smtp_port": settings.smtp_port,
-        "smtp_username": settings.smtp_username or "",
-        "smtp_password": mask_secret(settings.smtp_password),
-        "smtp_from_email": settings.smtp_from_email or "",
-        "smtp_from_name": settings.smtp_from_name or "SoloAPI",
-        "smtp_encryption": settings.smtp_encryption or "starttls",
+        "resend_enabled": settings.resend_enabled,
+        "resend_api_key": mask_secret(settings.resend_api_key),
+        "resend_from_email": settings.resend_from_email or "",
+        "resend_from_name": settings.resend_from_name or "SoloAPI",
         "google_login_enabled": settings.google_login_enabled,
         "google_client_ids": settings.google_client_ids or "",
         "github_login_enabled": settings.github_login_enabled,
@@ -134,7 +130,7 @@ def update_login_settings(request, payload: LoginSettingsIn):
     settings = PaymentSettings.load()
     data = payload.dict(exclude_unset=True)
     preserve_masked_secret(data, "github_client_secret", settings.github_client_secret)
-    preserve_masked_secret(data, "smtp_password", settings.smtp_password)
+    preserve_masked_secret(data, "resend_api_key", settings.resend_api_key)
     for key, value in data.items():
         setattr(settings, key, value)
     settings.save()

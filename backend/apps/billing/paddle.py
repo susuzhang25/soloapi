@@ -384,13 +384,17 @@ class PaddleBillingService:
         account: User,
         mapping: PaymentPriceMapping,
         order: CreditRechargeOrder | None = None,
+        workspace_product: WorkspaceProduct | None = None,
     ) -> PaddleCheckoutPayload:
         settings = PaymentSettings.load()
         if not (settings.paddle_enabled and settings.paddle_client_token):
             raise ValueError("Paddle checkout is not configured")
-        product_context = ProductInstallationService.bootstrap_account(account)
-        workspace_product = mapping.workspace_product or product_context.workspace_product
-        if mapping.workspace_product_id and mapping.workspace_product_id != product_context.workspace_product.pk:
+        product_context = None
+        if workspace_product is None:
+            product_context = ProductInstallationService.bootstrap_account(account)
+            workspace_product = product_context.workspace_product
+        workspace_product = mapping.workspace_product or workspace_product
+        if mapping.workspace_product_id and mapping.workspace_product_id != workspace_product.pk:
             raise ValueError("Paddle price is not available for this workspace product")
         if order is None:
             order = cls._order_for_checkout(
@@ -408,7 +412,7 @@ class PaddleBillingService:
             )
         custom_data = {
             "soloapi_account_id": str(account.pk),
-            "soloapi_workspace_id": str(product_context.workspace.pk),
+            "soloapi_workspace_id": str(workspace_product.workspace_id),
             "soloapi_workspace_product_id": str(workspace_product.pk),
             "soloapi_price_mapping_id": str(mapping.pk),
             "soloapi_order_id": str(order.pk),
@@ -470,6 +474,7 @@ class PaddleBillingService:
                 status="pending",
                 payment_provider="paddle",
                 metadata__paddle_price_mapping_id=str(mapping.pk),
+                metadata__workspace_product_id=str(workspace_product.pk),
             )
             .order_by("-created_at")
             .first()
@@ -553,6 +558,8 @@ class PaddleBillingService:
             raise ValueError("Paddle price does not match this order")
         if mapping.item_type == "subscription" and order.package_type != "subscription":
             raise ValueError("Paddle price does not match this order")
+        if order.workspace_product_id and order.workspace_product_id != workspace_product.pk:
+            raise ValueError("Order is not available for this workspace product")
         metadata = dict(order.metadata or {})
         metadata.update(
             {

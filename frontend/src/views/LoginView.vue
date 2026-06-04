@@ -1,26 +1,13 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
 import { ChevronDown, ChevronUp, Eye, EyeOff, Github, LoaderCircle, Zap } from 'lucide-vue-next'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
-
-declare global {
-  interface Window {
-    google?: {
-      accounts: {
-        id: {
-          initialize: (config: { client_id: string; callback: (response: { credential?: string }) => void }) => void
-          renderButton: (element: HTMLElement, options: Record<string, unknown>) => void
-        }
-      }
-    }
-  }
-}
 
 const router = useRouter()
 const { t } = useI18n()
@@ -42,15 +29,28 @@ const showPassword = ref(false)
 const showServerConfig = ref(!!baseUrl.value)
 const googleLoginEnabled = ref(false)
 const googleClientId = ref('')
-const googleButton = ref<HTMLElement | null>(null)
 const githubLoginEnabled = ref(false)
 const githubClientId = ref('')
 const emailPasswordLoginEnabled = ref(true)
 const emailRegistrationEnabled = ref(false)
 const emailCodeLoginEnabled = ref(false)
-const smtpConfigured = ref(false)
+const resendConfigured = ref(false)
+const loginContext = ref<{
+  kind: 'platform' | 'product'
+  host: string
+  name?: string
+  description?: string
+  slug?: string
+} | null>(null)
 const emailAuthTabCount = computed(() =>
   [emailPasswordLoginEnabled.value, emailCodeLoginEnabled.value, emailRegistrationEnabled.value].filter(Boolean).length,
+)
+const productMode = computed(() => loginContext.value?.kind === 'product')
+const brandName = computed(() => productMode.value ? (loginContext.value?.name || 'SoloAPI Product') : 'SoloAPI')
+const brandDescription = computed(() =>
+  productMode.value
+    ? (loginContext.value?.description || '登录后进入产品用户中心。')
+    : 'SoloAPI 不仅是 API 网关 — 更是面向 AI 应用的开源产品后端平台。涵盖用户、积分、模型网关、用量计费、任务追踪与交付物管理。',
 )
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
@@ -63,6 +63,10 @@ function apiBase(): string {
 }
 
 async function detectSetupState() {
+  if (productMode.value || window.location.pathname !== '/admin/login') {
+    mode.value = 'login'
+    return
+  }
   try {
     const r = await fetch(`${apiBase()}/auth/setup-status`)
     if (r.ok) {
@@ -76,7 +80,9 @@ async function detectSetupState() {
 
 onMounted(async () => {
   try {
+    await loadLoginContext()
     await Promise.all([detectSetupState(), loadGoogleSettings(), loadGithubSettings(), loadEmailSettings()])
+    await handleGoogleRedirectCallback()
     await handleGithubCallback()
   } finally {
     initialised.value = true
@@ -97,6 +103,14 @@ function routeAfterAuth(role: string) {
   }
 }
 
+function authHeaders(contentType = false): HeadersInit {
+  const headers: Record<string, string> = {
+    'X-SoloAPI-Entry-Host': window.location.host,
+  }
+  if (contentType) headers['Content-Type'] = 'application/json'
+  return headers
+}
+
 function storeAuthToken(token: string, role: string) {
   if (role === 'admin') {
     localStorage.setItem('soloapi.admin.token', token)
@@ -105,37 +119,13 @@ function storeAuthToken(token: string, role: string) {
   }
 }
 
-function loadGoogleScript(): Promise<void> {
-  if (window.google?.accounts?.id) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]')
-    if (existing) {
-      existing.addEventListener('load', () => resolve(), { once: true })
-      existing.addEventListener('error', () => reject(new Error(t('login.googleLoadFailed'))), { once: true })
-      return
-    }
-    const script = document.createElement('script')
-    script.src = 'https://accounts.google.com/gsi/client'
-    script.async = true
-    script.defer = true
-    script.onload = () => resolve()
-    script.onerror = () => reject(new Error(t('login.googleLoadFailed')))
-    document.head.appendChild(script)
-  })
-}
-
 async function loadGoogleSettings() {
   try {
-    const r = await fetch(`${apiBase()}/auth/google-settings`)
+    const r = await fetch(`${apiBase()}/auth/google-settings`, { headers: authHeaders() })
     if (!r.ok) return
     const data = await r.json()
     googleLoginEnabled.value = !!data.enabled
     googleClientId.value = data.client_id || ''
-    if (googleLoginEnabled.value && googleClientId.value) {
-      await loadGoogleScript()
-      await nextTick()
-      renderGoogleButton()
-    }
   } catch {
     googleLoginEnabled.value = false
   }
@@ -143,7 +133,7 @@ async function loadGoogleSettings() {
 
 async function loadGithubSettings() {
   try {
-    const r = await fetch(`${apiBase()}/auth/github-settings`)
+    const r = await fetch(`${apiBase()}/auth/github-settings`, { headers: authHeaders() })
     if (!r.ok) return
     const data = await r.json()
     githubLoginEnabled.value = !!data.enabled
@@ -155,13 +145,13 @@ async function loadGithubSettings() {
 
 async function loadEmailSettings() {
   try {
-    const r = await fetch(`${apiBase()}/auth/email-settings`)
+    const r = await fetch(`${apiBase()}/auth/email-settings`, { headers: authHeaders() })
     if (!r.ok) return
     const data = await r.json()
     emailPasswordLoginEnabled.value = !!data.email_login_enabled
     emailRegistrationEnabled.value = !!data.email_registration_enabled
     emailCodeLoginEnabled.value = !!data.email_code_login_enabled
-    smtpConfigured.value = !!data.smtp_configured
+    resendConfigured.value = !!(data.resend_configured ?? data.smtp_configured)
     if (!emailPasswordLoginEnabled.value && authMode.value === 'password') {
       authMode.value = emailCodeLoginEnabled.value ? 'code' : emailRegistrationEnabled.value ? 'register' : 'password'
     }
@@ -169,23 +159,18 @@ async function loadEmailSettings() {
     emailPasswordLoginEnabled.value = true
     emailRegistrationEnabled.value = false
     emailCodeLoginEnabled.value = false
-    smtpConfigured.value = false
+    resendConfigured.value = false
   }
 }
 
-function renderGoogleButton() {
-  if (!googleButton.value || !window.google?.accounts?.id || !googleClientId.value) return
-  googleButton.value.innerHTML = ''
-  window.google.accounts.id.initialize({
-    client_id: googleClientId.value,
-    callback: handleGoogleCredential,
-  })
-  window.google.accounts.id.renderButton(googleButton.value, {
-    theme: 'outline',
-    size: 'large',
-    width: 384,
-    text: 'signin_with',
-  })
+async function loadLoginContext() {
+  try {
+    const r = await fetch(`${apiBase()}/auth/login-context`, { headers: authHeaders() })
+    if (!r.ok) return
+    loginContext.value = await r.json()
+  } catch {
+    loginContext.value = { kind: 'platform', host: window.location.host }
+  }
 }
 
 async function handleGoogleCredential(response: { credential?: string }) {
@@ -195,7 +180,7 @@ async function handleGoogleCredential(response: { credential?: string }) {
   try {
     const r = await fetch(`${apiBase()}/auth/google-login`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify({ credential: response.credential }),
     })
     if (!r.ok) {
@@ -212,8 +197,48 @@ async function handleGoogleCredential(response: { credential?: string }) {
   }
 }
 
+function googleRedirectUri(): string {
+  return `${window.location.origin}${window.location.pathname}`
+}
+
+function startGoogleLogin() {
+  if (!googleClientId.value) return
+  const state = crypto.randomUUID()
+  const nonce = crypto.randomUUID()
+  sessionStorage.setItem('soloapi.google.state', state)
+  sessionStorage.setItem('soloapi.google.nonce', nonce)
+  const params = new URLSearchParams({
+    client_id: googleClientId.value,
+    redirect_uri: googleRedirectUri(),
+    response_type: 'id_token',
+    scope: 'openid email profile',
+    nonce,
+    state,
+    prompt: 'select_account',
+  })
+  window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
+}
+
+async function handleGoogleRedirectCallback() {
+  const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : ''
+  if (!hash) return
+  const params = new URLSearchParams(hash)
+  const credential = params.get('id_token') || ''
+  const state = params.get('state') || ''
+  if (!credential || !state) return
+  const expected = sessionStorage.getItem('soloapi.google.state')
+  sessionStorage.removeItem('soloapi.google.state')
+  sessionStorage.removeItem('soloapi.google.nonce')
+  window.history.replaceState({}, document.title, window.location.pathname + window.location.search)
+  if (!expected || expected !== state) {
+    error.value = t('login.googleFailed')
+    return
+  }
+  await handleGoogleCredential({ credential })
+}
+
 function githubRedirectUri(): string {
-  return `${window.location.origin}/login`
+  return `${window.location.origin}${window.location.pathname}`
 }
 
 function startGithubLogin() {
@@ -245,7 +270,7 @@ async function handleGithubCallback() {
   try {
     const r = await fetch(`${apiBase()}/auth/github-login`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify({ code, redirect_uri: githubRedirectUri() }),
     })
     if (!r.ok) {
@@ -268,7 +293,7 @@ async function sendEmailCode(purpose: 'register' | 'login') {
   try {
     const r = await fetch(`${apiBase()}/auth/email-code`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify({ email: username.value, purpose }),
     })
     if (!r.ok) {
@@ -291,7 +316,7 @@ async function handleSubmit() {
       // Create the first admin, then immediately log in with the same creds.
       const reg = await fetch(`${apiBase()}/auth/register-admin`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(true),
         body: JSON.stringify({ email: username.value, password: password.value }),
       })
       if (!reg.ok) {
@@ -314,7 +339,7 @@ async function handleSubmit() {
 
     const response = await fetch(`${apiBase()}${endpoint}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify(body),
     })
 
@@ -349,7 +374,7 @@ async function handleSubmit() {
           <div class="flex size-11 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400 shadow-lg shadow-violet-500/25">
             <Zap class="size-5 text-white" />
           </div>
-          <span class="text-2xl font-bold tracking-tight text-slate-900">SoloAPI</span>
+          <span class="text-2xl font-bold tracking-tight text-slate-900">{{ brandName }}</span>
         </div>
 
         <h1 class="text-4xl leading-tight font-bold text-slate-800">
@@ -358,7 +383,7 @@ async function handleSubmit() {
         </h1>
 
         <p class="text-lg leading-relaxed text-slate-500">
-          SoloAPI 不仅是 API 网关 — 更是面向 AI 应用的开源产品后端平台。涵盖用户、积分、模型网关、用量计费、任务追踪与交付物管理。
+          {{ brandDescription }}
         </p>
 
         <div class="flex flex-wrap gap-x-6 gap-y-3 pt-4">
@@ -394,15 +419,15 @@ async function handleSubmit() {
           <div class="flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400">
             <Zap class="size-5 text-white" />
           </div>
-          <span class="text-xl font-bold text-slate-900">SoloAPI</span>
+          <span class="text-xl font-bold text-slate-900">{{ brandName }}</span>
         </div>
 
         <div class="space-y-2">
           <h2 class="text-2xl font-semibold text-slate-900">
-            {{ mode === 'register' ? t('login.firstAdminTitle') : t('login.title') }}
+            {{ mode === 'register' ? t('login.firstAdminTitle') : productMode ? `${brandName} 登录` : t('login.title') }}
           </h2>
           <p class="text-sm text-slate-500">
-            {{ mode === 'register' ? t('login.firstAdminDescription') : t('login.description') }}
+            {{ mode === 'register' ? t('login.firstAdminDescription') : productMode ? '使用产品账号登录或注册' : t('login.description') }}
           </p>
         </div>
 
@@ -508,7 +533,7 @@ async function handleSubmit() {
               <Button
                 variant="outline"
                 class="h-11 shrink-0 rounded-lg"
-                :disabled="!smtpConfigured || isSendingCode || !username.trim()"
+                :disabled="!resendConfigured || isSendingCode || !username.trim()"
                 @click="sendEmailCode(authMode === 'register' ? 'register' : 'login')"
               >
                 <LoaderCircle v-if="isSendingCode" class="mr-2 size-4 animate-spin" />
@@ -547,11 +572,17 @@ async function handleSubmit() {
               <span class="text-xs text-slate-400">{{ t('login.or') }}</span>
               <div class="h-px flex-1 bg-slate-200" />
             </div>
-            <div v-if="googleLoginEnabled" ref="googleButton" class="flex min-h-11 justify-center" />
-            <div v-if="isGoogleSubmitting" class="flex justify-center text-xs text-slate-400">
-              <LoaderCircle class="mr-1.5 size-3.5 animate-spin" />
-              {{ t('login.signingIn') }}
-            </div>
+            <Button
+              v-if="googleLoginEnabled"
+              variant="outline"
+              class="h-11 w-full rounded-lg border-slate-200 bg-white text-sm font-medium text-slate-800 hover:bg-slate-50"
+              :disabled="isGoogleSubmitting"
+              @click="startGoogleLogin"
+            >
+              <LoaderCircle v-if="isGoogleSubmitting" class="mr-2 size-4 animate-spin" />
+              <span v-else class="mr-2 inline-flex size-4 items-center justify-center rounded-full border border-slate-300 text-[11px] font-semibold text-slate-700">G</span>
+              {{ t('login.googleSignIn') }}
+            </Button>
             <Button
               v-if="githubLoginEnabled"
               variant="outline"
@@ -580,7 +611,7 @@ async function handleSubmit() {
                 v-model="baseUrl"
                 class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
                 :placeholder="t('settings.backendUrlPlaceholder')"
-                @change="() => { detectSetupState(); loadGoogleSettings(); loadGithubSettings(); loadEmailSettings() }"
+                @change="async () => { await loadLoginContext(); detectSetupState(); loadGoogleSettings(); loadGithubSettings(); loadEmailSettings() }"
               />
               <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
             </div>

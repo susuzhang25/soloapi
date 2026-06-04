@@ -757,8 +757,9 @@ def test_product_admin_can_reset_product_user_password_adjust_balance_and_user_s
 
 
 @pytest.mark.django_db(transaction=True)
-def test_admin_create_user_defaults_to_tokenrouter_product():
+def test_admin_create_user_does_not_create_user_workspace_or_product_context():
     from apps.users.api_admin import create_user
+    from apps.workspaces.models import AccountDefaultWorkspace
 
     admin = User.objects.create_user(username="creator-admin", password="pw", role="admin")
     created = create_user.__wrapped__(
@@ -772,9 +773,6 @@ def test_admin_create_user_defaults_to_tokenrouter_product():
     )
 
     user = User.objects.get(pk=created["id"])
-    context = ProductInstallationService.bootstrap_account(user)
 
-    assert context.workspace_product.product_definition.slug == "tokenrouter"
-    assert ProductUser.objects.filter(
-        account=user, workspace_product=context.workspace_product, status="active"
-    ).exists()
+    assert not AccountDefaultWorkspace.objects.filter(account=user).exists()
+    assert not ProductUser.objects.filter(account=user).exists()

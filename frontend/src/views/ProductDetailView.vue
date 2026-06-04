@@ -10,6 +10,7 @@ import {
   CreditCard,
   ExternalLink,
   Github,
+  Globe2,
   KeyRound,
   Link2,
   LoaderCircle,
@@ -54,16 +55,21 @@ import { displayProviderName } from '@/lib/provider-display'
 import {
   createProductDeploymentBinding,
   createProductConfigVersion,
+  createProductDomain,
   createProductPackage,
   createProductRelease,
   addProductUser,
   adjustProductUserBalance,
+  deleteProductDomain,
   deleteProductDeploymentBinding,
+  getProductLoginSettings,
   getProductCurrentConfig,
   getProductPayment,
   getProduct,
   getProductConsole,
   getProductResources,
+  listDomainZones,
+  listProductDomains,
   listProductConfigVersions,
   listProductModels,
   listProductPackages,
@@ -73,6 +79,8 @@ import {
   publishProductReleaseTesting,
   resetProductUserPassword,
   rollbackProductRelease,
+  updateProductDomain,
+  updateProductLoginSettings,
   updateProductModels,
   updateProductPayment,
   updateProductPackageSettings,
@@ -82,10 +90,13 @@ import {
   type BindingStatus,
   type DeploymentComponentType,
   type DeploymentEnvironment,
+  type DomainZone,
   type ProductConsoleSummary,
   type ProductConfigVersion,
   type ProductCreditPackagePayload,
   type ProductCurrentConfig,
+  type ProductDomain,
+  type ProductLoginSettings,
   type ProductModelRecord,
   type ProductModelsResponse,
   type ProductPackagesResponse,
@@ -99,7 +110,7 @@ import {
 } from '@/lib/product-api'
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'resources' | 'settings' | 'capabilities' | 'versions'
+type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'domains' | 'resources' | 'settings' | 'capabilities' | 'versions'
 type PaymentProviderRecord = NonNullable<ProductPaymentResponse['platform_payment_providers']>[number]
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -119,6 +130,9 @@ const productUsers = ref<ProductUserRecord[]>([])
 const productModels = ref<ProductModelsResponse | null>(null)
 const productPayment = ref<ProductPaymentResponse | null>(null)
 const productPackages = ref<ProductPackagesResponse | null>(null)
+const productDomains = ref<ProductDomain[]>([])
+const domainZones = ref<DomainZone[]>([])
+const productLoginSettings = ref<ProductLoginSettings | null>(null)
 const currentConfig = ref<ProductCurrentConfig | null>(null)
 const configVersions = ref<ProductConfigVersion[]>([])
 const releases = ref<ProductRelease[]>([])
@@ -170,6 +184,24 @@ const packageForm = ref<ProductCreditPackagePayload>({
   sort_order: 0,
 })
 
+const domainForm = ref({
+  domain_type: 'subdomain' as 'subdomain' | 'custom',
+  base_domain: '',
+  subdomain_prefix: '',
+  custom_domain: '',
+  deployment_integration_id: '',
+})
+
+const loginForm = ref<ProductLoginSettings>({
+  email_login_enabled: true,
+  email_registration_enabled: true,
+  email_code_login_enabled: true,
+  google: { enabled: false, client_id: '', client_secret: '' },
+  github: { enabled: false, client_id: '', client_secret: '' },
+  callback_url: '',
+  domains: [],
+})
+
 const bindingForm = ref({
   deployment_integration_id: '',
   environment: 'production' as DeploymentEnvironment,
@@ -190,7 +222,7 @@ const tabs = computed<Array<{ id: Tab; label: string; capability?: string }>>(()
   if (enabled.billing) items.push({ id: 'packages', label: '套餐管理', capability: 'billing' })
   if (enabled.payment) items.push({ id: 'payment', label: '支付设置', capability: 'payment' })
   if (enabled.database) items.push({ id: 'resources', label: '资源绑定', capability: 'database' })
-  items.push({ id: 'versions', label: '版本管理' }, { id: 'settings', label: '基础设置' }, { id: 'capabilities', label: '能力配置' })
+  items.push({ id: 'domains', label: '域名登录' }, { id: 'versions', label: '版本管理' }, { id: 'settings', label: '基础设置' }, { id: 'capabilities', label: '能力配置' })
   return items
 })
 const productTypes: ProductType[] = ['app', 'api', 'router', 'agent', 'workflow']
@@ -370,6 +402,13 @@ function syncForms() {
     description: product.value.description,
   }
   capabilityForm.value = { ...product.value.enabled_capabilities }
+  if (productLoginSettings.value) {
+    loginForm.value = JSON.parse(JSON.stringify(productLoginSettings.value))
+  }
+  if (!domainForm.value.base_domain && domainZones.value[0]?.domain) {
+    domainForm.value.base_domain = domainZones.value[0].domain
+    domainForm.value.deployment_integration_id = domainZones.value[0].deployment_integration_id || ''
+  }
 }
 
 async function loadAll() {
@@ -382,7 +421,7 @@ async function loadAll() {
   try {
     const productData = await getProduct(connection.value, workspaceId.value, productId.value)
     const enabled = productData.enabled_capabilities || {}
-    const [resourceData, integrationList, summaryData, usersData, modelsData, paymentData, packagesData] = await Promise.all([
+    const [resourceData, integrationList, summaryData, usersData, modelsData, paymentData, packagesData, domainsData, zonesData, loginSettingsData] = await Promise.all([
       getProductResources(connection.value, workspaceId.value, productId.value),
       listDeploymentIntegrations(connection.value),
       getProductConsole(connection.value, workspaceId.value, productId.value),
@@ -390,6 +429,9 @@ async function loadAll() {
       enabled.ai_gateway ? listProductModels(connection.value, workspaceId.value, productId.value) : Promise.resolve(null),
       enabled.payment ? getProductPayment(connection.value, workspaceId.value, productId.value) : Promise.resolve(null),
       enabled.billing ? listProductPackages(connection.value, workspaceId.value, productId.value) : Promise.resolve(null),
+      listProductDomains(connection.value, workspaceId.value, productId.value),
+      listDomainZones(connection.value, workspaceId.value),
+      getProductLoginSettings(connection.value, workspaceId.value, productId.value),
     ])
     product.value = productData
     resources.value = resourceData
@@ -398,6 +440,9 @@ async function loadAll() {
     productModels.value = modelsData
     productPayment.value = paymentData
     productPackages.value = packagesData
+    productDomains.value = domainsData
+    domainZones.value = zonesData.filter((item) => item.domain)
+    productLoginSettings.value = loginSettingsData
     integrations.value = integrationList
     if (!bindingForm.value.deployment_integration_id && integrationList.length) {
       bindingForm.value.deployment_integration_id = integrationList[0].id
@@ -677,6 +722,92 @@ async function savePaymentInheritance(value: boolean) {
     ...productPayment.value.config,
     inherit_platform_payment: value,
   })
+}
+
+function selectedDomainZone(): DomainZone | undefined {
+  return domainZones.value.find((item) => item.domain === domainForm.value.base_domain)
+}
+
+function syncDomainZoneProvider() {
+  const zone = selectedDomainZone()
+  domainForm.value.deployment_integration_id = zone?.deployment_integration_id || ''
+}
+
+async function addProductDomainBinding() {
+  if (!product.value) return
+  saving.value = true
+  feedback.value = null
+  try {
+    await createProductDomain(connection.value, workspaceId.value, product.value.id, {
+      domain_type: domainForm.value.domain_type,
+      base_domain: domainForm.value.base_domain,
+      subdomain_prefix: domainForm.value.subdomain_prefix,
+      domain: domainForm.value.domain_type === 'custom' ? domainForm.value.custom_domain : '',
+      deployment_integration_id: domainForm.value.deployment_integration_id || null,
+      is_primary: true,
+    })
+    productDomains.value = await listProductDomains(connection.value, workspaceId.value, product.value.id)
+    productLoginSettings.value = await getProductLoginSettings(connection.value, workspaceId.value, product.value.id)
+    syncForms()
+    domainForm.value.subdomain_prefix = ''
+    domainForm.value.custom_domain = ''
+    setFeedback('success', '产品域名已绑定')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function makeDomainPrimary(domain: ProductDomain) {
+  if (!product.value) return
+  actionId.value = `domain-${domain.id}`
+  try {
+    await updateProductDomain(connection.value, workspaceId.value, product.value.id, domain.id, { is_primary: true })
+    productDomains.value = await listProductDomains(connection.value, workspaceId.value, product.value.id)
+    productLoginSettings.value = await getProductLoginSettings(connection.value, workspaceId.value, product.value.id)
+    syncForms()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
+  }
+}
+
+async function removeProductDomain(domain: ProductDomain) {
+  if (!product.value) return
+  actionId.value = `domain-${domain.id}`
+  try {
+    await deleteProductDomain(connection.value, workspaceId.value, product.value.id, domain.id)
+    productDomains.value = await listProductDomains(connection.value, workspaceId.value, product.value.id)
+    productLoginSettings.value = await getProductLoginSettings(connection.value, workspaceId.value, product.value.id)
+    syncForms()
+    setFeedback('success', '产品域名已移除')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    actionId.value = ''
+  }
+}
+
+async function saveLoginSettings() {
+  if (!product.value) return
+  saving.value = true
+  feedback.value = null
+  try {
+    productLoginSettings.value = await updateProductLoginSettings(
+      connection.value,
+      workspaceId.value,
+      product.value.id,
+      loginForm.value,
+    )
+    syncForms()
+    setFeedback('success', '产品登录设置已保存')
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    saving.value = false
+  }
 }
 
 async function togglePlatformPackage(packageId: string, enabled: boolean) {
@@ -1253,6 +1384,156 @@ onMounted(loadAll)
             </div>
           </div>
           <div v-if="!paymentProvidersForDisplay().length" class="text-sm text-slate-500">系统设置尚未启用支付渠道。</div>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section v-if="activeTab === 'domains'" class="space-y-5">
+      <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
+        <Card>
+          <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <CardTitle class="flex items-center gap-2 text-base"><Globe2 class="size-4" />产品访问域名</CardTitle>
+            <Button
+              v-if="loginForm.callback_url"
+              size="sm"
+              variant="outline"
+              @click="copyText(loginForm.callback_url, 'OAuth 回调地址')"
+            >
+              <Copy class="size-4" />
+              复制回调地址
+            </Button>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+              产品用户请从产品域名访问登录页。开发环境可用 <span class="font-medium text-slate-900">{{ product?.slug }}.soloapi.local</span> 模拟；生产环境只接受这里绑定并启用的真实域名。
+            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>域名</TableHead>
+                  <TableHead>类型</TableHead>
+                  <TableHead>DNS</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead class="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="domain in productDomains" :key="domain.id">
+                  <TableCell>
+                    <div class="font-medium text-slate-900">{{ domain.domain }}</div>
+                    <div v-if="domain.is_primary" class="text-xs text-slate-500">主域名</div>
+                  </TableCell>
+                  <TableCell>{{ domain.domain_type === 'subdomain' ? '二级域名' : '自定义域名' }}</TableCell>
+                  <TableCell>{{ domain.dns_provider || 'manual' }}</TableCell>
+                  <TableCell><Badge :variant="statusVariant(domain.status)">{{ domain.status }}</Badge></TableCell>
+                  <TableCell class="text-right">
+                    <Button v-if="!domain.is_primary" variant="ghost" size="sm" :disabled="actionId === `domain-${domain.id}`" @click="makeDomainPrimary(domain)">
+                      设为主域名
+                    </Button>
+                    <Button variant="ghost" size="sm" :disabled="actionId === `domain-${domain.id}`" @click="removeProductDomain(domain)">
+                      <Trash2 class="size-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+                <TableRow v-if="!productDomains.length">
+                  <TableCell colspan="5" class="h-20 text-center text-slate-500">尚未绑定生产域名</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle class="text-base">绑定域名</CardTitle></CardHeader>
+          <CardContent class="space-y-4">
+            <div class="grid gap-2">
+              <Label>类型</Label>
+              <select v-model="domainForm.domain_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+                <option value="subdomain">平台二级域名</option>
+                <option value="custom">自定义域名</option>
+              </select>
+            </div>
+            <template v-if="domainForm.domain_type === 'subdomain'">
+              <div class="grid gap-2">
+                <Label>托管主域名</Label>
+                <select v-model="domainForm.base_domain" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm" @change="syncDomainZoneProvider">
+                  <option v-for="zone in domainZones" :key="`${zone.provider}-${zone.domain}`" :value="zone.domain">
+                    {{ zone.domain }} / {{ zone.deployment_integration_name }}{{ zone.wildcard_ready ? ' / wildcard' : '' }}
+                  </option>
+                </select>
+              </div>
+              <div class="grid gap-2">
+                <Label>产品前缀</Label>
+                <div class="flex items-center gap-2">
+                  <Input v-model="domainForm.subdomain_prefix" placeholder="tokenrouter" />
+                  <span class="shrink-0 text-sm text-slate-500">.{{ domainForm.base_domain || 'soloapi.cloud' }}</span>
+                </div>
+              </div>
+            </template>
+            <div v-else class="grid gap-2">
+              <Label>自定义域名</Label>
+              <Input v-model="domainForm.custom_domain" placeholder="app.example.com" />
+            </div>
+            <Button class="w-full" :disabled="saving" @click="addProductDomainBinding">
+              <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+              <Link2 v-else class="size-4" />
+              绑定域名
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle class="text-base">产品登录设置</CardTitle></CardHeader>
+        <CardContent class="grid gap-5 xl:grid-cols-3">
+          <div class="space-y-3 rounded border border-slate-200 px-3 py-3">
+            <div class="font-medium text-slate-900">邮箱登录</div>
+            <label class="flex items-center justify-between gap-3 text-sm text-slate-600">
+              密码登录
+              <input v-model="loginForm.email_login_enabled" type="checkbox" class="size-4" />
+            </label>
+            <label class="flex items-center justify-between gap-3 text-sm text-slate-600">
+              邮箱验证码
+              <input v-model="loginForm.email_code_login_enabled" type="checkbox" class="size-4" />
+            </label>
+            <label class="flex items-center justify-between gap-3 text-sm text-slate-600">
+              允许注册
+              <input v-model="loginForm.email_registration_enabled" type="checkbox" class="size-4" />
+            </label>
+          </div>
+          <div class="space-y-3 rounded border border-slate-200 px-3 py-3">
+            <label class="flex items-center justify-between gap-3 font-medium text-slate-900">
+              Google
+              <input v-model="loginForm.google.enabled" type="checkbox" class="size-4" />
+            </label>
+            <Input v-model="loginForm.google.client_id" placeholder="Google Client ID" />
+            <Input v-model="loginForm.google.client_secret" placeholder="Google Client Secret" type="password" />
+          </div>
+          <div class="space-y-3 rounded border border-slate-200 px-3 py-3">
+            <label class="flex items-center justify-between gap-3 font-medium text-slate-900">
+              GitHub
+              <input v-model="loginForm.github.enabled" type="checkbox" class="size-4" />
+            </label>
+            <Input v-model="loginForm.github.client_id" placeholder="GitHub Client ID" />
+            <Input v-model="loginForm.github.client_secret" placeholder="GitHub Client Secret" type="password" />
+          </div>
+          <div class="xl:col-span-3 flex flex-col gap-3 rounded border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div class="font-medium text-slate-900">OAuth 回调地址</div>
+              <div class="mt-1 break-all">{{ loginForm.callback_url || '绑定主域名后生成' }}</div>
+            </div>
+            <Button variant="outline" :disabled="!loginForm.callback_url" @click="copyText(loginForm.callback_url, 'OAuth 回调地址')">
+              <Copy class="size-4" />
+              复制
+            </Button>
+          </div>
+          <div class="xl:col-span-3">
+            <Button :disabled="saving" @click="saveLoginSettings">
+              <LoaderCircle v-if="saving" class="size-4 animate-spin" />
+              <Save v-else class="size-4" />
+              保存登录设置
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </section>

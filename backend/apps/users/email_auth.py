@@ -4,9 +4,8 @@ import hashlib
 import secrets
 from datetime import timedelta
 
+import httpx
 from django.conf import settings as django_settings
-from django.core.mail import EmailMessage
-from django.core.mail.backends.smtp import EmailBackend
 from django.utils import timezone
 
 from apps.payment.models import PaymentSettings
@@ -19,9 +18,13 @@ def normalize_email(email: str) -> str:
     return (email or "").strip().lower()
 
 
-def smtp_configured(settings: PaymentSettings | None = None) -> bool:
+def resend_configured(settings: PaymentSettings | None = None) -> bool:
     settings = settings or PaymentSettings.load()
-    return bool(settings.smtp_enabled and settings.smtp_host and settings.smtp_port and settings.smtp_from_email)
+    return bool(settings.resend_enabled and settings.resend_api_key and settings.resend_from_email)
+
+
+def smtp_configured(settings: PaymentSettings | None = None) -> bool:
+    return resend_configured(settings)
 
 
 def generate_code() -> str:
@@ -71,37 +74,44 @@ def verify_email_code(email: str, purpose: str, code: str) -> None:
     record.save(update_fields=["consumed_at", "updated_at"])
 
 
-def build_email_backend(settings: PaymentSettings) -> EmailBackend:
-    encryption = (settings.smtp_encryption or "").lower()
-    return EmailBackend(
-        host=settings.smtp_host,
-        port=settings.smtp_port,
-        username=settings.smtp_username or None,
-        password=settings.smtp_password or None,
-        use_tls=encryption == "starttls",
-        use_ssl=encryption == "ssl",
-        timeout=15,
-    )
-
-
 def send_verification_email(email: str, purpose: str, code: str, settings: PaymentSettings | None = None) -> None:
     settings = settings or PaymentSettings.load()
-    if not smtp_configured(settings):
-        raise ValueError("SMTP email provider is not configured")
+    if not resend_configured(settings):
+        raise ValueError("Resend email provider is not configured")
     subject = "SoloAPI verification code"
     purpose_label = "register" if purpose == "register" else "sign in"
-    body = (
+    text = (
         f"Your SoloAPI verification code is {code}.\n\n"
         f"Use it to {purpose_label}. This code expires in 10 minutes."
     )
-    from_email = settings.smtp_from_email
-    if settings.smtp_from_name:
-        from_email = f"{settings.smtp_from_name} <{settings.smtp_from_email}>"
-    message = EmailMessage(
-        subject=subject,
-        body=body,
-        from_email=from_email,
-        to=[normalize_email(email)],
-        connection=build_email_backend(settings),
+    html = (
+        "<p>Your SoloAPI verification code is "
+        f"<strong>{code}</strong>.</p>"
+        f"<p>Use it to {purpose_label}. This code expires in 10 minutes.</p>"
     )
-    message.send(fail_silently=False)
+    from_email = settings.resend_from_email
+    if settings.resend_from_name:
+        from_email = f"{settings.resend_from_name} <{settings.resend_from_email}>"
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {settings.resend_api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "SoloAPI/1.0",
+            },
+            json={
+                "from": from_email,
+                "to": [normalize_email(email)],
+                "subject": subject,
+                "html": html,
+                "text": text,
+            },
+            timeout=15,
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        detail = exc.response.text[:500] if exc.response is not None else str(exc)
+        raise ValueError(f"Resend email send failed: {detail}") from exc
+    except httpx.HTTPError as exc:
+        raise ValueError(f"Resend email send failed: {exc}") from exc

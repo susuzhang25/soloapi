@@ -5,6 +5,7 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 
+import httpx
 from django.db import transaction as db_transaction
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
@@ -40,6 +41,7 @@ from apps.products.models import (
     ProductConfigVersion,
     ProductDefinition,
     ProductDeploymentBinding,
+    ProductDomain,
     ProductRelease,
     ProductUser,
     WorkspaceProduct,
@@ -53,6 +55,9 @@ from apps.products.schemas import (
     ProductCreateIn,
     ProductDeploymentBindingIn,
     ProductDeploymentBindingPatchIn,
+    ProductDomainCreateIn,
+    ProductDomainPatchIn,
+    ProductLoginSettingsIn,
     ProductModelsPatchIn,
     ProductPatchIn,
     ProductPaymentPatchIn,
@@ -68,8 +73,13 @@ from apps.products.services import (
     ProductInstallationService,
     product_billing_config,
     product_enabled_model_ids,
+    product_login_config,
     product_model_config,
     product_payment_config,
+    normalize_domain,
+    normalize_subdomain_prefix,
+    product_base_domain,
+    set_product_login_config,
     set_product_capability_config,
 )
 from apps.users.models import User
@@ -109,6 +119,138 @@ def _workspace_product_to_dict(workspace_product: WorkspaceProduct) -> dict:
         "installed": True,
         "workspace_product_id": str(workspace_product.id),
     }
+
+
+def _product_domain_to_dict(domain: ProductDomain) -> dict:
+    return {
+        "id": str(domain.id),
+        "workspace_product_id": str(domain.workspace_product_id),
+        "domain": domain.domain,
+        "domain_type": domain.domain_type,
+        "status": domain.status,
+        "is_primary": domain.is_primary,
+        "dns_provider": domain.dns_provider,
+        "deployment_integration_id": str(domain.deployment_integration_id) if domain.deployment_integration_id else None,
+        "verification_token": domain.verification_token,
+        "verified_at": _ts(domain.verified_at),
+        "created_at": _ts(domain.created_at),
+        "updated_at": _ts(domain.updated_at),
+    }
+
+
+def _product_login_settings_to_dict(workspace_product: WorkspaceProduct) -> dict:
+    config = product_login_config(workspace_product)
+    domains = list(
+        workspace_product.domains.filter(status="active").order_by("-is_primary", "domain").values_list(
+            "domain", flat=True
+        )
+    )
+    callback_domain = domains[0] if domains else f"{workspace_product.product_definition.slug}.{product_base_domain()}"
+    return {
+        **config,
+        "callback_url": f"https://{callback_domain}/login",
+        "domains": domains,
+    }
+
+
+def _cloudflare_zone_records(integration: DeploymentIntegration) -> list[dict]:
+    token = str((integration.secret_config or {}).get("api_token") or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    if not token:
+        return []
+    headers = {"Authorization": f"Bearer {token}"}
+    with httpx.Client(base_url="https://api.cloudflare.com/client/v4", headers=headers, timeout=20) as client:
+        response = client.get("/zones", params={"per_page": 100, "status": "active"})
+        response.raise_for_status()
+        payload = response.json()
+    zones = payload.get("result") if isinstance(payload, dict) else []
+    records = []
+    for zone in zones or []:
+        name = str(zone.get("name") or "").strip().lower()
+        if not name:
+            continue
+        records.append(
+            {
+                "domain": name,
+                "provider": "cloudflare",
+                "deployment_integration_id": str(integration.id),
+                "deployment_integration_name": integration.name,
+                "wildcard_ready": bool((integration.metadata or {}).get("wildcard_domains", {}).get(name)),
+            }
+        )
+    return records
+
+
+def _tencent_domain_records(integration: DeploymentIntegration) -> list[dict]:
+    from gateway.services.deployment_integrations import _tencent_request
+
+    secrets_config = integration.secret_config or {}
+    public = integration.public_config or {}
+    secret_id = str(secrets_config.get("secret_id") or "").strip()
+    secret_key = str(secrets_config.get("secret_key") or "").strip()
+    if not secret_id or not secret_key:
+        return []
+    data = _tencent_request(
+        secret_id=secret_id,
+        secret_key=secret_key,
+        service="dnspod",
+        action="DescribeDomainList",
+        version="2021-03-23",
+        region=str(public.get("region") or ""),
+        params={},
+    )
+    response = data.get("Response") if isinstance(data, dict) else {}
+    domains = response.get("DomainList") if isinstance(response, dict) else []
+    records = []
+    for item in domains or []:
+        name = str(item.get("Name") or "").strip().lower()
+        if not name:
+            continue
+        records.append(
+            {
+                "domain": name,
+                "provider": "tencent",
+                "deployment_integration_id": str(integration.id),
+                "deployment_integration_name": integration.name,
+                "wildcard_ready": bool((integration.metadata or {}).get("wildcard_domains", {}).get(name)),
+            }
+        )
+    return records
+
+
+def _domain_provider_records() -> list[dict]:
+    records: list[dict] = []
+    integrations = DeploymentIntegration.objects.filter(provider__in=["cloudflare", "tencent"]).exclude(status="error")
+    for integration in integrations:
+        try:
+            if integration.provider == "cloudflare":
+                records.extend(_cloudflare_zone_records(integration))
+            elif integration.provider == "tencent":
+                records.extend(_tencent_domain_records(integration))
+        except Exception as exc:
+            records.append(
+                {
+                    "domain": "",
+                    "provider": integration.provider,
+                    "deployment_integration_id": str(integration.id),
+                    "deployment_integration_name": integration.name,
+                    "wildcard_ready": False,
+                    "error": str(exc),
+                }
+            )
+    fallback = product_base_domain()
+    if fallback and not any(item.get("domain") == fallback for item in records):
+        records.append(
+            {
+                "domain": fallback,
+                "provider": "manual",
+                "deployment_integration_id": None,
+                "deployment_integration_name": "Manual DNS",
+                "wildcard_ready": False,
+            }
+        )
+    return records
 
 
 def _workspace_or_404(workspace_id: str) -> Workspace:
@@ -1270,6 +1412,158 @@ def update_workspace_product_payment(
     set_product_capability_config(workspace_product, "payment", config)
     workspace_product.refresh_from_db()
     return get_workspace_product_payment.__wrapped__(request, workspace_id, workspace_product_id)
+
+
+@router.get("/workspaces/{workspace_id}/domain-zones")
+@_require_auth
+def list_workspace_domain_zones(request, workspace_id: str):
+    workspace = _workspace_or_404(workspace_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    return _domain_provider_records()
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/domains")
+@_require_auth
+def list_workspace_product_domains(request, workspace_id: str, workspace_product_id: str):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_view_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace product permission required")
+    domains = workspace_product.domains.select_related("deployment_integration").order_by("-is_primary", "domain")
+    return [_product_domain_to_dict(domain) for domain in domains]
+
+
+@router.post("/workspaces/{workspace_id}/products/{workspace_product_id}/domains")
+@_require_auth
+def create_workspace_product_domain(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductDomainCreateIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    domain_type = (payload.domain_type or "subdomain").strip().lower()
+    if domain_type not in {"subdomain", "custom"}:
+        raise HttpError(400, "Invalid domain type")
+    deployment_integration = None
+    dns_provider = "manual"
+    if payload.deployment_integration_id:
+        deployment_integration = get_object_or_404(
+            DeploymentIntegration,
+            pk=payload.deployment_integration_id,
+            provider__in=["cloudflare", "tencent"],
+        )
+        dns_provider = deployment_integration.provider
+    try:
+        if domain_type == "subdomain":
+            prefix = normalize_subdomain_prefix(payload.subdomain_prefix or payload.domain.split(".", 1)[0])
+            base = normalize_domain(payload.base_domain or product_base_domain())
+            domain_name = normalize_domain(f"{prefix}.{base}")
+        else:
+            domain_name = normalize_domain(payload.domain)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    if ProductDomain.objects.filter(domain=domain_name).exists():
+        raise HttpError(400, "Domain is already bound")
+    with db_transaction.atomic():
+        if payload.is_primary:
+            ProductDomain.objects.filter(workspace_product=workspace_product, is_primary=True).update(is_primary=False)
+        domain = ProductDomain.objects.create(
+            workspace_product=workspace_product,
+            domain=domain_name,
+            domain_type=domain_type,
+            status="active" if domain_type == "subdomain" else "pending",
+            verification_token=secrets.token_urlsafe(24),
+            is_primary=payload.is_primary,
+            dns_provider=dns_provider,
+            deployment_integration=deployment_integration,
+            created_by=request.api_user,
+            verified_at=timezone.now() if domain_type == "subdomain" else None,
+        )
+    return _product_domain_to_dict(domain)
+
+
+@router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/domains/{domain_id}")
+@_require_auth
+def update_workspace_product_domain(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    domain_id: str,
+    payload: ProductDomainPatchIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    domain = get_object_or_404(ProductDomain, pk=domain_id, workspace_product=workspace_product)
+    update_fields = []
+    if payload.status is not None:
+        status = payload.status.strip().lower()
+        if status not in {choice[0] for choice in ProductDomain.STATUS_CHOICES}:
+            raise HttpError(400, "Invalid domain status")
+        domain.status = status
+        if status in {"verified", "active"} and not domain.verified_at:
+            domain.verified_at = timezone.now()
+            update_fields.append("verified_at")
+        update_fields.append("status")
+    if payload.is_primary is not None:
+        if payload.is_primary:
+            ProductDomain.objects.filter(workspace_product=workspace_product, is_primary=True).exclude(
+                pk=domain.pk
+            ).update(is_primary=False)
+        domain.is_primary = payload.is_primary
+        update_fields.append("is_primary")
+    if update_fields:
+        update_fields.append("updated_at")
+        domain.save(update_fields=sorted(set(update_fields)))
+    return _product_domain_to_dict(domain)
+
+
+@router.delete("/workspaces/{workspace_id}/products/{workspace_product_id}/domains/{domain_id}")
+@_require_auth
+def delete_workspace_product_domain(request, workspace_id: str, workspace_product_id: str, domain_id: str):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    domain = get_object_or_404(ProductDomain, pk=domain_id, workspace_product=workspace_product)
+    domain.delete()
+    return {"detail": "deleted"}
+
+
+@router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/login-settings")
+@_require_auth
+def get_workspace_product_login_settings(request, workspace_id: str, workspace_product_id: str):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_view_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace product permission required")
+    return _product_login_settings_to_dict(workspace_product)
+
+
+@router.patch("/workspaces/{workspace_id}/products/{workspace_product_id}/login-settings")
+@_require_auth
+def update_workspace_product_login_settings(
+    request,
+    workspace_id: str,
+    workspace_product_id: str,
+    payload: ProductLoginSettingsIn = REQUIRED_BODY,
+):
+    workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
+    if not _can_manage_product_workspace(request.api_user, workspace):
+        raise HttpError(403, "Workspace admin permission required")
+    set_product_login_config(
+        workspace_product,
+        {
+            "email_login_enabled": payload.email_login_enabled,
+            "email_registration_enabled": payload.email_registration_enabled,
+            "email_code_login_enabled": payload.email_code_login_enabled,
+            "google": payload.google.dict(),
+            "github": payload.github.dict(),
+        },
+    )
+    workspace_product.refresh_from_db()
+    return _product_login_settings_to_dict(workspace_product)
 
 
 @router.get("/workspaces/{workspace_id}/products/{workspace_product_id}/packages")

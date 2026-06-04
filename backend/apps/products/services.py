@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import re
 import secrets
 from dataclasses import dataclass
 from decimal import Decimal
 
+from django.conf import settings as django_settings
 from django.db import transaction as db_transaction
 from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.products.capabilities import default_capabilities_for_product_type, validate_capabilities
-from apps.products.models import ModelPricing, ProductDefinition, ProductUser, WorkspaceProduct
+from apps.products.models import ModelPricing, ProductDefinition, ProductDomain, ProductUser, WorkspaceProduct
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
 from apps.wallet.models import CreditAccount
@@ -22,6 +25,19 @@ logger = logging.getLogger(__name__)
 OFFICIAL_WORKSPACE_SLUG = "soloapi-official"
 TOKENROUTER_SLUG = "tokenrouter"
 TOKENROUTER_CREDIT_TYPE = "tokenrouter_credit"
+RESERVED_SUBDOMAIN_PREFIXES = {
+    "admin",
+    "api",
+    "app",
+    "billing",
+    "cdn",
+    "console",
+    "login",
+    "mail",
+    "static",
+    "support",
+    "www",
+}
 
 
 def product_capability_config(workspace_product: WorkspaceProduct, capability_key: str) -> dict:
@@ -160,12 +176,167 @@ def product_billing_config(workspace_product: WorkspaceProduct) -> dict:
     }
 
 
+def product_login_config(workspace_product: WorkspaceProduct) -> dict:
+    settings = dict(workspace_product.settings or {})
+    config = settings.get("login") if isinstance(settings.get("login"), dict) else {}
+    google = config.get("google") if isinstance(config.get("google"), dict) else {}
+    github = config.get("github") if isinstance(config.get("github"), dict) else {}
+    return {
+        "email_login_enabled": bool(config.get("email_login_enabled", True)),
+        "email_registration_enabled": bool(config.get("email_registration_enabled", True)),
+        "email_code_login_enabled": bool(config.get("email_code_login_enabled", True)),
+        "google": {
+            "enabled": bool(google.get("enabled", False)),
+            "client_id": str(google.get("client_id") or "").strip(),
+            "client_secret": str(google.get("client_secret") or "").strip(),
+        },
+        "github": {
+            "enabled": bool(github.get("enabled", False)),
+            "client_id": str(github.get("client_id") or "").strip(),
+            "client_secret": str(github.get("client_secret") or "").strip(),
+        },
+    }
+
+
+def set_product_login_config(workspace_product: WorkspaceProduct, config: dict) -> WorkspaceProduct:
+    settings = dict(workspace_product.settings or {})
+    current = settings.get("login") if isinstance(settings.get("login"), dict) else {}
+    current.update(
+        {
+            "email_login_enabled": bool(config.get("email_login_enabled", True)),
+            "email_registration_enabled": bool(config.get("email_registration_enabled", True)),
+            "email_code_login_enabled": bool(config.get("email_code_login_enabled", True)),
+            "google": {
+                "enabled": bool((config.get("google") or {}).get("enabled", False)),
+                "client_id": str((config.get("google") or {}).get("client_id") or "").strip(),
+                "client_secret": str((config.get("google") or {}).get("client_secret") or "").strip(),
+            },
+            "github": {
+                "enabled": bool((config.get("github") or {}).get("enabled", False)),
+                "client_id": str((config.get("github") or {}).get("client_id") or "").strip(),
+                "client_secret": str((config.get("github") or {}).get("client_secret") or "").strip(),
+            },
+        }
+    )
+    settings["login"] = current
+    workspace_product.settings = settings
+    workspace_product.save(update_fields=["settings", "updated_at"])
+    return workspace_product
+
+
 @dataclass(frozen=True)
 class BootstrapResult:
     workspace: Workspace
     workspace_product: WorkspaceProduct
     product_user: ProductUser
     credit_account: CreditAccount
+
+
+@dataclass(frozen=True)
+class ProductDomainContext:
+    kind: str
+    host: str
+    workspace_product: WorkspaceProduct | None = None
+    product_domain: ProductDomain | None = None
+    source: str = "unknown"
+
+
+def product_base_domain() -> str:
+    return (os.getenv("PRODUCT_BASE_DOMAIN") or "soloapi.cloud").strip().lower().rstrip(".")
+
+
+def local_product_base_domain() -> str:
+    return (os.getenv("LOCAL_PRODUCT_BASE_DOMAIN") or "soloapi.local").strip().lower().rstrip(".")
+
+
+def normalize_domain(value: str) -> str:
+    domain = (value or "").strip().lower().rstrip(".")
+    domain = re.sub(r"^https?://", "", domain)
+    domain = domain.split("/", 1)[0].split(":", 1)[0].strip().rstrip(".")
+    if not domain or len(domain) > 255 or ".." in domain:
+        raise ValueError("Invalid domain")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*[a-z0-9]", domain):
+        raise ValueError("Invalid domain")
+    return domain
+
+
+def normalize_subdomain_prefix(value: str) -> str:
+    prefix = (value or "").strip().lower()
+    prefix = re.sub(r"[^a-z0-9-]+", "-", prefix).strip("-")
+    if not prefix or len(prefix) > 63:
+        raise ValueError("Invalid subdomain prefix")
+    if prefix in RESERVED_SUBDOMAIN_PREFIXES:
+        raise ValueError("This subdomain prefix is reserved")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", prefix):
+        raise ValueError("Invalid subdomain prefix")
+    return prefix
+
+
+def request_host(request) -> str:
+    headers = getattr(request, "headers", {}) or {}
+    explicit = str(headers.get("X-SoloAPI-Entry-Host") or "").strip()
+    if explicit:
+        return normalize_domain(explicit)
+    forwarded = str(headers.get("X-Forwarded-Host") or "").split(",", 1)[0].strip()
+    host = forwarded or str(headers.get("Host") or "").strip()
+    return normalize_domain(host or "localhost")
+
+
+def resolve_product_domain_context(request) -> ProductDomainContext:
+    try:
+        host = request_host(request)
+    except ValueError:
+        host = ""
+    if not host:
+        return ProductDomainContext(kind="platform", host="")
+
+    product_domain = (
+        ProductDomain.objects.select_related(
+            "workspace_product",
+            "workspace_product__workspace",
+            "workspace_product__product_definition",
+        )
+        .filter(
+            domain=host,
+            status="active",
+            workspace_product__status="active",
+            workspace_product__workspace__status="active",
+            workspace_product__product_definition__status="active",
+        )
+        .first()
+    )
+    if product_domain:
+        return ProductDomainContext(
+            kind="product",
+            host=host,
+            workspace_product=product_domain.workspace_product,
+            product_domain=product_domain,
+            source="bound_domain",
+        )
+
+    local_base = local_product_base_domain()
+    if getattr(django_settings, "IS_DEVELOPMENT", False) and host.endswith(f".{local_base}"):
+        slug = host[: -(len(local_base) + 1)]
+        if "." not in slug and slug not in RESERVED_SUBDOMAIN_PREFIXES:
+            workspace_product = (
+                WorkspaceProduct.objects.select_related("workspace", "product_definition")
+                .filter(
+                    product_definition__slug=slug,
+                    status="active",
+                    workspace__status="active",
+                    product_definition__status="active",
+                )
+                .order_by("installed_at")
+                .first()
+            )
+            if workspace_product:
+                return ProductDomainContext(
+                    kind="product",
+                    host=host,
+                    workspace_product=workspace_product,
+                    source="local_slug",
+                )
+    return ProductDomainContext(kind="platform", host=host)
 
 
 class ProductInstallationService:
@@ -349,6 +520,26 @@ class ProductInstallationService:
                 logger.warning("Opening balance failed for product_user=%s", product_user.pk, exc_info=True)
         return credit_account
 
+    @classmethod
+    def ensure_product_signup_context(
+        cls,
+        *,
+        workspace_product: WorkspaceProduct,
+        account: User,
+        source: str = "self_signup",
+    ) -> BootstrapResult:
+        with db_transaction.atomic():
+            product_user = cls.ensure_product_user(
+                workspace_product=workspace_product,
+                account=account,
+                source=source,
+            )
+            if product_user.status != "active":
+                product_user.status = "active"
+                product_user.save(update_fields=["status", "updated_at"])
+            credit_account = cls.ensure_credit_account(product_user=product_user)
+        return BootstrapResult(workspace_product.workspace, workspace_product, product_user, credit_account)
+
     @staticmethod
     def ensure_internal_product_user_api_key(
         *,
@@ -392,6 +583,33 @@ class ProductInstallationService:
                 scopes=["model_gateway.invoke"],
                 metadata={"source": source},
             )
+
+    @classmethod
+    def existing_account_context(cls, account: User) -> BootstrapResult | None:
+        product_users = ProductUser.objects.select_related(
+            "workspace_product",
+            "workspace_product__workspace",
+            "workspace_product__product_definition",
+        ).filter(
+            account=account,
+            status="active",
+            workspace_product__status="active",
+            workspace_product__workspace__status="active",
+            workspace_product__product_definition__slug=TOKENROUTER_SLUG,
+            workspace_product__product_definition__status="active",
+        )
+        product_user = product_users.filter(source="admin_grant").order_by("-joined_at").first()
+        if product_user is None:
+            product_user = product_users.order_by("-joined_at").first()
+        if product_user is None:
+            return None
+        credit_account = cls.ensure_credit_account(product_user=product_user)
+        return BootstrapResult(
+            workspace=product_user.workspace_product.workspace,
+            workspace_product=product_user.workspace_product,
+            product_user=product_user,
+            credit_account=credit_account,
+        )
 
     @classmethod
     def bootstrap_account(cls, account: User, *, source: str = "auto") -> BootstrapResult:

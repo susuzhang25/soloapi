@@ -43,7 +43,6 @@ def create_user(request, payload: UserCreateIn):
         role=payload.role,
         notes=payload.notes,
     )
-    ProductInstallationService.bootstrap_account(user)
     return _user_to_dict(user)
 
 

@@ -73,7 +73,7 @@ class RechargeOrderCreateIn(Schema):
 
 
 class PaddleCheckoutIn(Schema):
-    item_type: str
+    item_type: str = ""
     item_id: uuid.UUID | None = None
     price_id: str | None = None
     order_id: uuid.UUID | None = None

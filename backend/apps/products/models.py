@@ -385,6 +385,64 @@ class ProductDeploymentBinding(models.Model):
         return f"{self.workspace_product_id}:{self.environment}:{self.name or self.component_type}"
 
 
+class ProductDomain(models.Model):
+    DOMAIN_TYPE_CHOICES = [
+        ("subdomain", "Subdomain"),
+        ("custom", "Custom domain"),
+    ]
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("verified", "Verified"),
+        ("active", "Active"),
+        ("disabled", "Disabled"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace_product = models.ForeignKey(
+        WorkspaceProduct,
+        on_delete=models.CASCADE,
+        related_name="domains",
+    )
+    domain = models.CharField(max_length=255, unique=True)
+    domain_type = models.CharField(max_length=32, choices=DOMAIN_TYPE_CHOICES, default="subdomain")
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="pending")
+    verification_token = models.CharField(max_length=128, blank=True, default="")
+    is_primary = models.BooleanField(default=False)
+    dns_provider = models.CharField(max_length=32, blank=True, default="")
+    deployment_integration = models.ForeignKey(
+        "gateway.DeploymentIntegration",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="product_domains",
+    )
+    created_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_product_domains",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "product_domains"
+        ordering = ["workspace_product", "-is_primary", "domain"]
+        indexes = [
+            models.Index(fields=["domain", "status"], name="pdomain_domain_status_idx"),
+            models.Index(fields=["workspace_product", "status"], name="pdomain_product_status_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.domain = (self.domain or "").strip().lower().rstrip(".")
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.domain
+
+
 class ProductUser(models.Model):
     STATUS_CHOICES = [
         ("active", "Active"),
@@ -443,5 +501,6 @@ __all__ = [
     "ProductConfigVersion",
     "ProductRelease",
     "ProductDeploymentBinding",
+    "ProductDomain",
     "ProductUser",
 ]

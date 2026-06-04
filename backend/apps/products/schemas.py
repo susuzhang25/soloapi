@@ -160,6 +160,34 @@ class ProductBillingPatchIn(Schema):
     disabled_platform_package_ids: list[str] = []
 
 
+class ProductDomainCreateIn(Schema):
+    domain: str = ""
+    subdomain_prefix: str = ""
+    base_domain: str = ""
+    domain_type: str = "subdomain"
+    deployment_integration_id: str | None = None
+    is_primary: bool = True
+
+
+class ProductDomainPatchIn(Schema):
+    status: str | None = None
+    is_primary: bool | None = None
+
+
+class ProductLoginProviderIn(Schema):
+    enabled: bool = False
+    client_id: str = ""
+    client_secret: str = ""
+
+
+class ProductLoginSettingsIn(Schema):
+    email_login_enabled: bool = True
+    email_registration_enabled: bool = True
+    email_code_login_enabled: bool = True
+    google: ProductLoginProviderIn = ProductLoginProviderIn()
+    github: ProductLoginProviderIn = ProductLoginProviderIn()
+
+
 class CapabilityUpdateIn(Schema):
     enabled: bool
     config: dict = {}

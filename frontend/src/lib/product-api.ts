@@ -223,6 +223,49 @@ export interface ProductPackagesResponse {
   packages: ProductCreditPackage[]
 }
 
+export interface ProductDomain {
+  id: string
+  workspace_product_id: string
+  domain: string
+  domain_type: 'subdomain' | 'custom'
+  status: 'pending' | 'verified' | 'active' | 'disabled'
+  is_primary: boolean
+  dns_provider: string
+  deployment_integration_id: string | null
+  verification_token: string
+  verified_at: number | null
+  created_at: number | null
+  updated_at: number | null
+}
+
+export interface DomainZone {
+  domain: string
+  provider: string
+  deployment_integration_id: string | null
+  deployment_integration_name: string
+  wildcard_ready: boolean
+  error?: string
+}
+
+export interface ProductLoginSettings {
+  email_login_enabled: boolean
+  email_registration_enabled: boolean
+  email_code_login_enabled: boolean
+  google: { enabled: boolean; client_id: string; client_secret: string }
+  github: { enabled: boolean; client_id: string; client_secret: string }
+  callback_url: string
+  domains: string[]
+}
+
+export interface ProductDomainCreatePayload {
+  domain?: string
+  subdomain_prefix?: string
+  base_domain?: string
+  domain_type?: 'subdomain' | 'custom'
+  deployment_integration_id?: string | null
+  is_primary?: boolean
+}
+
 export type ProductCreditPackagePayload = Omit<
   ProductCreditPackage,
   'id' | 'workspace_product_id' | 'created_at' | 'updated_at' | 'source' | 'inherited' | 'product_enabled'
@@ -474,6 +517,98 @@ export async function updateProductPayment(
   try {
     const r = await apiClient(config).patch<ProductPaymentResponse>(
       `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/payment`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listDomainZones(config: AdminConnectionConfig, workspaceId: string): Promise<DomainZone[]> {
+  try {
+    const r = await apiClient(config).get<DomainZone[]>(`/workspaces/${encodeURIComponent(workspaceId)}/domain-zones`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function listProductDomains(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductDomain[]> {
+  try {
+    const r = await apiClient(config).get<ProductDomain[]>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/domains`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createProductDomain(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: ProductDomainCreatePayload,
+): Promise<ProductDomain> {
+  try {
+    const r = await apiClient(config).post<ProductDomain>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/domains`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductDomain(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  domainId: string,
+  payload: Partial<Pick<ProductDomain, 'status' | 'is_primary'>>,
+): Promise<ProductDomain> {
+  try {
+    const r = await apiClient(config).patch<ProductDomain>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/domains/${encodeURIComponent(domainId)}`,
+      payload,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function deleteProductDomain(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  domainId: string,
+): Promise<void> {
+  try {
+    await apiClient(config).delete(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/domains/${encodeURIComponent(domainId)}`,
+    )
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getProductLoginSettings(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+): Promise<ProductLoginSettings> {
+  try {
+    const r = await apiClient(config).get<ProductLoginSettings>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/login-settings`,
+    )
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateProductLoginSettings(
+  config: AdminConnectionConfig,
+  workspaceId: string,
+  productId: string,
+  payload: ProductLoginSettings,
+): Promise<ProductLoginSettings> {
+  try {
+    const r = await apiClient(config).patch<ProductLoginSettings>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/products/${encodeURIComponent(productId)}/login-settings`,
       payload,
     )
     return r.data

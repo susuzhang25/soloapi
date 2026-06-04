@@ -58,6 +58,7 @@ class PublicEmailAuthSettingsOut(Schema):
     email_registration_enabled: bool = True
     email_code_login_enabled: bool = True
     smtp_configured: bool = False
+    resend_configured: bool = False
 
 
 class EmailCodeRequestIn(Schema):

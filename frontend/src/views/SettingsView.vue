@@ -74,6 +74,9 @@ const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
 const githubCallbackUrl = computed(() => `${window.location.origin}/login`)
+const googleOauthClientUrl = 'https://console.cloud.google.com/apis/credentials/oauthclient'
+const githubOauthClientUrl = 'https://github.com/settings/applications/new'
+const resendApiKeyUrl = 'https://resend.com/api-keys'
 
 // ── Tab state ─────────────────────────────────────────────────────────────────
 type SettingsTab = 'backup' | 'gateway' | 'payment' | 'login'
@@ -474,7 +477,7 @@ const showWechatApiKey = ref(false)
 const showWechatPrivateKey = ref(false)
 const showWechatPlatformPublicKey = ref(false)
 const showGithubClientSecret = ref(false)
-const showSmtpPassword = ref(false)
+const showResendApiKey = ref(false)
 
 async function fetchPaymentSettings() {
   paymentLoading.value = true
@@ -542,7 +545,7 @@ async function sendLoginTestEmail() {
   loginTestingEmail.value = true
   try {
     await testLoginEmailSettings(connection.value, loginTestEmailRecipient.value.trim())
-    setFeedback('success', t('settings.smtpTestSent'))
+    setFeedback('success', t('settings.resendTestSent'))
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
@@ -1523,74 +1526,66 @@ function onTabChange(tab: SettingsTab) {
 
         <Card class="border-border/60 shadow-sm">
           <CardHeader>
-            <div class="flex items-center gap-2">
-              <LogIn class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.smtpTitle') }}</CardTitle>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <LogIn class="size-4 text-muted-foreground" />
+                <CardTitle class="text-base font-medium">{{ t('settings.resendTitle') }}</CardTitle>
+              </div>
+              <Button
+                as="a"
+                variant="outline"
+                size="sm"
+                :href="resendApiKeyUrl"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Link class="size-4" />
+                {{ t('settings.resendApiKeyLink') }}
+              </Button>
             </div>
-            <p class="text-sm text-muted-foreground">{{ t('settings.smtpDescription') }}</p>
+            <p class="text-sm text-muted-foreground">{{ t('settings.resendDescription') }}</p>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="flex items-center justify-between">
-              <Label>{{ t('settings.smtpEnabled') }}</Label>
-              <Switch v-model:model-value="loginSettings.smtp_enabled" />
-            </div>
-            <div class="grid gap-4 sm:grid-cols-2">
-              <div class="space-y-2">
-                <Label>{{ t('settings.smtpHost') }}</Label>
-                <Input v-model="loginSettings.smtp_host" class="font-mono text-xs" placeholder="smtp.example.com" />
-              </div>
-              <div class="space-y-2">
-                <Label>{{ t('settings.smtpPort') }}</Label>
-                <Input v-model.number="loginSettings.smtp_port" type="number" class="font-mono text-xs" placeholder="587" />
-              </div>
-              <div class="space-y-2">
-                <Label>{{ t('settings.smtpUsername') }}</Label>
-                <Input v-model="loginSettings.smtp_username" class="font-mono text-xs" />
-              </div>
-              <div class="space-y-2">
-                <Label>{{ t('settings.smtpEncryption') }}</Label>
-                <Select v-model="loginSettings.smtp_encryption">
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="starttls">STARTTLS</SelectItem>
-                    <SelectItem value="ssl">SSL/TLS</SelectItem>
-                    <SelectItem value="none">{{ t('settings.smtpEncryptionNone') }}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div class="space-y-2">
-                <Label>{{ t('settings.smtpFromEmail') }}</Label>
-                <Input v-model="loginSettings.smtp_from_email" type="email" class="font-mono text-xs" placeholder="noreply@example.com" />
-              </div>
-              <div class="space-y-2">
-                <Label>{{ t('settings.smtpFromName') }}</Label>
-                <Input v-model="loginSettings.smtp_from_name" placeholder="SoloAPI" />
-              </div>
+              <Label>{{ t('settings.resendEnabled') }}</Label>
+              <Switch v-model:model-value="loginSettings.resend_enabled" />
             </div>
             <div class="space-y-2">
-              <Label>{{ t('settings.smtpPassword') }}</Label>
+              <Label>{{ t('settings.resendApiKey') }}</Label>
               <div class="flex items-center gap-2">
                 <Input
-                  v-model="loginSettings.smtp_password"
-                  :type="showSmtpPassword ? 'text' : 'password'"
+                  v-model="loginSettings.resend_api_key"
+                  :type="showResendApiKey ? 'text' : 'password'"
                   class="flex-1 font-mono text-xs"
+                  placeholder="re_..."
                 />
-                <Button variant="ghost" size="sm" class="shrink-0" @click="showSmtpPassword = !showSmtpPassword">
-                  <Eye v-if="!showSmtpPassword" class="size-4" />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showResendApiKey = !showResendApiKey">
+                  <Eye v-if="!showResendApiKey" class="size-4" />
                   <EyeOff v-else class="size-4" />
                 </Button>
               </div>
             </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <Label>{{ t('settings.resendFromEmail') }}</Label>
+                <Input v-model="loginSettings.resend_from_email" type="email" class="font-mono text-xs" placeholder="noreply@example.com" />
+              </div>
+              <div class="space-y-2">
+                <Label>{{ t('settings.resendFromName') }}</Label>
+                <Input v-model="loginSettings.resend_from_name" placeholder="SoloAPI" />
+              </div>
+            </div>
+            <p class="text-xs text-muted-foreground">{{ t('settings.resendHelp') }}</p>
             <div class="grid gap-3 sm:grid-cols-[1fr_auto]">
               <Input
                 v-model="loginTestEmailRecipient"
                 type="email"
                 class="font-mono text-xs"
-                :placeholder="t('settings.smtpTestRecipientPlaceholder')"
+                :placeholder="t('settings.resendTestRecipientPlaceholder')"
               />
               <Button variant="outline" :disabled="loginTestingEmail || !loginTestEmailRecipient.trim()" @click="sendLoginTestEmail">
                 <LoaderCircle v-if="loginTestingEmail" class="mr-2 size-4 animate-spin" />
-                {{ t('settings.smtpSendTest') }}
+                {{ t('settings.resendSendTest') }}
               </Button>
             </div>
           </CardContent>
@@ -1598,9 +1593,22 @@ function onTabChange(tab: SettingsTab) {
 
         <Card class="border-border/60 shadow-sm">
           <CardHeader>
-            <div class="flex items-center gap-2">
-              <LogIn class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.googleLoginTitle') }}</CardTitle>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <LogIn class="size-4 text-muted-foreground" />
+                <CardTitle class="text-base font-medium">{{ t('settings.googleLoginTitle') }}</CardTitle>
+              </div>
+              <Button
+                as="a"
+                variant="outline"
+                size="sm"
+                :href="googleOauthClientUrl"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Link class="size-4" />
+                {{ t('settings.googleClientIdLink') }}
+              </Button>
             </div>
             <p class="text-sm text-muted-foreground">{{ t('settings.googleLoginDescription') }}</p>
           </CardHeader>
@@ -1623,9 +1631,22 @@ function onTabChange(tab: SettingsTab) {
 
         <Card class="border-border/60 shadow-sm">
           <CardHeader>
-            <div class="flex items-center gap-2">
-              <LogIn class="size-4 text-muted-foreground" />
-              <CardTitle class="text-base font-medium">{{ t('settings.githubLoginTitle') }}</CardTitle>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <LogIn class="size-4 text-muted-foreground" />
+                <CardTitle class="text-base font-medium">{{ t('settings.githubLoginTitle') }}</CardTitle>
+              </div>
+              <Button
+                as="a"
+                variant="outline"
+                size="sm"
+                :href="githubOauthClientUrl"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Link class="size-4" />
+                {{ t('settings.githubClientIdLink') }}
+              </Button>
             </div>
             <p class="text-sm text-muted-foreground">{{ t('settings.githubLoginDescription') }}</p>
           </CardHeader>

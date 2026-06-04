@@ -381,14 +381,10 @@ export interface LoginSettings {
   email_login_enabled: boolean
   email_registration_enabled: boolean
   email_code_login_enabled: boolean
-  smtp_enabled: boolean
-  smtp_host: string
-  smtp_port: number
-  smtp_username: string
-  smtp_password: string
-  smtp_from_email: string
-  smtp_from_name: string
-  smtp_encryption: string
+  resend_enabled: boolean
+  resend_api_key: string
+  resend_from_email: string
+  resend_from_name: string
   google_login_enabled: boolean
   google_client_ids: string
   github_login_enabled: boolean

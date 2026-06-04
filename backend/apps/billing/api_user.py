@@ -19,13 +19,12 @@ from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
 from apps.payment.schemas import PayOrderIn
 from apps.payment.services import PaymentService
-from apps.products.models import ProductUser
 from apps.products.services import (
-    TOKENROUTER_SLUG,
     BootstrapResult,
     ProductInstallationService,
     product_billing_config,
     product_payment_config,
+    resolve_product_domain_context,
 )
 
 router = Router(tags=["User"])
@@ -47,31 +46,19 @@ def _available_user_payment_methods(workspace_product) -> list[str]:
     return [method for method in platform_methods if method in methods]
 
 
-def _billing_product_context(account) -> BootstrapResult:
-    product_users = ProductUser.objects.select_related(
-        "workspace_product",
-        "workspace_product__workspace",
-        "workspace_product__product_definition",
-    ).filter(
-        account=account,
-        status="active",
-        workspace_product__status="active",
-        workspace_product__workspace__status="active",
-        workspace_product__product_definition__slug=TOKENROUTER_SLUG,
-        workspace_product__product_definition__status="active",
-    )
-    product_user = product_users.filter(source="admin_grant").order_by("-joined_at").first()
-    if product_user is None:
-        product_user = product_users.order_by("-joined_at").first()
-    if product_user is None:
-        return ProductInstallationService.bootstrap_account(account)
-    credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
-    return BootstrapResult(
-        workspace=product_user.workspace_product.workspace,
-        workspace_product=product_user.workspace_product,
-        product_user=product_user,
-        credit_account=credit_account,
-    )
+def _billing_product_context(request) -> BootstrapResult:
+    account = request.api_user
+    domain_context = resolve_product_domain_context(request)
+    if domain_context.kind == "product" and domain_context.workspace_product:
+        product_user = domain_context.workspace_product.product_users.filter(account=account, status="active").first()
+        if not product_user:
+            raise HttpError(403, "No product access assigned")
+        credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
+        return BootstrapResult(domain_context.workspace_product.workspace, domain_context.workspace_product, product_user, credit_account)
+    context = ProductInstallationService.existing_account_context(account)
+    if context is None:
+        raise HttpError(403, "No product access assigned")
+    return context
 
 
 def _visible_credit_pack_or_404(package_id, product_context) -> CreditPackage:
@@ -95,7 +82,7 @@ def _visible_credit_pack_or_404(package_id, product_context) -> CreditPackage:
 @router.get("/user/credit-packages", response=list[CreditPackageOut])
 @_require_auth
 def list_user_credit_packages(request):
-    product_context = _billing_product_context(request.api_user)
+    product_context = _billing_product_context(request)
     config = product_billing_config(product_context.workspace_product)
     packages = CreditPackage.objects.filter(
         is_active=True,
@@ -123,7 +110,7 @@ def list_user_credit_packages(request):
 @router.get("/billing/catalog")
 @_require_auth
 def get_billing_catalog(request):
-    product_context = _billing_product_context(request.api_user)
+    product_context = _billing_product_context(request)
     plan_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="subscription")
     pack_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="credit_pack")
     plans = (
@@ -164,7 +151,7 @@ def get_billing_catalog(request):
 @router.post("/billing/checkout", response=PaddleCheckoutOut)
 @_require_auth
 def create_billing_checkout(request, payload: PaddleCheckoutIn):
-    product_context = _billing_product_context(request.api_user)
+    product_context = _billing_product_context(request)
     mapping = None
     order = None
     if payload.order_id:
@@ -241,7 +228,12 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
     if not mapping:
         raise HttpError(404, "Paddle price mapping not found")
     try:
-        result = PaddleBillingService.checkout_payload(account=request.api_user, mapping=mapping, order=order)
+        result = PaddleBillingService.checkout_payload(
+            account=request.api_user,
+            mapping=mapping,
+            order=order,
+            workspace_product=product_context.workspace_product,
+        )
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     return {
@@ -269,7 +261,7 @@ def list_my_recharge_orders(request, limit: int = 50):
 @router.post("/user/recharge-orders", response=RechargeOrderOut)
 @_require_auth
 def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
-    product_context = _billing_product_context(request.api_user)
+    product_context = _billing_product_context(request)
     package = _visible_credit_pack_or_404(payload.package_id, product_context)
     try:
         order = PackageGrantService.create_order(
@@ -333,7 +325,7 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
 @router.get("/user/payment/methods")
 @_require_auth
 def list_payment_methods(request):
-    product_context = _billing_product_context(request.api_user)
+    product_context = _billing_product_context(request)
     return {"methods": _available_user_payment_methods(product_context.workspace_product)}
 
 
