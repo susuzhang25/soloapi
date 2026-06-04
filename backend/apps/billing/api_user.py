@@ -124,7 +124,45 @@ def get_billing_catalog(request):
 def create_billing_checkout(request, payload: PaddleCheckoutIn):
     product_context = ProductInstallationService.bootstrap_account(request.api_user)
     mapping = None
-    if payload.price_id:
+    order = None
+    if payload.order_id:
+        try:
+            order = CreditRechargeOrder.objects.select_related("package", "workspace_product").get(
+                pk=payload.order_id,
+                user=request.api_user,
+            )
+        except CreditRechargeOrder.DoesNotExist:
+            raise HttpError(404, "Order not found")
+        if order.status != "pending":
+            raise HttpError(400, "Order is not pending")
+        mapping_id = str((order.metadata or {}).get("paddle_price_mapping_id") or "")
+        if mapping_id:
+            mapping = PaymentPriceMapping.objects.filter(
+                pk=mapping_id,
+                provider="paddle",
+                is_active=True,
+            ).first()
+        if not mapping and order.package_id:
+            mapping = PaymentPriceMapping.objects.filter(
+                provider="paddle",
+                is_active=True,
+                item_type="credit_pack",
+                credit_pack=order.package,
+                workspace_product=order.workspace_product,
+            ).first()
+        if not mapping and order.package_id:
+            mapping = PaymentPriceMapping.objects.filter(
+                provider="paddle",
+                is_active=True,
+                item_type="credit_pack",
+                credit_pack=order.package,
+                workspace_product__isnull=True,
+            ).first()
+        if not mapping:
+            raise HttpError(404, "Paddle price mapping not found")
+        if "paddle" not in _available_user_payment_methods(product_context.workspace_product):
+            raise HttpError(404, "Paddle price mapping not found")
+    elif payload.price_id:
         mapping = PaymentPriceMapping.objects.filter(
             provider="paddle",
             price_id=payload.price_id,
@@ -157,11 +195,12 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
     if not mapping:
         raise HttpError(404, "Paddle price mapping not found")
     try:
-        result = PaddleBillingService.checkout_payload(account=request.api_user, mapping=mapping)
+        result = PaddleBillingService.checkout_payload(account=request.api_user, mapping=mapping, order=order)
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     return {
         "price_id": result.price_id,
+        "transaction_id": result.transaction_id,
         "custom_data": result.custom_data,
         "client_token": result.client_token,
         "environment": result.environment,

@@ -8,7 +8,8 @@ from django.db import transaction as db_transaction
 from django.utils import timezone
 from gateway.services.quota import normalize_model_scope
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder, UserRequestQuota
+from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan, UserRequestQuota
+from apps.products.models import WorkspaceProduct
 from apps.products.services import ProductInstallationService
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
@@ -40,7 +41,14 @@ class PackageGrantService:
         return orders.update(status="expired", updated_at=timezone.now())
 
     @classmethod
-    def create_order(cls, *, user: User, package: CreditPackage) -> CreditRechargeOrder:
+    def create_order(
+        cls,
+        *,
+        user: User,
+        package: CreditPackage,
+        metadata: dict | None = None,
+        payment_provider: str = "",
+    ) -> CreditRechargeOrder:
         if not package.is_active:
             raise ValueError("Package is not active")
         cls.expire_pending_orders(user_id=str(user.pk))
@@ -87,7 +95,74 @@ class PackageGrantService:
                         request_count=package.request_count,
                         model_scope=package.model_scope,
                         valid_days=package.valid_days,
+                        payment_provider=payment_provider,
                         expires_at=expires_at,
+                        metadata=metadata or {},
+                    )
+            except IntegrityError as exc:
+                last_error = exc
+        raise ValueError("Failed to create a unique recharge order") from last_error
+
+    @classmethod
+    def create_subscription_order(
+        cls,
+        *,
+        user: User,
+        plan: Plan,
+        workspace_product: WorkspaceProduct | None,
+        price_amount,
+        price_currency: str,
+        metadata: dict | None = None,
+        payment_provider: str = "paddle",
+    ) -> CreditRechargeOrder:
+        if not plan.is_active:
+            raise ValueError("Plan is not active")
+        cls.expire_pending_orders(user_id=str(user.pk))
+        if workspace_product:
+            product_user = ProductInstallationService.ensure_product_user(
+                workspace_product=workspace_product,
+                account=user,
+                source="auto",
+            )
+            credit_account = ProductInstallationService.ensure_credit_account(product_user=product_user)
+        else:
+            product_context = ProductInstallationService.bootstrap_account(user)
+            workspace_product = product_context.workspace_product
+            product_user = product_context.product_user
+            credit_account = product_context.credit_account
+
+        expires_at = timezone.now() + timezone.timedelta(minutes=cls.ORDER_EXPIRE_MINUTES)
+        last_error: IntegrityError | None = None
+        for _ in range(cls.ORDER_NO_CREATE_RETRIES):
+            try:
+                with db_transaction.atomic():
+                    locked_user = User.objects.select_for_update().get(pk=user.pk)
+                    if (
+                        CreditRechargeOrder.objects.filter(user=locked_user, status="pending").count()
+                        >= cls.MAX_PENDING_ORDERS_PER_USER
+                    ):
+                        raise ValueError("Too many pending recharge orders")
+                    return CreditRechargeOrder.objects.create(
+                        order_no=cls.generate_order_no(),
+                        user=locked_user,
+                        account=locked_user,
+                        legacy_user=locked_user,
+                        workspace_product=workspace_product,
+                        product_user=product_user,
+                        credit_account=credit_account,
+                        package=None,
+                        package_name=plan.name,
+                        package_type="subscription",
+                        status="pending",
+                        price_amount=price_amount,
+                        price_currency=price_currency.upper(),
+                        credit_amount=plan.monthly_credits,
+                        request_count=0,
+                        model_scope="*",
+                        valid_days=None,
+                        payment_provider=payment_provider,
+                        expires_at=expires_at,
+                        metadata=metadata or {},
                     )
             except IntegrityError as exc:
                 last_error = exc
@@ -209,6 +284,43 @@ class PackageGrantService:
             order.save(update_fields=["status", "payment_provider", "payment_trade_no", "paid_at", "updated_at"])
 
             return PackageGrantService._grant_locked_order(order, operator=operator)
+
+    @staticmethod
+    def mark_paid_without_grant(
+        *,
+        order_id: str,
+        payment_provider: str = "paddle",
+        payment_trade_no: str = "",
+    ) -> CreditRechargeOrder:
+        with db_transaction.atomic():
+            order = CreditRechargeOrder.objects.select_for_update().get(pk=order_id)
+            if PackageGrantService._expire_locked_order_if_needed(order):
+                raise ValueError("Order has expired")
+            if order.status in {"paid", "granted"}:
+                return order
+            if order.status != "pending":
+                raise ValueError(f"Order cannot be paid from status {order.status}")
+            order.status = "paid"
+            order.payment_provider = payment_provider
+            order.payment_trade_no = payment_trade_no
+            order.paid_at = order.paid_at or timezone.now()
+            order.save(update_fields=["status", "payment_provider", "payment_trade_no", "paid_at", "updated_at"])
+            return order
+
+    @staticmethod
+    def mark_granted(*, order_id: str) -> CreditRechargeOrder:
+        with db_transaction.atomic():
+            order = CreditRechargeOrder.objects.select_for_update().get(pk=order_id)
+            if order.status == "granted":
+                return order
+            if order.status not in {"pending", "paid"}:
+                raise ValueError(f"Order cannot be granted from status {order.status}")
+            if order.status == "pending":
+                order.paid_at = order.paid_at or timezone.now()
+            order.status = "granted"
+            order.granted_at = order.granted_at or timezone.now()
+            order.save(update_fields=["status", "paid_at", "granted_at", "updated_at"])
+            return order
 
     @staticmethod
     def grant_order(*, order_id: str, operator: User | None = None) -> CreditRechargeOrder:

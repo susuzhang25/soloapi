@@ -329,6 +329,7 @@ export interface ProductCreatePayload {
   type: ProductType
   description?: string
   source?: string
+  fullstack_platform?: 'cloudflare' | 'server'
   enabled_capabilities?: Record<string, boolean>
   database_service_id?: string
   external_service?: Record<string, unknown>

@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 from django.test import Client
 
-from apps.billing.models import CreditPackage, PaymentEvent, PaymentPriceMapping, Plan, Subscription
+from apps.billing.models import CreditPackage, CreditRechargeOrder, PaymentEvent, PaymentPriceMapping, Plan, Subscription
 from apps.billing.paddle import PaddleBillingService
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
@@ -78,6 +78,49 @@ def test_paddle_checkout_payload_returns_price_mapping_and_custom_data():
     assert checkout.custom_data["soloapi_workspace_id"] == str(context.workspace.pk)
     assert checkout.custom_data["soloapi_workspace_product_id"] == str(context.workspace_product.pk)
     assert checkout.custom_data["soloapi_price_mapping_id"] == str(mapping.pk)
+    order = CreditRechargeOrder.objects.get(pk=checkout.custom_data["soloapi_order_id"])
+    assert checkout.custom_data["soloapi_order_no"] == order.order_no
+    assert order.status == "pending"
+    assert order.payment_provider == "paddle"
+    assert order.metadata["paddle_price_mapping_id"] == str(mapping.pk)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_paddle_checkout_payload_reuses_existing_pending_order():
+    settings = PaymentSettings.load()
+    settings.paddle_enabled = True
+    settings.paddle_client_token = "test_client_token"
+    settings.paddle_sandbox = True
+    settings.save()
+
+    user = User.objects.create_user(username="paddle-existing-order", email="paddle-existing-order@example.com")
+    context = ProductInstallationService.bootstrap_account(user)
+    credit_pack = CreditPackage.objects.create(
+        workspace_product=context.workspace_product,
+        name="Credits 100K",
+        package_type="credit",
+        price_amount=Decimal("10.00"),
+        price_currency="USD",
+        credit_amount=Decimal("100000"),
+        is_active=True,
+    )
+    mapping = PaymentPriceMapping.objects.create(
+        provider="paddle",
+        price_id="pri_credit_existing",
+        item_type="credit_pack",
+        workspace_product=context.workspace_product,
+        credit_pack=credit_pack,
+    )
+    order = PackageGrantService.create_order(user=user, package=credit_pack)
+
+    checkout = PaddleBillingService.checkout_payload(account=user, mapping=mapping, order=order)
+
+    order.refresh_from_db()
+    assert checkout.custom_data["soloapi_order_id"] == str(order.pk)
+    assert checkout.custom_data["soloapi_order_no"] == order.order_no
+    assert order.payment_provider == "paddle"
+    assert order.metadata["paddle_price_mapping_id"] == str(mapping.pk)
+    assert CreditRechargeOrder.objects.filter(user=user).count() == 1
 
 
 def test_stripe_provider_creates_checkout_session(monkeypatch):
@@ -134,12 +177,23 @@ def test_paddle_credit_pack_webhook_grants_once():
         workspace_product=context.workspace_product,
         credit_pack=package,
     )
+    order = PackageGrantService.create_order(
+        user=user,
+        package=package,
+        payment_provider="paddle",
+        metadata={"paddle_price_mapping_id": str(mapping.pk)},
+    )
     payload = {
         "event_id": "evt_pack_1",
         "event_type": "transaction.completed",
         "data": {
             "id": "txn_1",
-            "custom_data": {"soloapi_price_mapping_id": str(mapping.pk), "soloapi_account_id": str(user.pk)},
+            "custom_data": {
+                "soloapi_price_mapping_id": str(mapping.pk),
+                "soloapi_account_id": str(user.pk),
+                "soloapi_order_id": str(order.pk),
+                "soloapi_order_no": order.order_no,
+            },
         },
     }
     raw, signature = signed_paddle_body(payload)
@@ -149,7 +203,11 @@ def test_paddle_credit_pack_webhook_grants_once():
     second_event = PaddleBillingService.process_webhook(payload=payload)
 
     user.refresh_from_db()
+    order.refresh_from_db()
     assert user.balance == Decimal("100.000000")
+    assert order.status == "granted"
+    assert order.payment_provider == "paddle"
+    assert order.payment_trade_no == "txn_1"
     assert first_event.pk == second_event.pk
     assert PaymentEvent.objects.filter(provider="paddle", provider_event_id="evt_pack_1").count() == 1
 

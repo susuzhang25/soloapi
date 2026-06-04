@@ -199,3 +199,48 @@ def test_integration_to_dict_never_returns_raw_secret():
 
     assert payload["secret_preview"] == {"secret_id": "****3456", "secret_key": "****alue"}
     assert "raw-secret-value" not in json.dumps(payload)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_admin_can_create_builtin_local_ssh(monkeypatch):
+    def fake_probe_local_ssh():
+        return ProbeResult(
+            status="healthy",
+            permissions=[
+                {
+                    "name": "Local command execution",
+                    "scope": "root@localhost",
+                    "label": "local:exec",
+                    "effect": "allow",
+                    "resources": {"host": "localhost", "local": True},
+                }
+            ],
+            capabilities={"ssh": {"available": True, "local": True}},
+            metadata={"local_builtin": True, "capability_schema": "ssh_host_v1"},
+        )
+
+    monkeypatch.setattr("gateway.api.admin_deployments.probe_local_ssh", fake_probe_local_ssh)
+    token = _admin_token()
+    client = Client()
+
+    response = client.post(
+        "/api/admin/deployments/ssh-local",
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {token}",
+    )
+    second = client.post(
+        "/api/admin/deployments/ssh-local",
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {token}",
+    )
+
+    assert response.status_code == 200
+    assert second.status_code == 200
+    payload = response.json()
+    assert payload["provider"] == "ssh"
+    assert payload["status"] == "healthy"
+    assert payload["public_config"]["host"] == "localhost"
+    assert payload["public_config"]["local"] is True
+    assert payload["metadata"]["local_builtin"] is True
+    assert payload["secret_preview"] == {}
+    assert DeploymentIntegration.objects.filter(provider="ssh", metadata__local_builtin=True).count() == 1

@@ -44,10 +44,12 @@ class PaddleCheckoutIn(Schema):
     item_type: str
     item_id: uuid.UUID | None = None
     price_id: str | None = None
+    order_id: uuid.UUID | None = None
 
 
 class PaddleCheckoutOut(Schema):
     price_id: str
+    transaction_id: str = ""
     custom_data: dict
     client_token: str
     environment: str = "sandbox"

@@ -24,6 +24,11 @@ from apps.products.config_versions import (
     ProductConfigVersionService,
     ProductReleaseService,
 )
+from apps.products.fullstack import (
+    development_environment as fullstack_development_environment,
+    provision_fullstack_app_resources,
+    repository_url as fullstack_repository_url,
+)
 from apps.products.models import (
     ModelPricing,
     ProductConfigVersion,
@@ -108,30 +113,11 @@ def _workspace_or_404(workspace_id: str) -> Workspace:
 
 
 def _fullstack_repository_url(workspace: Workspace, slug: str, provided_url: str = "") -> str:
-    provided_url = (provided_url or "").strip()
-    if provided_url:
-        return provided_url
-    owner = re.sub(r"[^a-zA-Z0-9_.-]+", "-", workspace.slug or workspace.name or "soloapi").strip("-")
-    repo = re.sub(r"[^a-zA-Z0-9_.-]+", "-", slug or "app").strip("-")
-    return f"https://github.com/{owner or 'soloapi-workspace'}/{repo or 'soloapi-app'}"
+    return fullstack_repository_url(workspace, slug, provided_url)
 
 
 def _fullstack_development_environment(workspace: Workspace, slug: str, repository_url: str) -> dict:
-    host_alias = f"soloapi-dev-{slug}"
-    workspace_path = f"/workspace/{workspace.slug}/{slug}"
-    ssh_command = f"ssh {host_alias}"
-    vscode_url = f"vscode://vscode-remote/ssh-remote+{host_alias}{workspace_path}"
-    return {
-        "status": "ready",
-        "environment": "dev",
-        "host_alias": host_alias,
-        "workspace_path": workspace_path,
-        "ssh_command": ssh_command,
-        "vscode_url": vscode_url,
-        "codex_command": f"{ssh_command} -t 'cd {workspace_path} && codex'",
-        "dev_url": f"http://localhost:5173/dev/{slug}",
-        "repository_url": repository_url,
-    }
+    return fullstack_development_environment(workspace=workspace, slug=slug, repo_url=repository_url)
 
 
 def _ensure_fullstack_development_binding(
@@ -646,8 +632,14 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
     if payload.database_service_id or payload.database_option:
         capabilities["database"] = True
     product_mode = payload.source or "custom"
+    fullstack_platform = (payload.fullstack_platform or "").strip()
+    if product_mode in {"cloudflare_fullstack", "server_fullstack"}:
+        fullstack_platform = "cloudflare" if product_mode == "cloudflare_fullstack" else "server"
+        product_mode = "fullstack_app"
     if product_mode == "custom":
         product_mode = "fullstack_app" if payload.type == "app" else "external_service"
+    if product_mode == "fullstack_app":
+        fullstack_platform = "cloudflare" if fullstack_platform == "cloudflare" else "server"
     requires_database = bool(capabilities.get("database"))
     database_service = None
     if requires_database:
@@ -660,10 +652,26 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             database_service = services.filter(pk=payload.database_service_id).first()
             if not database_service:
                 raise HttpError(400, "Database service not found")
+            if (
+                product_mode == "fullstack_app"
+                and fullstack_platform == "cloudflare"
+                and database_service.service_type != "cloudflare_d1"
+            ):
+                raise HttpError(400, "Cloudflare full-stack App requires a Cloudflare D1 database service")
         else:
-            database_service = services.order_by("-is_default", "created_at").first()
-            if not database_service:
-                raise HttpError(400, "No available database service found for this workspace")
+            if product_mode == "fullstack_app" and fullstack_platform == "cloudflare":
+                d1_services = services.filter(service_type="cloudflare_d1")
+                database_service = d1_services.filter(status="available").order_by("-is_default", "created_at").first()
+                database_service = database_service or d1_services.order_by("-is_default", "created_at").first()
+                if not database_service:
+                    raise HttpError(
+                        400,
+                        "Cloudflare full-stack App requires a Cloudflare D1 database service",
+                    )
+            else:
+                database_service = services.order_by("-is_default", "created_at").first()
+                if not database_service:
+                    raise HttpError(400, "No available database service found for this workspace")
 
     with db_transaction.atomic():
         settings = {
@@ -687,6 +695,7 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
                 "model": "single_development_environment",
                 "production_source": "latest_live_release",
             }
+            settings["fullstack_platform"] = fullstack_platform
         definition = ProductDefinition.objects.create(
             publisher_workspace=workspace,
             slug=payload.slug,
@@ -724,15 +733,15 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
         )
         if product_database.status == "failed":
             warnings.append(product_database.provisioning_error or "Database provisioning failed.")
-    if product_mode == "fullstack_app":
-        development_environment = workspace_product.settings.get("development_environment") or {}
-        if development_environment:
-            _ensure_fullstack_development_binding(
-                workspace=workspace,
-                workspace_product=workspace_product,
-                created_by=request.api_user,
-                development_environment=development_environment,
-            )
+    if product_mode == "fullstack_app" and (product_database is None or product_database.status != "failed"):
+        provision_result = provision_fullstack_app_resources(
+            workspace=workspace,
+            workspace_product=workspace_product,
+            product_database=product_database,
+            created_by=request.api_user,
+            platform=fullstack_platform,
+        )
+        warnings.extend(provision_result.warnings)
     result["warnings"] = warnings
     result["product_database"] = _database_summary(product_database) if product_database is not None else None
     if product_mode == "fullstack_app":

@@ -154,6 +154,7 @@ export interface BillingCatalog {
 
 export interface PaddleCheckoutPayload {
   price_id: string
+  transaction_id: string
   custom_data: Record<string, string>
   client_token: string
   environment: 'sandbox' | 'production'
@@ -334,12 +335,14 @@ export async function getBillingCatalog(config: AdminConnectionConfig): Promise<
 export async function createBillingCheckout(
   config: AdminConnectionConfig,
   itemType: 'subscription' | 'credit_pack',
-  itemId: string,
+  itemId?: string,
+  orderId?: string,
 ): Promise<PaddleCheckoutPayload> {
   try {
     const r = await rootClient(config).post<PaddleCheckoutPayload>('/api/billing/checkout', {
       item_type: itemType,
       item_id: itemId,
+      order_id: orderId,
     })
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }

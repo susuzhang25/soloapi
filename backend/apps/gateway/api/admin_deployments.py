@@ -10,6 +10,7 @@ from gateway.services.deployment_integrations import (
     integration_to_dict,
     probe_aliyun,
     probe_cloudflare,
+    probe_local_ssh,
     probe_ssh,
     probe_tencent,
     save_probe_result,
@@ -101,6 +102,39 @@ def get_local_ssh_defaults(request):
         "private_key": "",
         "key_path": "",
     }
+
+
+@router.post("/admin/deployments/ssh-local", response=DeploymentIntegrationOut)
+@_require_admin
+def connect_local_ssh(request):
+    username = os.environ.get("USER") or os.environ.get("USERNAME") or getpass.getuser()
+    integration = DeploymentIntegration.objects.filter(provider="ssh", metadata__local_builtin=True).first()
+    if not integration:
+        integration = DeploymentIntegration.objects.create(provider="ssh")
+    integration.name = "本机 SSH"
+    integration.environment = "dev"
+    integration.public_config = {
+        "host": "localhost",
+        "port": 22,
+        "username": username,
+        "key_path": "",
+        "local": True,
+    }
+    integration.secret_config = {}
+    metadata = dict(integration.metadata or {})
+    metadata.update({"local_builtin": True, "managed_by": "soloapi"})
+    integration.metadata = metadata
+    integration.status = "unknown"
+    integration.save()
+    try:
+        result = probe_local_ssh()
+    except Exception as exc:
+        integration.status = "error"
+        integration.last_error = str(exc)[:4000]
+        integration.save()
+        raise HttpError(400, f"Local SSH probe failed: {exc}")
+    save_probe_result(integration, result)
+    return _serialize(integration)
 
 
 @router.post("/admin/deployments/cloudflare", response=DeploymentIntegrationOut)
@@ -235,13 +269,16 @@ def refresh_deployment_integration(request, integration_id: UUID):
                 region=str(public.get("region") or "cn-hangzhou"),
             )
         elif integration.provider == "ssh":
-            result = probe_ssh(
-                host=str(public.get("host") or ""),
-                port=int(public.get("port") or 22),
-                username=str(public.get("username") or ""),
-                private_key=str(secrets.get("private_key") or ""),
-                key_path=str(public.get("key_path") or ""),
-            )
+            if public.get("local") or (integration.metadata or {}).get("local_builtin"):
+                result = probe_local_ssh()
+            else:
+                result = probe_ssh(
+                    host=str(public.get("host") or ""),
+                    port=int(public.get("port") or 22),
+                    username=str(public.get("username") or ""),
+                    private_key=str(secrets.get("private_key") or ""),
+                    key_path=str(public.get("key_path") or ""),
+                )
         else:
             raise HttpError(400, f"Unsupported integration provider: {integration.provider}")
     except HttpError:

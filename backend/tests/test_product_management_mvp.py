@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from apps.databases.services import provisioning
 from apps.databases.services.provisioning import CommandResult
 from apps.payment.models import PaymentSettings
 from apps.products.models import ModelPricing, ProductDeploymentBinding, ProductUser, WorkspaceProduct
+from apps.products import fullstack
 from apps.products.schemas import (
     ProductBillingPatchIn,
     ProductCreateIn,
@@ -152,10 +154,142 @@ def test_product_create_generates_draft_product_and_real_product_database(monkey
     assert response["resources"]["deployment_binding_count"] == 1
     assert product_database.status == "available"
     dev_binding = ProductDeploymentBinding.objects.get(workspace_product=workspace_product, environment="dev")
-    assert dev_binding.status == "healthy"
+    assert dev_binding.status == "unknown"
     assert dev_binding.metadata["vscode_url"].startswith("vscode://")
-    assert DeploymentIntegration.objects.filter(provider="ssh", environment="dev", status="healthy").exists()
+    assert "No SSH deployment integration found" in response["warnings"][-1]
+    assert DeploymentIntegration.objects.filter(provider="ssh", environment="dev", status="unknown").exists()
     assert any(command[:3] == ["docker", "volume", "create"] for command in commands)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cloudflare_fullstack_product_create_provisions_d1_r2_without_ssh_upload(monkeypatch):
+    from apps.products.api_workspace import create_workspace_product
+
+    user, workspace = _workspace_with_member("product-cloudflare-fullstack")
+    cloudflare = DeploymentIntegration.objects.create(
+        provider="cloudflare",
+        name="Cloudflare",
+        environment="shared",
+        public_config={"account_id": "acc_123"},
+        secret_config={"api_token": "cf-token"},
+        status="healthy",
+    )
+    DeploymentIntegration.objects.create(
+        provider="ssh",
+        name="Dev Server",
+        environment="dev",
+        public_config={"host": "dev.example.com", "port": 2222, "username": "deploy"},
+        status="healthy",
+    )
+    service = DatabaseService.objects.create(
+        workspace=workspace,
+        name="Cloudflare D1",
+        service_type="cloudflare_d1",
+        source_type="cloudflare",
+        provisioning_mode="cloudflare_d1",
+        integration=cloudflare,
+        status="available",
+        created_by=user,
+    )
+    cloudflare_requests = []
+    r2_buckets = []
+    uploads = []
+
+    def fake_cloudflare(token, method, path, body=None):
+        cloudflare_requests.append((token, method, path, body))
+        return {"success": True, "result": {"uuid": "d1_uuid"}}
+
+    def fake_ensure_r2_bucket(api_token, account_id, bucket):
+        r2_buckets.append((api_token, account_id, bucket))
+
+    def fake_server_upload_file(integration, file_path, directory):
+        uploads.append((integration, file_path.name, directory, file_path.exists()))
+        return f"{directory}/{file_path.name}"
+
+    monkeypatch.setattr(provisioning, "_cloudflare_api_request", fake_cloudflare)
+    monkeypatch.setattr(fullstack, "ensure_r2_bucket", fake_ensure_r2_bucket)
+    monkeypatch.setattr(fullstack, "server_upload_file", fake_server_upload_file)
+
+    response = create_workspace_product.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        ProductCreateIn(
+            name="Cloud App",
+            slug="cloud-app",
+            type="app",
+            source="fullstack_app",
+            fullstack_platform="cloudflare",
+            database_service_id=str(service.pk),
+        ),
+    )
+
+    workspace_product = WorkspaceProduct.objects.get(pk=response["id"])
+    product_database = ProductDatabase.objects.get(workspace_product=workspace_product)
+    dev_binding = ProductDeploymentBinding.objects.get(workspace_product=workspace_product, environment="dev")
+
+    assert product_database.external_database_id == "d1_uuid"
+    assert cloudflare_requests == [("cf-token", "POST", "/accounts/acc_123/d1/database", {"name": product_database.name})]
+    assert r2_buckets == [("cf-token", "acc_123", f"soloapi-{workspace.slug}-cloud-app")]
+    assert uploads == []
+    assert response["warnings"] == []
+    assert response["resources"]["deployment_binding_count"] == 1
+    assert workspace_product.settings["fullstack_platform"] == "cloudflare"
+    assert workspace_product.settings["r2"]["bucket"] == f"soloapi-{workspace.slug}-cloud-app"
+    assert workspace_product.settings["starter_package"]["package_type"] == "docs_env_only"
+    assert dev_binding.status == "healthy"
+    assert dev_binding.component_type == "worker"
+    assert dev_binding.metadata["starter_package"]["package_type"] == "docs_env_only"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_server_fullstack_product_uploads_docs_env_package_to_ssh(monkeypatch):
+    from apps.products.api_workspace import create_workspace_product
+
+    user, workspace = _workspace_with_member("product-server-fullstack")
+    service = _database_service(workspace, user)
+    ssh = DeploymentIntegration.objects.create(
+        provider="ssh",
+        name="Dev Server",
+        environment="dev",
+        public_config={"host": "dev.example.com", "port": 2222, "username": "deploy"},
+        status="healthy",
+    )
+    package_files = []
+    uploads = []
+
+    monkeypatch.setattr(provisioning, "_run_local", lambda command, timeout=60: CommandResult(stdout="ok"))
+
+    def fake_server_upload_file(integration, file_path, directory):
+        uploads.append((integration, file_path.name, directory))
+        with zipfile.ZipFile(file_path) as archive:
+            package_files.extend(archive.namelist())
+        return f"{directory}/{file_path.name}"
+
+    monkeypatch.setattr(fullstack, "server_upload_file", fake_server_upload_file)
+
+    response = create_workspace_product.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        ProductCreateIn(
+            name="Server App",
+            slug="server-app",
+            type="app",
+            source="fullstack_app",
+            fullstack_platform="server",
+            database_service_id=str(service.pk),
+        ),
+    )
+
+    workspace_product = WorkspaceProduct.objects.get(pk=response["id"])
+    dev_binding = ProductDeploymentBinding.objects.get(workspace_product=workspace_product, environment="dev")
+
+    assert uploads and uploads[0][0] == ssh
+    assert set(package_files) == {"soloapi-manifest.json", ".env.example", "README.md"}
+    assert workspace_product.settings["fullstack_platform"] == "server"
+    assert workspace_product.settings["starter_package"]["package_type"] == "docs_env_only"
+    assert workspace_product.settings["development_environment"]["package_remote_path"].endswith("-starter.zip")
+    assert dev_binding.status == "healthy"
+    assert dev_binding.metadata["ssh_upload"]["remote_path"].endswith("-starter.zip")
 
 
 @pytest.mark.django_db(transaction=True)

@@ -13,7 +13,7 @@ import {
 import type { PayOrderResult } from '@/lib/user-api'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { Button } from '@/components/ui/button'
@@ -40,8 +40,9 @@ declare global {
       Initialize: (options: { token: string; eventCallback?: (event: { name?: string }) => void }) => void
       Checkout: {
         open: (options: {
-          items: Array<{ priceId: string; quantity: number }>
-          customData: Record<string, string>
+          items?: Array<{ priceId: string; quantity: number }>
+          transactionId?: string
+          customData?: Record<string, string>
           customer?: {
             email: string
             address: {
@@ -57,6 +58,7 @@ declare global {
             variant?: 'one-page' | 'multi-page'
           }
         }) => void
+        close?: () => void
       }
     }
   }
@@ -66,6 +68,7 @@ const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const userToken = useStorage('soloapi.user.token', '')
 const { t, locale } = useI18n()
 const route = useRoute()
+const router = useRouter()
 
 const packages = ref<CreditPackage[]>([])
 const plans = ref<BillingPlan[]>([])
@@ -153,17 +156,36 @@ function paddlePostalCode(countryCode: string): string | undefined {
   return undefined
 }
 
+function validCheckoutEmail(value: string): string {
+  const email = value.trim()
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !email.toLowerCase().endsWith('.local')) return email
+  return ''
+}
+
+function checkoutFallbackEmail(accountId: string, username: string): string {
+  const host = window.location.hostname || 'soloapi.cloud'
+  const domain = host.includes('.') && host !== 'localhost' ? host : 'soloapi.cloud'
+  const localPart = (username || accountId || 'soloapi-user')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'soloapi-user'
+  return `${localPart}@${domain}`
+}
+
 async function paddleCustomer(itemType: 'subscription' | 'credit_pack', accountId: string) {
   let email = ''
+  let username = ''
   try {
     const profile = await getMe(connection.value)
-    email = (profile.email || (profile.username.includes('@') ? profile.username : '')).trim()
+    username = profile.username || ''
+    email = validCheckoutEmail(profile.email || (profile.username.includes('@') ? profile.username : ''))
   } catch {
     email = ''
   }
   const countryCode = paddleCountryCode(itemType)
   return {
-    email: email || `${accountId || 'soloapi-user'}@soloapi.local`,
+    email: email || checkoutFallbackEmail(accountId, username),
     address: {
       countryCode,
       ...(paddlePostalCode(countryCode) ? { postalCode: paddlePostalCode(countryCode) } : {}),
@@ -272,6 +294,74 @@ function openPaymentResult(result: PayOrderResult, target: Window) {
   throw new Error(t('user.credits.noPaymentMethods'))
 }
 
+function closePaddleCheckout() {
+  try {
+    window.Paddle?.Checkout.close?.()
+  } catch {
+    // Paddle owns the overlay iframe; if it is already closed, no local state needs to change.
+  }
+}
+
+function routeToRechargeOrders() {
+  if (!showOrders.value) {
+    void router.replace('/user/recharge-orders')
+  }
+}
+
+function handlePaddleCheckoutConfirmed(order?: { id?: string; order_no?: string }) {
+  closePaddleCheckout()
+  checkoutState.value = {
+    status: 'waiting',
+    title: t('user.credits.paymentCompletedTitle'),
+    description: t('user.credits.paddleCompletedDescription'),
+    orderId: order?.id,
+    orderNo: order?.order_no,
+  }
+  setFeedback('success', checkoutState.value.description)
+  void fetchData()
+  routeToRechargeOrders()
+}
+
+function handlePaddleCheckoutGranted(order: RechargeOrder) {
+  closePaddleCheckout()
+  clearCheckoutPoll()
+  checkoutState.value = {
+    status: 'success',
+    title: t('user.credits.paymentCompletedTitle'),
+    description: t('user.credits.paymentCompletedDescription', { order: order.order_no }),
+    orderId: order.id,
+    orderNo: order.order_no,
+  }
+  setFeedback('success', checkoutState.value.description)
+  routeToRechargeOrders()
+}
+
+function paddleCheckoutRequest(checkout: {
+  price_id: string
+  transaction_id?: string
+  custom_data: Record<string, string>
+}, customer: Awaited<ReturnType<typeof paddleCustomer>>) {
+  if (checkout.transaction_id) {
+    return {
+      request: { transactionId: checkout.transaction_id },
+      settings: {},
+    }
+  }
+  return {
+    request: {
+      items: [{ priceId: checkout.price_id, quantity: 1 }],
+      customData: checkout.custom_data,
+      customer,
+    },
+    settings: {
+      displayMode: 'overlay' as const,
+      locale: paddleLocale(),
+      theme: 'light' as const,
+      variant: 'one-page' as const,
+    },
+  }
+}
+
 function startCheckoutPolling(orderId: string) {
   clearCheckoutPoll()
   let attempts = 0
@@ -283,14 +373,7 @@ function startCheckoutPolling(orderId: string) {
       const updated = updatedOrders.find((order) => order.id === orderId)
       if (!updated) return
       if (updated.status === 'granted') {
-        checkoutState.value = {
-          status: 'success',
-          title: t('user.credits.paymentCompletedTitle'),
-          description: t('user.credits.paymentCompletedDescription', { order: updated.order_no }),
-          orderId: updated.id,
-          orderNo: updated.order_no,
-        }
-        clearCheckoutPoll()
+        handlePaddleCheckoutGranted(updated)
         return
       }
       if (updated.status === 'cancelled' || updated.status === 'expired') {
@@ -379,6 +462,8 @@ async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', item
     description: t('user.credits.paymentCreatingDescription', { name: label, amount: t('user.credits.payPaddle') }),
   }
   const checkout = await createBillingCheckout(connection.value, itemType, itemId)
+  const orderId = checkout.custom_data.soloapi_order_id
+  const orderNo = checkout.custom_data.soloapi_order_no
   await loadPaddleScript()
   if (!window.Paddle) throw new Error('Paddle.js failed to initialize')
   if (checkout.environment === 'sandbox') {
@@ -388,13 +473,7 @@ async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', item
     token: checkout.client_token,
     eventCallback(event) {
       if (event?.name === 'checkout.completed') {
-        checkoutState.value = {
-          status: 'success',
-          title: t('user.credits.paymentCompletedTitle'),
-          description: t('user.credits.paddleCompletedDescription'),
-        }
-        setFeedback('success', t('user.credits.paddleCompletedDescription'))
-        void fetchData()
+        handlePaddleCheckoutConfirmed({ id: orderId, order_no: orderNo })
       }
     },
   })
@@ -404,23 +483,61 @@ async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', item
     description: t('user.credits.paddleOpeningDescription', { name: label }),
   }
   const customer = await paddleCustomer(itemType, checkout.custom_data.soloapi_account_id)
+  const paddleRequest = paddleCheckoutRequest(checkout, customer)
   window.Paddle.Checkout.open({
-    items: [{ priceId: checkout.price_id, quantity: 1 }],
-    customData: checkout.custom_data,
-    customer,
-    settings: {
-      successUrl: window.location.href,
-      displayMode: 'overlay',
-      locale: paddleLocale(),
-      theme: 'light',
-      variant: 'one-page',
-    },
+    ...paddleRequest.request,
+    ...(Object.keys(paddleRequest.settings).length ? { settings: paddleRequest.settings } : {}),
   })
   checkoutState.value = {
     status: 'waiting',
     title: t('user.credits.paymentWaitingTitle'),
     description: t('user.credits.paddleWaitingDescription'),
+    orderId,
+    orderNo,
   }
+  if (orderId) startCheckoutPolling(orderId)
+}
+
+async function openPaddleCheckoutForOrder(order: RechargeOrder) {
+  checkoutState.value = {
+    status: 'creating',
+    title: t('user.credits.paymentCreatingOrder'),
+    description: t('user.credits.payDialogDescription', {
+      order: order.order_no,
+      amount: `${order.price_amount} ${order.price_currency}`,
+    }),
+    orderId: order.id,
+    orderNo: order.order_no,
+  }
+  const itemType = order.package_type === 'subscription' ? 'subscription' : 'credit_pack'
+  const checkout = await createBillingCheckout(connection.value, itemType, order.package_id || undefined, order.id)
+  await loadPaddleScript()
+  if (!window.Paddle) throw new Error('Paddle.js failed to initialize')
+  if (checkout.environment === 'sandbox') {
+    window.Paddle.Environment?.set('sandbox')
+  }
+  window.Paddle.Initialize({
+    token: checkout.client_token,
+    eventCallback(event) {
+      if (event?.name === 'checkout.completed') {
+        handlePaddleCheckoutConfirmed({ id: order.id, order_no: order.order_no })
+      }
+    },
+  })
+  const customer = await paddleCustomer(itemType, checkout.custom_data.soloapi_account_id)
+  const paddleRequest = paddleCheckoutRequest(checkout, customer)
+  window.Paddle.Checkout.open({
+    ...paddleRequest.request,
+    ...(Object.keys(paddleRequest.settings).length ? { settings: paddleRequest.settings } : {}),
+  })
+  checkoutState.value = {
+    status: 'waiting',
+    title: t('user.credits.paymentWaitingTitle'),
+    description: t('user.credits.paddleWaitingDescription'),
+    orderId: order.id,
+    orderNo: order.order_no,
+  }
+  startCheckoutPolling(order.id)
 }
 
 async function purchasePackageWithMethod(pkg: CreditPackage, payway: string) {
@@ -556,7 +673,9 @@ async function openPayDialog(order: RechargeOrder) {
   payDialogLoading.value = false
   try {
     const result = await listPaymentMethods(connection.value)
-    const methods = result.methods.filter((method) => method !== 'paddle')
+    const methods = order.payment_provider === 'paddle'
+      ? result.methods.filter((method) => method === 'paddle')
+      : result.methods
     payDialogMethods.value = methods
     payDialogPayway.value = preferredPayway(methods) || 'wx'
   } catch {
@@ -569,6 +688,28 @@ async function confirmPayOrder() {
   const orderId = payDialogOrder.value.id
   const orderNo = payDialogOrder.value.order_no
   const amount = `${payDialogOrder.value.price_amount} ${payDialogOrder.value.price_currency}`
+  if (payDialogPayway.value === 'paddle') {
+    const order = payDialogOrder.value
+    payDialogLoading.value = true
+    feedback.value = null
+    try {
+      payDialogOrder.value = null
+      await openPaddleCheckoutForOrder(order)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      checkoutState.value = {
+        status: 'error',
+        title: t('user.credits.paymentFailedTitle'),
+        description: message || amount,
+        orderId,
+        orderNo,
+      }
+      setFeedback('error', message)
+    } finally {
+      payDialogLoading.value = false
+    }
+    return
+  }
   const paymentWindow = window.open('', '_blank')
   if (!paymentWindow) {
     setFeedback('error', t('user.credits.paymentPopupBlocked'))

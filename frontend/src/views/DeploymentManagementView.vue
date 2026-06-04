@@ -38,10 +38,10 @@ import {
 import {
   connectAliyun,
   connectCloudflare,
+  connectLocalSSH,
   connectSSH,
   connectTencent,
   deleteDeploymentIntegration,
-  getLocalSSHDefaults,
   listDeploymentIntegrations,
   refreshDeploymentIntegration,
   type DeploymentIntegration,
@@ -312,21 +312,15 @@ async function handleSSHConnect() {
   }
 }
 
-async function fillLocalSSHDefaults() {
-  savingProvider.value = 'ssh-local-defaults'
+async function handleLocalSSHConnect() {
+  savingProvider.value = 'ssh-local'
   feedback.value = null
   try {
-    const defaults = await getLocalSSHDefaults(connection.value)
-    sshForm.value = {
-      ...sshForm.value,
-      ...defaults,
-      environment: defaults.environment || 'dev',
-      private_key: '',
-      key_path: defaults.key_path || '',
-    }
+    const created = await connectLocalSSH(connection.value)
     activeTab.value = 'servers'
-    sshDialogOpen.value = true
-    setFeedback('success', '已填充本机 SSH，保存后会通过 SSH 检测本机 Docker 和 Agent 能力')
+    selectedIntegrationId.value = created.id
+    setFeedback('success', '本机已内置为 SSH 开发环境')
+    await fetchIntegrations()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
@@ -487,8 +481,8 @@ onMounted(fetchIntegrations)
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="text-sm text-slate-500">SSH 主机承载 Docker、PostgreSQL 和 Agent Runtime；本机也通过 localhost SSH 接入。</div>
         <div class="flex flex-wrap gap-2">
-          <Button variant="outline" :disabled="savingProvider === 'ssh-local-defaults'" @click="fillLocalSSHDefaults">
-            <LoaderCircle v-if="savingProvider === 'ssh-local-defaults'" class="size-4 animate-spin" />
+          <Button variant="outline" :disabled="savingProvider === 'ssh-local'" @click="handleLocalSSHConnect">
+            <LoaderCircle v-if="savingProvider === 'ssh-local'" class="size-4 animate-spin" />
             <Server v-else class="size-4" />
             添加本机
           </Button>
@@ -762,10 +756,10 @@ onMounted(fetchIntegrations)
           <DialogDescription>SSH 主机用于远端 Docker、PostgreSQL 和 Agent Runtime 管理。</DialogDescription>
         </DialogHeader>
         <div class="space-y-4">
-          <Button variant="outline" class="w-full" :disabled="savingProvider === 'ssh-local-defaults'" @click="fillLocalSSHDefaults">
-            <LoaderCircle v-if="savingProvider === 'ssh-local-defaults'" class="size-4 animate-spin" />
+          <Button variant="outline" class="w-full" :disabled="savingProvider === 'ssh-local'" @click="handleLocalSSHConnect">
+            <LoaderCircle v-if="savingProvider === 'ssh-local'" class="size-4 animate-spin" />
             <Server v-else class="size-4" />
-            填充本机 SSH
+            内置本机 SSH
           </Button>
           <div class="grid gap-4 sm:grid-cols-2">
             <div class="space-y-1.5">

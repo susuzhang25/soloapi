@@ -71,6 +71,10 @@ def _ssh_target(integration: DeploymentIntegration) -> tuple[str, list[str]]:
 def _run_ssh(
     integration: DeploymentIntegration, command: list[str], *, timeout: int = DEFAULT_DOCKER_TIMEOUT
 ) -> CommandResult:
+    public = integration.public_config or {}
+    metadata = integration.metadata or {}
+    if public.get("local") or metadata.get("local_builtin"):
+        return _run_local(command, timeout=timeout)
     target, base = _ssh_target(integration)
     remote_command = shlex.join(command)
     completed = subprocess.run(

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import os
+import shutil
 import shlex
 import subprocess
 import tempfile
@@ -874,9 +875,19 @@ def server_upload_file(integration: DeploymentIntegration, file_path: Path, dire
     if not directory:
         raise ValueError("Server backup directory is empty")
     remote_path = f"{directory}/{file_path.name}"
+    if _is_local_ssh_integration(integration):
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file_path, remote_path)
+        return remote_path
     _run_ssh(integration, f"mkdir -p {shlex.quote(directory)}")
     _run_scp(integration, file_path, remote_path)
     return remote_path
+
+
+def _is_local_ssh_integration(integration: DeploymentIntegration) -> bool:
+    public_config = integration.public_config or {}
+    metadata = integration.metadata or {}
+    return bool(public_config.get("local") or metadata.get("local_builtin"))
 
 
 def _ssh_base_cmd(integration: DeploymentIntegration) -> tuple[list[str], str, str]:
@@ -909,6 +920,11 @@ def _ssh_base_cmd(integration: DeploymentIntegration) -> tuple[list[str], str, s
 
 
 def _run_ssh(integration: DeploymentIntegration, remote_command: str) -> None:
+    if _is_local_ssh_integration(integration):
+        completed = subprocess.run(remote_command, shell=True, check=False, capture_output=True, text=True, timeout=30)
+        if completed.returncode != 0:
+            raise RuntimeError((completed.stderr or completed.stdout).strip() or "Local command failed")
+        return
     base, target, temp_key_path = _ssh_base_cmd(integration)
     try:
         completed = subprocess.run(
@@ -922,6 +938,10 @@ def _run_ssh(integration: DeploymentIntegration, remote_command: str) -> None:
 
 
 def _run_scp(integration: DeploymentIntegration, local_path: Path, remote_path: str) -> None:
+    if _is_local_ssh_integration(integration):
+        Path(remote_path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(local_path, remote_path)
+        return
     base, target, temp_key_path = _ssh_base_cmd(integration)
     scp_base = []
     index = 0

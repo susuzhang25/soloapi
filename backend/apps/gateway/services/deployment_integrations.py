@@ -3,6 +3,8 @@ import hmac
 import json
 import os
 import platform
+import getpass
+import shutil
 import subprocess
 import tempfile
 import time
@@ -563,6 +565,96 @@ fi
                 os.unlink(temp_key_path)
             except OSError:
                 pass
+
+
+def probe_local_ssh() -> ProbeResult:
+    def run(command: str):
+        try:
+            return subprocess.run(command, shell=True, check=False, capture_output=True, text=True, timeout=6)
+        except Exception as exc:
+            return type("Result", (), {"returncode": 1, "stdout": "", "stderr": str(exc)})()
+
+    def first_line(text: str) -> str:
+        return (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+
+    login_user = getpass.getuser()
+    docker_available = shutil.which("docker") is not None
+    docker_version = first_line(run("docker --version").stdout) if docker_available else ""
+    docker_compose = docker_available and run("docker compose version").returncode == 0
+    postgres_containers = []
+    postgres_ports = []
+    if docker_available:
+        ps = run("docker ps --format '{{.Names}}|{{.Image}}|{{.Ports}}'")
+        for line in ps.stdout.splitlines():
+            parts = line.split("|", 2)
+            if len(parts) != 3:
+                continue
+            name, image, ports = parts
+            if "postgres" not in image.lower() and "postgres" not in name.lower():
+                continue
+            postgres_containers.append(name)
+            for token in ports.replace(",", " ").split():
+                if "->5432" in token:
+                    left = token.split("->", 1)[0]
+                    port = left.rsplit(":", 1)[-1]
+                    if port.isdigit():
+                        postgres_ports.append(int(port))
+
+    disk_free_gb = 0
+    try:
+        usage = shutil.disk_usage("/")
+        disk_free_gb = round(usage.free / 1024 / 1024 / 1024, 1)
+    except Exception:
+        pass
+
+    memory_gb = 0
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("MemTotal:"):
+                    memory_gb = round(int(line.split()[1]) / 1024 / 1024, 1)
+                    break
+    except Exception:
+        pass
+
+    agent_cli = {}
+    for cli in ("claude", "codex", "opencode"):
+        path = shutil.which(cli) or ""
+        version = ""
+        if path:
+            result = run(f"{cli} --version")
+            version = first_line(result.stdout or result.stderr)
+        agent_cli[cli] = {"installed": bool(path), "path": path, "version": version}
+
+    uname = platform.platform()
+    capabilities = {
+        "ssh": {"available": True, "user": login_user, "local": True},
+        "docker": {"available": docker_available, "version": docker_version, "compose": docker_compose},
+        "agent_cli": agent_cli,
+        "system": {
+            "os": uname,
+            "systemctl": shutil.which("systemctl") is not None,
+            "sudo": run("sudo -n true").returncode == 0,
+            "disk_free_gb": disk_free_gb,
+            "memory_gb": memory_gb,
+        },
+        "postgresql": {"containers": postgres_containers, "ports": sorted(set(postgres_ports))},
+    }
+    permissions = [
+        {
+            "name": "Local command execution",
+            "scope": f"{login_user}@localhost",
+            "label": "local:exec",
+            "effect": "allow",
+            "resources": {"host": "localhost", "user": login_user, "local": True},
+        }
+    ]
+    return ProbeResult(
+        status="healthy",
+        permissions=permissions,
+        capabilities=capabilities,
+        metadata={"user": login_user, "uname": uname, "capability_schema": "ssh_host_v1", "local_builtin": True},
+    )
 
 
 def save_probe_result(integration: DeploymentIntegration, result: ProbeResult) -> DeploymentIntegration:

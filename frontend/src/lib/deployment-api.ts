@@ -98,6 +98,13 @@ export async function getLocalSSHDefaults(config: AdminConnectionConfig): Promis
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
+export async function connectLocalSSH(config: AdminConnectionConfig): Promise<DeploymentIntegration> {
+  try {
+    const r = await apiClient(config, { timeout: 120_000 }).post<DeploymentIntegration>('/admin/deployments/ssh-local')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
 export async function connectCloudflare(
   config: AdminConnectionConfig,
   data: CloudflareConnectPayload,

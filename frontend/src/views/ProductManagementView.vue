@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { Boxes, CheckCircle2, Code2, LoaderCircle, PackagePlus, PlugZap, RefreshCw, Search, ShieldCheck } from 'lucide-vue-next'
+import { Boxes, CheckCircle2, Cloud, LoaderCircle, PackagePlus, PlugZap, RefreshCw, Search, Server, ShieldCheck } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -53,7 +53,7 @@ const builtinAction = ref('')
 const createDialogOpen = ref(false)
 const statusFilter = ref('')
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
-type CreateMode = 'external_service' | 'fullstack_app'
+type CreateMode = 'external_service' | 'cloudflare_fullstack' | 'server_fullstack'
 
 const productForm = ref({
   mode: 'external_service' as CreateMode,
@@ -62,6 +62,7 @@ const productForm = ref({
   type: 'api' as ProductType,
   description: '',
   database_service_id: '',
+  fullstack_platform: 'server' as 'cloudflare' | 'server',
   external_service_type: 'dify',
   external_service_url: '',
   external_service_api_key: '',
@@ -79,7 +80,36 @@ const productForm = ref({
 })
 
 const activeDatabaseServices = computed(() => databaseServices.value.filter((item) => item.status !== 'disabled'))
-const isFullstackMode = computed(() => productForm.value.mode === 'fullstack_app')
+const isFullstackMode = computed(() => productForm.value.mode !== 'external_service')
+const isCloudflareFullstack = computed(() => productForm.value.mode === 'cloudflare_fullstack')
+const preferredCloudflareDatabaseServiceId = computed(() => {
+  const services = activeDatabaseServices.value
+  return services.find((item) => item.service_type === 'cloudflare_d1' && item.status === 'available')?.id
+    || services.find((item) => item.service_type === 'cloudflare_d1')?.id
+    || ''
+})
+const preferredServerDatabaseServiceId = computed(() => {
+  const services = activeDatabaseServices.value
+  return services.find((item) => item.is_default && item.service_type !== 'cloudflare_d1')?.id
+    || services.find((item) => item.is_default)?.id
+    || services[0]?.id
+    || ''
+})
+const preferredDatabaseServiceId = computed(() => (
+  isCloudflareFullstack.value
+    ? preferredCloudflareDatabaseServiceId.value || preferredServerDatabaseServiceId.value
+    : preferredServerDatabaseServiceId.value
+))
+const fullstackModeLabel = computed(() => (
+  isCloudflareFullstack.value ? 'Cloudflare 全栈' : '服务器全栈'
+))
+
+function databaseServiceIdForMode(mode: CreateMode) {
+  if (mode === 'cloudflare_fullstack') {
+    return preferredCloudflareDatabaseServiceId.value || preferredServerDatabaseServiceId.value
+  }
+  return preferredServerDatabaseServiceId.value
+}
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
@@ -120,7 +150,7 @@ function defaultCapabilities(mode: CreateMode): Record<string, boolean> {
     api_management: true,
     product_user_management: true,
     agent_task: false,
-    database: mode === 'fullstack_app',
+    database: mode !== 'external_service',
   }
 }
 
@@ -129,9 +159,10 @@ function resetProductForm(mode: CreateMode = 'external_service') {
     mode,
     name: '',
     slug: '',
-    type: mode === 'fullstack_app' ? 'app' : 'api',
+    type: mode !== 'external_service' ? 'app' : 'api',
     description: '',
-    database_service_id: activeDatabaseServices.value.find((item) => item.is_default)?.id || activeDatabaseServices.value[0]?.id || '',
+    database_service_id: databaseServiceIdForMode(mode),
+    fullstack_platform: mode === 'cloudflare_fullstack' ? 'cloudflare' : 'server',
     external_service_type: 'dify',
     external_service_url: '',
     external_service_api_key: '',
@@ -155,7 +186,7 @@ async function loadWorkspaceData() {
   products.value = productList
   databaseServices.value = serviceList
   if (!productForm.value.database_service_id) {
-    productForm.value.database_service_id = serviceList.find((item) => item.is_default)?.id || serviceList[0]?.id || ''
+    productForm.value.database_service_id = preferredDatabaseServiceId.value
   }
 }
 
@@ -201,7 +232,8 @@ async function handleCreateProduct() {
       slug,
       type: productForm.value.type,
       description: productForm.value.description,
-      source: productForm.value.mode,
+      source: isFullstackMode.value ? 'fullstack_app' : productForm.value.mode,
+      fullstack_platform: isFullstackMode.value ? productForm.value.fullstack_platform : undefined,
       database_service_id: productForm.value.database_service_id || undefined,
       enabled_capabilities: productForm.value.enabled_capabilities,
       external_service: productForm.value.mode === 'external_service'
@@ -211,7 +243,7 @@ async function handleCreateProduct() {
             api_key: productForm.value.external_service_api_key.trim(),
           }
         : undefined,
-      github_repository_url: productForm.value.mode === 'fullstack_app'
+      github_repository_url: isFullstackMode.value
         ? productForm.value.github_repository_url.trim()
         : undefined,
     })
@@ -304,7 +336,7 @@ onMounted(loadAll)
       <span>{{ feedback.message }}</span>
     </div>
 
-    <section class="grid gap-3 md:grid-cols-3">
+    <section class="grid gap-3 md:grid-cols-4">
       <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="handleBuiltinAction({ slug: 'tokenrouter', status: 'not_installed' } as WorkspaceProduct)">
         <CardHeader>
           <CardTitle class="flex items-center gap-2 text-base">
@@ -336,15 +368,30 @@ onMounted(loadAll)
           </Button>
         </CardContent>
       </Card>
-      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="openCreateProductDialog('fullstack_app')">
+      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="openCreateProductDialog('cloudflare_fullstack')">
         <CardHeader>
           <CardTitle class="flex items-center gap-2 text-base">
-            <Code2 class="size-4 text-slate-600" />
-            全栈 App
+            <Cloud class="size-4 text-slate-600" />
+            Cloudflare 全栈
           </CardTitle>
         </CardHeader>
         <CardContent class="space-y-3 text-sm text-slate-600">
-          <p>自动准备数据库和一个开发环境，开发完成后发布最新版本作为生产环境。</p>
+          <p>Worker 或 Pages 一体化部署，自动准备 D1 和 R2。</p>
+          <Button size="sm" variant="outline" :disabled="!selectedWorkspaceId">
+            <PackagePlus class="size-4" />
+            创建
+          </Button>
+        </CardContent>
+      </Card>
+      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="openCreateProductDialog('server_fullstack')">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <Server class="size-4 text-slate-600" />
+            服务器全栈
+          </CardTitle>
+        </CardHeader>
+        <CardContent class="space-y-3 text-sm text-slate-600">
+          <p>前后端分离部署，开发包只包含说明文档和环境变量。</p>
           <Button size="sm" variant="outline" :disabled="!selectedWorkspaceId">
             <PackagePlus class="size-4" />
             创建
@@ -439,9 +486,9 @@ onMounted(loadAll)
     <Dialog v-model:open="createDialogOpen">
       <DialogContent class="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{{ isFullstackMode ? '创建全栈 App' : '接入外部服务' }}</DialogTitle>
+          <DialogTitle>{{ isFullstackMode ? `创建${fullstackModeLabel}` : '接入外部服务' }}</DialogTitle>
           <DialogDescription>
-            {{ isFullstackMode ? '只需要填写产品信息，系统会自动准备数据库和开发环境。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
+            {{ isFullstackMode ? '填写产品信息后创建文档和环境配置包。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
           </DialogDescription>
         </DialogHeader>
         <div class="grid gap-4 md:grid-cols-2">
@@ -473,6 +520,15 @@ onMounted(loadAll)
           <div v-if="isFullstackMode" class="grid gap-2 md:col-span-2">
             <Label>GitHub 仓库</Label>
             <Input v-model="productForm.github_repository_url" placeholder="可留空，系统会生成示例仓库地址" />
+          </div>
+          <div v-if="isFullstackMode" class="grid gap-2 md:col-span-2">
+            <Label>数据库服务</Label>
+            <select v-model="productForm.database_service_id" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+              <option value="">{{ isCloudflareFullstack ? '自动选择 Cloudflare D1' : '自动选择默认数据库' }}</option>
+              <option v-for="service in activeDatabaseServices" :key="service.id" :value="service.id">
+                {{ service.name }} · {{ service.service_type === 'cloudflare_d1' ? 'Cloudflare D1' : service.service_type }} · {{ service.status }}
+              </option>
+            </select>
           </div>
           <div class="grid gap-2 md:col-span-2">
             <Label>{{ t('products.fields.description') }}</Label>

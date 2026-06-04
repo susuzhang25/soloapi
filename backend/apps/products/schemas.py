@@ -70,6 +70,7 @@ class ProductCreateIn(Schema):
     type: str = "app"
     description: str = ""
     source: str = "custom"
+    fullstack_platform: str = ""
     enabled_capabilities: dict[str, bool] = {}
     database_option: dict | None = None
     database_service_id: str | None = None
