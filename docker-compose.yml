@@ -47,7 +47,10 @@ services:
         max-file: "3"
 
   backend:
-    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi:local
     container_name: soloapi-web
     ports:
       - "${APP_PORT:-20040}:8000"
@@ -90,7 +93,10 @@ services:
       start_period: 40s
 
   worker:
-    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi:local
     container_name: soloapi-worker
     volumes:
       - soloapi-app-data:/app/data
@@ -131,7 +137,10 @@ services:
       start_period: 30s
 
   migrate:
-    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi:local
     container_name: soloapi-migrate
     profiles:
       - ops
@@ -167,7 +176,10 @@ services:
         max-file: "3"
 
   init-admin:
-    image: ghcr.io/jiugeli/soloapi:${SOLOAPI_VERSION:?SOLOAPI_VERSION is required}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi:local
     container_name: soloapi-init-admin
     profiles:
       - ops
