@@ -58,7 +58,7 @@ def _database_service(workspace: Workspace, user: User, *, status: str = "availa
 
 
 @pytest.mark.django_db(transaction=True)
-def test_product_create_requires_selected_database_service_route():
+def test_fullstack_product_create_requires_available_database_service_route():
     from gateway.api import api as _api  # noqa: F401
 
     user, workspace = _workspace_with_member("product-requires-db")
@@ -72,7 +72,42 @@ def test_product_create_requires_selected_database_service_route():
     )
 
     assert response.status_code == 400
-    assert "database_service_id" in response.json()["detail"]
+    assert "No available database service" in response.json()["detail"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_external_service_product_create_does_not_require_database_route():
+    from gateway.api import api as _api  # noqa: F401
+
+    user, workspace = _workspace_with_member("product-external-no-db")
+    _store_token("product-external-no-db-token", str(user.pk))
+
+    response = Client().post(
+        f"/api/workspaces/{workspace.pk}/products",
+        data=json.dumps(
+            {
+                "name": "Dify Writer",
+                "slug": "dify-writer",
+                "type": "api",
+                "source": "external_service",
+                "external_service": {
+                    "service_type": "dify",
+                    "url": "https://dify.example.com/v1/workflows/run",
+                    "api_key": "secret",
+                },
+            }
+        ),
+        content_type="application/json",
+        HTTP_AUTHORIZATION="Bearer product-external-no-db-token",
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    workspace_product = WorkspaceProduct.objects.get(pk=payload["id"])
+    assert payload["product_database"] is None
+    assert workspace_product.enabled_capabilities["database"] is False
+    assert workspace_product.settings["product_mode"] == "external_service"
+    assert workspace_product.settings["external_service"]["service_type"] == "dify"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -82,7 +117,7 @@ def test_product_create_generates_draft_product_and_real_product_database(monkey
     from apps.products.api_workspace import create_workspace_product
 
     user, workspace = _workspace_with_member("product-create-db")
-    service = _database_service(workspace, user)
+    _database_service(workspace, user)
     commands: list[list[str]] = []
 
     def fake_run_local(command, *, timeout=60):
@@ -98,7 +133,7 @@ def test_product_create_generates_draft_product_and_real_product_database(monkey
             slug="soloppt",
             type="app",
             description="PPT product",
-            database_service_id=str(service.pk),
+            source="fullstack_app",
         ),
     )
 
@@ -109,8 +144,17 @@ def test_product_create_generates_draft_product_and_real_product_database(monkey
     assert workspace_product.product_definition.status == "active"
     assert workspace_product.product_definition.description == "PPT product"
     assert workspace_product.enabled_capabilities["database"] is True
+    assert workspace_product.settings["product_mode"] == "fullstack_app"
+    assert workspace_product.settings["github"]["repository_url"].endswith("/soloppt")
+    assert workspace_product.settings["development_environment"]["ssh_command"] == "ssh soloapi-dev-soloppt"
+    assert workspace_product.settings["development_environment"]["codex_command"].endswith("&& codex'")
     assert response["product_database"]["status"] == "available"
+    assert response["resources"]["deployment_binding_count"] == 1
     assert product_database.status == "available"
+    dev_binding = ProductDeploymentBinding.objects.get(workspace_product=workspace_product, environment="dev")
+    assert dev_binding.status == "healthy"
+    assert dev_binding.metadata["vscode_url"].startswith("vscode://")
+    assert DeploymentIntegration.objects.filter(provider="ssh", environment="dev", status="healthy").exists()
     assert any(command[:3] == ["docker", "volume", "create"] for command in commands)
 
 

@@ -73,6 +73,8 @@ class ProductCreateIn(Schema):
     enabled_capabilities: dict[str, bool] = {}
     database_option: dict | None = None
     database_service_id: str | None = None
+    external_service: dict | None = None
+    github_repository_url: str = ""
 
 
 class ProductPatchIn(Schema):

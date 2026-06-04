@@ -107,6 +107,79 @@ def _workspace_or_404(workspace_id: str) -> Workspace:
     return workspace
 
 
+def _fullstack_repository_url(workspace: Workspace, slug: str, provided_url: str = "") -> str:
+    provided_url = (provided_url or "").strip()
+    if provided_url:
+        return provided_url
+    owner = re.sub(r"[^a-zA-Z0-9_.-]+", "-", workspace.slug or workspace.name or "soloapi").strip("-")
+    repo = re.sub(r"[^a-zA-Z0-9_.-]+", "-", slug or "app").strip("-")
+    return f"https://github.com/{owner or 'soloapi-workspace'}/{repo or 'soloapi-app'}"
+
+
+def _fullstack_development_environment(workspace: Workspace, slug: str, repository_url: str) -> dict:
+    host_alias = f"soloapi-dev-{slug}"
+    workspace_path = f"/workspace/{workspace.slug}/{slug}"
+    ssh_command = f"ssh {host_alias}"
+    vscode_url = f"vscode://vscode-remote/ssh-remote+{host_alias}{workspace_path}"
+    return {
+        "status": "ready",
+        "environment": "dev",
+        "host_alias": host_alias,
+        "workspace_path": workspace_path,
+        "ssh_command": ssh_command,
+        "vscode_url": vscode_url,
+        "codex_command": f"{ssh_command} -t 'cd {workspace_path} && codex'",
+        "dev_url": f"http://localhost:5173/dev/{slug}",
+        "repository_url": repository_url,
+    }
+
+
+def _ensure_fullstack_development_binding(
+    *,
+    workspace: Workspace,
+    workspace_product: WorkspaceProduct,
+    created_by,
+    development_environment: dict,
+) -> ProductDeploymentBinding:
+    integration, _ = DeploymentIntegration.objects.get_or_create(
+        provider="ssh",
+        name=f"{workspace.slug} development host",
+        environment="dev",
+        defaults={
+            "status": "healthy",
+            "public_config": {
+                "host": development_environment["host_alias"],
+                "workspace_path": development_environment["workspace_path"],
+            },
+            "metadata": {"managed_by": "soloapi_fullstack_app", "example": True},
+            "capabilities": [
+                {"key": "ssh", "label": "SSH", "status": "ready"},
+                {"key": "vscode", "label": "VS Code Remote", "status": "ready"},
+                {"key": "codex", "label": "Codex CLI", "status": "ready"},
+            ],
+        },
+    )
+    if integration.status != "healthy":
+        integration.status = "healthy"
+        integration.save(update_fields=["status", "updated_at"])
+    binding, _ = ProductDeploymentBinding.objects.update_or_create(
+        workspace=workspace,
+        workspace_product=workspace_product,
+        environment="dev",
+        component_type="backend",
+        name="Development Environment",
+        defaults={
+            "deployment_integration": integration,
+            "url": development_environment["dev_url"],
+            "status": "healthy",
+            "notes": "Auto-created full-stack App development environment.",
+            "metadata": development_environment,
+            "created_by": created_by,
+        },
+    )
+    return binding
+
+
 def _can_view_workspace(account, workspace: Workspace) -> bool:
     return is_platform_admin(account) or get_workspace_role(account, workspace) in {
         "owner",
@@ -565,30 +638,53 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
     workspace = _workspace_or_404(workspace_id)
     if not can_manage_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
-    if not payload.database_service_id:
-        raise HttpError(400, "database_service_id is required")
-
-    from apps.databases.models import DatabaseService
-
-    database_service = (
-        DatabaseService.objects.select_related("integration")
-        .filter(
-            pk=payload.database_service_id,
-            workspace=workspace,
-        )
-        .first()
-    )
-    if not database_service:
-        raise HttpError(400, "Database service not found")
-    if database_service.status == "disabled":
-        raise HttpError(400, "Database service is disabled")
 
     try:
         capabilities = validate_capabilities(payload.type, payload.enabled_capabilities)
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
+    product_mode = payload.source or "custom"
+    if product_mode == "custom":
+        product_mode = "fullstack_app" if payload.type == "app" else "external_service"
+    requires_database = bool(capabilities.get("database"))
+    database_service = None
+    if requires_database:
+        from apps.databases.models import DatabaseService
+
+        services = DatabaseService.objects.select_related("integration").filter(workspace=workspace).exclude(
+            status="disabled"
+        )
+        if payload.database_service_id:
+            database_service = services.filter(pk=payload.database_service_id).first()
+            if not database_service:
+                raise HttpError(400, "Database service not found")
+        else:
+            database_service = services.order_by("-is_default", "created_at").first()
+            if not database_service:
+                raise HttpError(400, "No available database service found for this workspace")
 
     with db_transaction.atomic():
+        settings = {
+            "product_mode": product_mode,
+            "external_service": payload.external_service or {},
+        }
+        if product_mode == "fullstack_app":
+            repository_url = _fullstack_repository_url(workspace, payload.slug, payload.github_repository_url)
+            settings["github"] = {
+                "repository_url": repository_url,
+                "mode": "provided" if payload.github_repository_url else "example_generated",
+                "branch": "main",
+                "sync_status": "ready",
+            }
+            settings["development_environment"] = _fullstack_development_environment(
+                workspace,
+                payload.slug,
+                repository_url,
+            )
+            settings["release_policy"] = {
+                "model": "single_development_environment",
+                "production_source": "latest_live_release",
+            }
         definition = ProductDefinition.objects.create(
             publisher_workspace=workspace,
             slug=payload.slug,
@@ -609,25 +705,36 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             status="draft",
             enabled_capabilities=capabilities,
             capability_settings={},
-            settings={},
+            settings=settings,
         )
     result = _workspace_product_to_dict(workspace_product)
     warnings = []
     product_database = None
 
-    from apps.databases.services.provisioning import create_product_database
+    if database_service is not None:
+        from apps.databases.services.provisioning import create_product_database
 
-    product_database = create_product_database(
-        workspace_product=workspace_product,
-        service=database_service,
-        account=request.api_user,
-        display_name=f"{payload.name} main database",
-    )
-    if product_database.status == "failed":
-        warnings.append(product_database.provisioning_error or "Database provisioning failed.")
+        product_database = create_product_database(
+            workspace_product=workspace_product,
+            service=database_service,
+            account=request.api_user,
+            display_name=f"{payload.name} main database",
+        )
+        if product_database.status == "failed":
+            warnings.append(product_database.provisioning_error or "Database provisioning failed.")
+    if product_mode == "fullstack_app":
+        development_environment = workspace_product.settings.get("development_environment") or {}
+        if development_environment:
+            _ensure_fullstack_development_binding(
+                workspace=workspace,
+                workspace_product=workspace_product,
+                created_by=request.api_user,
+                development_environment=development_environment,
+            )
     result["warnings"] = warnings
-    if product_database is not None:
-        result["product_database"] = _database_summary(product_database)
+    result["product_database"] = _database_summary(product_database) if product_database is not None else None
+    if product_mode == "fullstack_app":
+        result["resources"] = _product_resource_summary(workspace_product)
     return result
 
 

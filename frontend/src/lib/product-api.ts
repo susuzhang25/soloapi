@@ -328,8 +328,11 @@ export interface ProductCreatePayload {
   slug: string
   type: ProductType
   description?: string
+  source?: string
   enabled_capabilities?: Record<string, boolean>
-  database_service_id: string
+  database_service_id?: string
+  external_service?: Record<string, unknown>
+  github_repository_url?: string
 }
 
 export interface ProductPatchPayload {

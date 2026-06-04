@@ -4,14 +4,19 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Code2,
+  Copy,
   Cpu,
   CreditCard,
+  ExternalLink,
+  Github,
   KeyRound,
   Link2,
   LoaderCircle,
   PackagePlus,
   RefreshCw,
   Save,
+  Terminal,
   Trash2,
   UserPlus,
   Users,
@@ -198,6 +203,16 @@ const isBuiltinProduct = computed(() => {
   const current = product.value
   return Boolean(current?.builtin || current?.install_source === 'builtin' || current?.slug === 'tokenrouter')
 })
+const productMode = computed(() => String(product.value?.settings?.product_mode || ''))
+const isFullstackApp = computed(() => productMode.value === 'fullstack_app')
+const developmentEnvironment = computed(() => {
+  const env = product.value?.settings?.development_environment
+  return (env && typeof env === 'object' ? env : {}) as Record<string, string>
+})
+const githubSettings = computed(() => {
+  const github = product.value?.settings?.github
+  return (github && typeof github === 'object' ? github : {}) as Record<string, string>
+})
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
@@ -228,6 +243,18 @@ function formatCredits(value: unknown) {
 function formatTime(value: number | null | undefined) {
   if (!value) return '-'
   return new Date(value * 1000).toLocaleString()
+}
+
+async function copyText(value: string | undefined, label: string) {
+  const text = value || ''
+  if (!text) return
+  await navigator.clipboard.writeText(text)
+  setFeedback('success', `${label}已复制`)
+}
+
+function openUrl(value: string | undefined) {
+  if (!value) return
+  window.open(value, '_blank', 'noopener,noreferrer')
 }
 
 function shortHash(value: string | null | undefined) {
@@ -754,33 +781,100 @@ onMounted(loadAll)
       </button>
     </div>
 
-    <section v-if="activeTab === 'overview'" class="grid gap-4 md:grid-cols-4">
-      <Card>
-        <CardContent class="px-4 py-3">
-          <div class="text-xs text-slate-500">{{ t('products.fields.database') }}</div>
-          <div class="mt-2">
-            <Badge :variant="statusVariant(resources?.database_status)">{{ t(`products.databaseStatus.${resources?.database_status || 'missing'}`) }}</Badge>
+    <section v-if="activeTab === 'overview'" class="space-y-4">
+      <Card v-if="isFullstackApp">
+        <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle class="flex items-center gap-2 text-base">
+            <Code2 class="size-4" />
+            开发环境
+          </CardTitle>
+          <Badge variant="default">{{ developmentEnvironment.status || 'ready' }}</Badge>
+        </CardHeader>
+        <CardContent class="space-y-4">
+          <div class="grid gap-3 lg:grid-cols-3">
+            <div class="rounded border border-slate-200 px-3 py-2">
+              <div class="text-xs text-slate-500">GitHub 仓库</div>
+              <div class="mt-1 truncate font-medium text-slate-900">{{ githubSettings.repository_url || developmentEnvironment.repository_url || '-' }}</div>
+              <div class="mt-2 flex gap-2">
+                <Button size="sm" variant="outline" @click="openUrl(githubSettings.repository_url || developmentEnvironment.repository_url)">
+                  <Github class="size-4" />
+                  打开
+                </Button>
+                <Button size="sm" variant="ghost" @click="copyText(githubSettings.repository_url || developmentEnvironment.repository_url, '仓库地址')">
+                  <Copy class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="rounded border border-slate-200 px-3 py-2">
+              <div class="text-xs text-slate-500">开发地址</div>
+              <div class="mt-1 truncate font-medium text-slate-900">{{ developmentEnvironment.dev_url || '-' }}</div>
+              <div class="mt-2 flex gap-2">
+                <Button size="sm" variant="outline" @click="openUrl(developmentEnvironment.dev_url)">
+                  <ExternalLink class="size-4" />
+                  打开
+                </Button>
+                <Button size="sm" variant="ghost" @click="copyText(developmentEnvironment.dev_url, '开发地址')">
+                  <Copy class="size-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="rounded border border-slate-200 px-3 py-2">
+              <div class="text-xs text-slate-500">工作目录</div>
+              <div class="mt-1 truncate font-medium text-slate-900">{{ developmentEnvironment.workspace_path || '-' }}</div>
+              <div class="mt-2">
+                <Button size="sm" variant="ghost" @click="copyText(developmentEnvironment.workspace_path, '工作目录')">
+                  <Copy class="size-4" />
+                  复制
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-3 lg:grid-cols-3">
+            <Button variant="outline" class="justify-start" @click="copyText(developmentEnvironment.ssh_command, 'SSH 命令')">
+              <Terminal class="size-4" />
+              复制 SSH
+            </Button>
+            <Button variant="outline" class="justify-start" @click="openUrl(developmentEnvironment.vscode_url)">
+              <Code2 class="size-4" />
+              用 VS Code 打开
+            </Button>
+            <Button variant="outline" class="justify-start" @click="copyText(developmentEnvironment.codex_command, 'Codex 命令')">
+              <Terminal class="size-4" />
+              复制 Codex
+            </Button>
           </div>
         </CardContent>
       </Card>
-      <Card>
-        <CardContent class="px-4 py-3">
-          <div class="text-xs text-slate-500">{{ t('products.fields.deployments') }}</div>
-          <div class="mt-1 text-xl font-semibold text-slate-900">{{ resources?.deployment_binding_count || 0 }}</div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardContent class="px-4 py-3">
-          <div class="text-xs text-slate-500">{{ t('products.fields.requests24h') }}</div>
-          <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatNumber(product?.usage_24h?.requests) }}</div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardContent class="px-4 py-3">
-          <div class="text-xs text-slate-500">{{ t('products.fields.cost24h') }}</div>
-          <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatMoney(product?.usage_24h?.total_cost_usd) }}</div>
-        </CardContent>
-      </Card>
+
+      <div class="grid gap-4 md:grid-cols-4">
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('products.fields.database') }}</div>
+            <div class="mt-2">
+              <Badge :variant="statusVariant(resources?.database_status)">{{ t(`products.databaseStatus.${resources?.database_status || 'missing'}`) }}</Badge>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('products.fields.deployments') }}</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ resources?.deployment_binding_count || 0 }}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('products.fields.requests24h') }}</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatNumber(product?.usage_24h?.requests) }}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent class="px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('products.fields.cost24h') }}</div>
+            <div class="mt-1 text-xl font-semibold text-slate-900">{{ formatMoney(product?.usage_24h?.total_cost_usd) }}</div>
+          </CardContent>
+        </Card>
+      </div>
     </section>
 
     <section v-if="activeTab === 'analytics'" class="space-y-5">

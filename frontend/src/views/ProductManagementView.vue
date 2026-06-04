@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { Boxes, CheckCircle2, LoaderCircle, PackagePlus, RefreshCw, Search, ShieldCheck } from 'lucide-vue-next'
+import { Boxes, CheckCircle2, Code2, LoaderCircle, PackagePlus, PlugZap, RefreshCw, Search, ShieldCheck } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -53,38 +53,33 @@ const builtinAction = ref('')
 const createDialogOpen = ref(false)
 const statusFilter = ref('')
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+type CreateMode = 'external_service' | 'fullstack_app'
 
 const productForm = ref({
+  mode: 'external_service' as CreateMode,
   name: '',
   slug: '',
-  type: 'app' as ProductType,
+  type: 'api' as ProductType,
   description: '',
   database_service_id: '',
+  external_service_type: 'dify',
+  external_service_url: '',
+  external_service_api_key: '',
+  github_repository_url: '',
   enabled_capabilities: {
-    ai_gateway: false,
-    usage_metering: false,
-    billing: false,
-    payment: false,
-    api_management: false,
+    ai_gateway: true,
+    usage_metering: true,
+    billing: true,
+    payment: true,
+    api_management: true,
     product_user_management: true,
     agent_task: false,
-    database: true,
+    database: false,
   } as Record<string, boolean>,
 })
 
-const productTypes: ProductType[] = ['app', 'api', 'router', 'agent', 'workflow']
-const capabilityKeys = [
-  'database',
-  'product_user_management',
-  'ai_gateway',
-  'api_management',
-  'usage_metering',
-  'billing',
-  'payment',
-  'agent_task',
-]
-
 const activeDatabaseServices = computed(() => databaseServices.value.filter((item) => item.status !== 'disabled'))
+const isFullstackMode = computed(() => productForm.value.mode === 'fullstack_app')
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
@@ -116,28 +111,37 @@ function formatMoney(value: unknown) {
   return Number.isFinite(num) ? `$${num.toFixed(4)}` : '$0.0000'
 }
 
-function resetProductForm() {
-  productForm.value = {
-    name: '',
-    slug: '',
-    type: 'app',
-    description: '',
-    database_service_id: activeDatabaseServices.value.find((item) => item.is_default)?.id || activeDatabaseServices.value[0]?.id || '',
-    enabled_capabilities: {
-      ai_gateway: false,
-      usage_metering: false,
-      billing: false,
-      payment: false,
-      api_management: false,
-      product_user_management: true,
-      agent_task: false,
-      database: true,
-    },
+function defaultCapabilities(mode: CreateMode): Record<string, boolean> {
+  return {
+    ai_gateway: true,
+    usage_metering: true,
+    billing: true,
+    payment: true,
+    api_management: true,
+    product_user_management: true,
+    agent_task: false,
+    database: mode === 'fullstack_app',
   }
 }
 
-function openCreateProductDialog() {
-  resetProductForm()
+function resetProductForm(mode: CreateMode = 'external_service') {
+  productForm.value = {
+    mode,
+    name: '',
+    slug: '',
+    type: mode === 'fullstack_app' ? 'app' : 'api',
+    description: '',
+    database_service_id: activeDatabaseServices.value.find((item) => item.is_default)?.id || activeDatabaseServices.value[0]?.id || '',
+    external_service_type: 'dify',
+    external_service_url: '',
+    external_service_api_key: '',
+    github_repository_url: '',
+    enabled_capabilities: defaultCapabilities(mode),
+  }
+}
+
+function openCreateProductDialog(mode: CreateMode = 'external_service') {
+  resetProductForm(mode)
   createDialogOpen.value = true
 }
 
@@ -178,14 +182,15 @@ async function handleCreateProduct() {
     setFeedback('error', t('products.feedback.selectWorkspace'))
     return
   }
-  if (!productForm.value.database_service_id) {
-    setFeedback('error', t('products.feedback.selectDatabaseService'))
-    return
-  }
   const name = productForm.value.name.trim()
   const slug = productForm.value.slug.trim() || slugify(name)
   if (!name || !slug) {
     setFeedback('error', t('products.feedback.nameAndSlugRequired'))
+    return
+  }
+  const serviceUrl = productForm.value.external_service_url.trim()
+  if (productForm.value.mode === 'external_service' && !serviceUrl) {
+    setFeedback('error', '请填写外部服务 URL')
     return
   }
   saving.value = true
@@ -196,12 +201,26 @@ async function handleCreateProduct() {
       slug,
       type: productForm.value.type,
       description: productForm.value.description,
-      database_service_id: productForm.value.database_service_id,
+      source: productForm.value.mode,
+      database_service_id: productForm.value.database_service_id || undefined,
       enabled_capabilities: productForm.value.enabled_capabilities,
+      external_service: productForm.value.mode === 'external_service'
+        ? {
+            service_type: productForm.value.external_service_type,
+            url: serviceUrl,
+            api_key: productForm.value.external_service_api_key.trim(),
+          }
+        : undefined,
+      github_repository_url: productForm.value.mode === 'fullstack_app'
+        ? productForm.value.github_repository_url.trim()
+        : undefined,
     })
     productForm.value.name = ''
     productForm.value.slug = ''
     productForm.value.description = ''
+    productForm.value.external_service_url = ''
+    productForm.value.external_service_api_key = ''
+    productForm.value.github_repository_url = ''
     createDialogOpen.value = false
     setFeedback(created.product_database?.status === 'failed' ? 'error' : 'success', created.warnings?.[0] || t('products.feedback.created'))
     await loadWorkspaceData()
@@ -260,7 +279,7 @@ onMounted(loadAll)
         <select v-model="selectedWorkspaceId" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
           <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }}</option>
         </select>
-        <Button :disabled="!selectedWorkspaceId" @click="openCreateProductDialog">
+        <Button :disabled="!selectedWorkspaceId" @click="openCreateProductDialog('external_service')">
           <PackagePlus class="size-4" />
           {{ t('products.create.title') }}
         </Button>
@@ -284,6 +303,55 @@ onMounted(loadAll)
       <CheckCircle2 class="mt-0.5 size-4 shrink-0" />
       <span>{{ feedback.message }}</span>
     </div>
+
+    <section class="grid gap-3 md:grid-cols-3">
+      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="handleBuiltinAction({ slug: 'tokenrouter', status: 'not_installed' } as WorkspaceProduct)">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <ShieldCheck class="size-4 text-slate-600" />
+            TokenRouter
+          </CardTitle>
+        </CardHeader>
+        <CardContent class="space-y-3 text-sm text-slate-600">
+          <p>内置模型网关，工作空间自带，进入后直接配置模型、套餐、价格和 API Key。</p>
+          <Button size="sm" :disabled="!selectedWorkspaceId || builtinAction === 'tokenrouter'">
+            <LoaderCircle v-if="builtinAction === 'tokenrouter'" class="size-4 animate-spin" />
+            <ShieldCheck v-else class="size-4" />
+            直接使用
+          </Button>
+        </CardContent>
+      </Card>
+      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="openCreateProductDialog('external_service')">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <PlugZap class="size-4 text-slate-600" />
+            接入外部服务
+          </CardTitle>
+        </CardHeader>
+        <CardContent class="space-y-3 text-sm text-slate-600">
+          <p>填写 Dify、n8n、外部 API 或智能体的 URL 和密钥，自动包装成带用户、支付和统计的 SaaS。</p>
+          <Button size="sm" variant="outline" :disabled="!selectedWorkspaceId">
+            <PackagePlus class="size-4" />
+            创建
+          </Button>
+        </CardContent>
+      </Card>
+      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="openCreateProductDialog('fullstack_app')">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <Code2 class="size-4 text-slate-600" />
+            全栈 App
+          </CardTitle>
+        </CardHeader>
+        <CardContent class="space-y-3 text-sm text-slate-600">
+          <p>自动准备数据库和一个开发环境，开发完成后发布最新版本作为生产环境。</p>
+          <Button size="sm" variant="outline" :disabled="!selectedWorkspaceId">
+            <PackagePlus class="size-4" />
+            创建
+          </Button>
+        </CardContent>
+      </Card>
+    </section>
 
     <section>
       <Card>
@@ -351,7 +419,7 @@ onMounted(loadAll)
                     >
                       <LoaderCircle v-if="builtinAction === product.slug" class="size-4 animate-spin" />
                       <PackagePlus v-else class="size-4" />
-                      开启
+                      进入
                     </Button>
                   </div>
                 </TableCell>
@@ -371,53 +439,52 @@ onMounted(loadAll)
     <Dialog v-model:open="createDialogOpen">
       <DialogContent class="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{{ t('products.create.title') }}</DialogTitle>
-          <DialogDescription>{{ t('products.create.descriptionPlaceholder') }}</DialogDescription>
+          <DialogTitle>{{ isFullstackMode ? '创建全栈 App' : '接入外部服务' }}</DialogTitle>
+          <DialogDescription>
+            {{ isFullstackMode ? '只需要填写产品信息，系统会自动准备数据库和开发环境。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
+          </DialogDescription>
         </DialogHeader>
         <div class="grid gap-4 md:grid-cols-2">
           <div class="grid gap-2">
             <Label>{{ t('products.fields.name') }}</Label>
-            <Input v-model="productForm.name" :placeholder="t('products.create.namePlaceholder')" />
+            <Input v-model="productForm.name" :placeholder="isFullstackMode ? '例如 SoloPPT' : '例如 PPT 生成助手'" />
           </div>
           <div class="grid gap-2">
             <Label>{{ t('products.fields.slug') }}</Label>
             <Input v-model="productForm.slug" placeholder="soloppt" />
           </div>
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.type') }}</Label>
-            <select v-model="productForm.type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
-              <option v-for="type in productTypes" :key="type" :value="type">{{ t(`products.types.${type}`) }}</option>
+          <div v-if="!isFullstackMode" class="grid gap-2">
+            <Label>服务类型</Label>
+            <select v-model="productForm.external_service_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
+              <option value="dify">Dify</option>
+              <option value="n8n">n8n</option>
+              <option value="custom_api">Custom API</option>
+              <option value="agent">外部智能体</option>
             </select>
           </div>
-          <div class="grid gap-2">
-            <Label>{{ t('products.fields.databaseService') }}</Label>
-            <select v-model="productForm.database_service_id" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
-              <option value="">{{ t('products.create.selectDatabaseService') }}</option>
-              <option v-for="service in activeDatabaseServices" :key="service.id" :value="service.id">
-                {{ service.name }} / {{ service.service_type }}
-              </option>
-            </select>
+          <div v-if="!isFullstackMode" class="grid gap-2">
+            <Label>外部服务 URL</Label>
+            <Input v-model="productForm.external_service_url" placeholder="https://api.example.com/workflow/run" />
+          </div>
+          <div v-if="!isFullstackMode" class="grid gap-2 md:col-span-2">
+            <Label>API Key / 密钥</Label>
+            <Input v-model="productForm.external_service_api_key" placeholder="可留空，后续在任务设置中补充" />
+          </div>
+          <div v-if="isFullstackMode" class="grid gap-2 md:col-span-2">
+            <Label>GitHub 仓库</Label>
+            <Input v-model="productForm.github_repository_url" placeholder="可留空，系统会生成示例仓库地址" />
           </div>
           <div class="grid gap-2 md:col-span-2">
             <Label>{{ t('products.fields.description') }}</Label>
-            <Textarea v-model="productForm.description" :placeholder="t('products.create.descriptionPlaceholder')" />
-          </div>
-          <div class="space-y-2 md:col-span-2">
-            <Label>{{ t('products.fields.capabilities') }}</Label>
-            <div class="grid grid-cols-2 gap-2 md:grid-cols-4">
-              <label v-for="key in capabilityKeys" :key="key" class="flex items-center gap-2 rounded border border-slate-200 px-2 py-1.5 text-xs">
-                <input v-model="productForm.enabled_capabilities[key]" type="checkbox" class="size-3.5" />
-                <span>{{ t(`products.capabilities.${key}`) }}</span>
-              </label>
-            </div>
+            <Textarea v-model="productForm.description" :placeholder="isFullstackMode ? '这个 App 的核心功能和开发目标' : '这个外部服务包装成 SaaS 后的用途'" />
           </div>
         </div>
         <DialogFooter>
           <Button variant="secondary" @click="createDialogOpen = false">{{ t('common.cancel') }}</Button>
-          <Button :disabled="saving || !activeDatabaseServices.length" @click="handleCreateProduct">
+          <Button :disabled="saving" @click="handleCreateProduct">
             <LoaderCircle v-if="saving" class="size-4 animate-spin" />
             <PackagePlus v-else class="size-4" />
-            {{ t('products.create.submit') }}
+            {{ isFullstackMode ? '创建并准备环境' : '创建 SaaS 产品' }}
           </Button>
         </DialogFooter>
       </DialogContent>

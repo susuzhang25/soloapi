@@ -71,12 +71,15 @@ CAPABILITY_DEPENDENCIES: dict[str, set[str]] = {
 
 
 def default_capabilities_for_product_type(product_type: str) -> dict[str, bool]:
-    template = PRODUCT_TYPE_CAPABILITIES.get(product_type, PRODUCT_TYPE_CAPABILITIES["app"])
     enabled = {key: False for key in CAPABILITY_KEYS}
-    for key in template["required"]:
-        enabled[key] = True
+    enabled[CAPABILITY_AI_GATEWAY] = True
+    enabled[CAPABILITY_USAGE_METERING] = True
+    enabled[CAPABILITY_BILLING] = True
+    enabled[CAPABILITY_PAYMENT] = True
+    enabled[CAPABILITY_API_MANAGEMENT] = True
     enabled[CAPABILITY_PRODUCT_USER_MANAGEMENT] = True
-    enabled[CAPABILITY_DATABASE] = True
+    enabled[CAPABILITY_AGENT_TASK] = product_type in {"agent", "workflow"}
+    enabled[CAPABILITY_DATABASE] = product_type == "app"
     return enabled
 
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
 import { ChevronDown, ChevronUp, Eye, EyeOff, Github, LoaderCircle, Zap } from 'lucide-vue-next'
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -45,9 +45,13 @@ const googleClientId = ref('')
 const googleButton = ref<HTMLElement | null>(null)
 const githubLoginEnabled = ref(false)
 const githubClientId = ref('')
+const emailPasswordLoginEnabled = ref(true)
 const emailRegistrationEnabled = ref(false)
 const emailCodeLoginEnabled = ref(false)
 const smtpConfigured = ref(false)
+const emailAuthTabCount = computed(() =>
+  [emailPasswordLoginEnabled.value, emailCodeLoginEnabled.value, emailRegistrationEnabled.value].filter(Boolean).length,
+)
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
 // the first visitor of a fresh install gets to create the root account.
@@ -67,14 +71,16 @@ async function detectSetupState() {
     }
   } catch {
     // Network problems just leave us on the login form.
-  } finally {
-    initialised.value = true
   }
 }
 
 onMounted(async () => {
-  await Promise.all([detectSetupState(), loadGoogleSettings(), loadGithubSettings(), loadEmailSettings()])
-  await handleGithubCallback()
+  try {
+    await Promise.all([detectSetupState(), loadGoogleSettings(), loadGithubSettings(), loadEmailSettings()])
+    await handleGithubCallback()
+  } finally {
+    initialised.value = true
+  }
 })
 
 function routeAfterAuth(role: string) {
@@ -152,10 +158,15 @@ async function loadEmailSettings() {
     const r = await fetch(`${apiBase()}/auth/email-settings`)
     if (!r.ok) return
     const data = await r.json()
+    emailPasswordLoginEnabled.value = !!data.email_login_enabled
     emailRegistrationEnabled.value = !!data.email_registration_enabled
     emailCodeLoginEnabled.value = !!data.email_code_login_enabled
     smtpConfigured.value = !!data.smtp_configured
+    if (!emailPasswordLoginEnabled.value && authMode.value === 'password') {
+      authMode.value = emailCodeLoginEnabled.value ? 'code' : emailRegistrationEnabled.value ? 'register' : 'password'
+    }
   } catch {
+    emailPasswordLoginEnabled.value = true
     emailRegistrationEnabled.value = false
     emailCodeLoginEnabled.value = false
     smtpConfigured.value = false
@@ -395,9 +406,19 @@ async function handleSubmit() {
           </p>
         </div>
 
-        <div class="space-y-5">
-          <div v-if="mode === 'login' && (emailRegistrationEnabled || emailCodeLoginEnabled)" class="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-xs font-medium">
+        <div v-if="!initialised" class="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white/70 text-sm text-slate-500">
+          <LoaderCircle class="mr-2 size-4 animate-spin" />
+          {{ t('login.signingIn') }}
+        </div>
+
+        <div v-else class="space-y-5">
+          <div
+            v-if="mode === 'login' && emailAuthTabCount > 1"
+            class="grid gap-1 rounded-lg bg-slate-100 p-1 text-xs font-medium"
+            :class="emailAuthTabCount === 2 ? 'grid-cols-2' : 'grid-cols-3'"
+          >
             <button
+              v-if="emailPasswordLoginEnabled"
               type="button"
               class="rounded-md px-2 py-2 transition-colors"
               :class="authMode === 'password' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
