@@ -53,7 +53,7 @@ const builtinAction = ref('')
 const createDialogOpen = ref(false)
 const statusFilter = ref('')
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
-type CreateMode = 'external_service' | 'cloudflare_fullstack' | 'server_fullstack'
+type CreateMode = 'gateway' | 'external_service' | 'cloudflare_fullstack' | 'server_fullstack'
 
 const productForm = ref({
   mode: 'external_service' as CreateMode,
@@ -80,7 +80,9 @@ const productForm = ref({
 })
 
 const activeDatabaseServices = computed(() => databaseServices.value.filter((item) => item.status !== 'disabled'))
-const isFullstackMode = computed(() => productForm.value.mode !== 'external_service')
+const isGatewayMode = computed(() => productForm.value.mode === 'gateway')
+const isExternalServiceMode = computed(() => productForm.value.mode === 'external_service')
+const isFullstackMode = computed(() => productForm.value.mode === 'cloudflare_fullstack' || productForm.value.mode === 'server_fullstack')
 const isCloudflareFullstack = computed(() => productForm.value.mode === 'cloudflare_fullstack')
 const preferredCloudflareDatabaseServiceId = computed(() => {
   const services = activeDatabaseServices.value
@@ -150,7 +152,7 @@ function defaultCapabilities(mode: CreateMode): Record<string, boolean> {
     api_management: true,
     product_user_management: true,
     agent_task: false,
-    database: mode !== 'external_service',
+    database: mode !== 'external_service' && mode !== 'gateway',
   }
 }
 
@@ -159,7 +161,7 @@ function resetProductForm(mode: CreateMode = 'external_service') {
     mode,
     name: '',
     slug: '',
-    type: mode !== 'external_service' ? 'app' : 'api',
+    type: mode === 'gateway' ? 'router' : mode !== 'external_service' ? 'app' : 'api',
     description: '',
     database_service_id: databaseServiceIdForMode(mode),
     fullstack_platform: mode === 'cloudflare_fullstack' ? 'cloudflare' : 'server',
@@ -232,9 +234,9 @@ async function handleCreateProduct() {
       slug,
       type: productForm.value.type,
       description: productForm.value.description,
-      source: isFullstackMode.value ? 'fullstack_app' : productForm.value.mode,
+      source: isGatewayMode.value ? 'gateway' : isFullstackMode.value ? 'fullstack_app' : productForm.value.mode,
       fullstack_platform: isFullstackMode.value ? productForm.value.fullstack_platform : undefined,
-      database_service_id: productForm.value.database_service_id || undefined,
+      database_service_id: isGatewayMode.value ? undefined : productForm.value.database_service_id || undefined,
       enabled_capabilities: productForm.value.enabled_capabilities,
       external_service: productForm.value.mode === 'external_service'
         ? {
@@ -336,7 +338,7 @@ onMounted(loadAll)
       <span>{{ feedback.message }}</span>
     </div>
 
-    <section class="grid gap-3 md:grid-cols-4">
+    <section class="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
       <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="handleBuiltinAction({ slug: 'tokenrouter', status: 'not_installed' } as WorkspaceProduct)">
         <CardHeader>
           <CardTitle class="flex items-center gap-2 text-base">
@@ -350,6 +352,21 @@ onMounted(loadAll)
             <LoaderCircle v-if="builtinAction === 'tokenrouter'" class="size-4 animate-spin" />
             <ShieldCheck v-else class="size-4" />
             直接使用
+          </Button>
+        </CardContent>
+      </Card>
+      <Card class="cursor-pointer transition hover:border-slate-300 hover:shadow-sm" @click="openCreateProductDialog('gateway')">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <PackagePlus class="size-4 text-slate-600" />
+            新建网关产品
+          </CardTitle>
+        </CardHeader>
+        <CardContent class="space-y-3 text-sm text-slate-600">
+          <p>创建独立 AI 网关产品，默认带模型调用、API Key、套餐支付、登录域名和请求记录。</p>
+          <Button size="sm" variant="outline" :disabled="!selectedWorkspaceId">
+            <PackagePlus class="size-4" />
+            创建
           </Button>
         </CardContent>
       </Card>
@@ -486,21 +503,21 @@ onMounted(loadAll)
     <Dialog v-model:open="createDialogOpen">
       <DialogContent class="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{{ isFullstackMode ? `创建${fullstackModeLabel}` : '接入外部服务' }}</DialogTitle>
+          <DialogTitle>{{ isGatewayMode ? '新建网关产品' : isFullstackMode ? `创建${fullstackModeLabel}` : '接入外部服务' }}</DialogTitle>
           <DialogDescription>
-            {{ isFullstackMode ? '填写产品信息后创建文档和环境配置包。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
+            {{ isGatewayMode ? '填写名称和标识后创建独立 AI 网关产品，后续可继续配置模型、套餐、登录和域名。' : isFullstackMode ? '填写产品信息后创建文档和环境配置包。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
           </DialogDescription>
         </DialogHeader>
         <div class="grid gap-4 md:grid-cols-2">
           <div class="grid gap-2">
             <Label>{{ t('products.fields.name') }}</Label>
-            <Input v-model="productForm.name" :placeholder="isFullstackMode ? '例如 SoloPPT' : '例如 PPT 生成助手'" />
+            <Input v-model="productForm.name" :placeholder="isGatewayMode ? '例如 网关中文站' : isFullstackMode ? '例如 SoloPPT' : '例如 PPT 生成助手'" />
           </div>
           <div class="grid gap-2">
             <Label>{{ t('products.fields.slug') }}</Label>
-            <Input v-model="productForm.slug" placeholder="soloppt" />
+            <Input v-model="productForm.slug" :placeholder="isGatewayMode ? 'gateway-cn' : 'soloppt'" />
           </div>
-          <div v-if="!isFullstackMode" class="grid gap-2">
+          <div v-if="isExternalServiceMode" class="grid gap-2">
             <Label>服务类型</Label>
             <select v-model="productForm.external_service_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
               <option value="dify">Dify</option>
@@ -509,11 +526,11 @@ onMounted(loadAll)
               <option value="agent">外部智能体</option>
             </select>
           </div>
-          <div v-if="!isFullstackMode" class="grid gap-2">
+          <div v-if="isExternalServiceMode" class="grid gap-2">
             <Label>外部服务 URL</Label>
             <Input v-model="productForm.external_service_url" placeholder="https://api.example.com/workflow/run" />
           </div>
-          <div v-if="!isFullstackMode" class="grid gap-2 md:col-span-2">
+          <div v-if="isExternalServiceMode" class="grid gap-2 md:col-span-2">
             <Label>API Key / 密钥</Label>
             <Input v-model="productForm.external_service_api_key" placeholder="可留空，后续在任务设置中补充" />
           </div>
@@ -532,7 +549,7 @@ onMounted(loadAll)
           </div>
           <div class="grid gap-2 md:col-span-2">
             <Label>{{ t('products.fields.description') }}</Label>
-            <Textarea v-model="productForm.description" :placeholder="isFullstackMode ? '这个 App 的核心功能和开发目标' : '这个外部服务包装成 SaaS 后的用途'" />
+            <Textarea v-model="productForm.description" :placeholder="isGatewayMode ? '例如 面向中文用户的 AI 模型网关' : isFullstackMode ? '这个 App 的核心功能和开发目标' : '这个外部服务包装成 SaaS 后的用途'" />
           </div>
         </div>
         <DialogFooter>
@@ -540,7 +557,7 @@ onMounted(loadAll)
           <Button :disabled="saving" @click="handleCreateProduct">
             <LoaderCircle v-if="saving" class="size-4 animate-spin" />
             <PackagePlus v-else class="size-4" />
-            {{ isFullstackMode ? '创建并准备环境' : '创建 SaaS 产品' }}
+            {{ isGatewayMode ? '创建网关产品' : isFullstackMode ? '创建并准备环境' : '创建 SaaS 产品' }}
           </Button>
         </DialogFooter>
       </DialogContent>

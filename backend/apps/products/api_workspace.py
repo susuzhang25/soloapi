@@ -16,8 +16,8 @@ from gateway.services.deployment_integrations import upsert_managed_domain_cname
 from ninja import Body, Router
 from ninja.errors import HttpError
 
-from apps.billing.api_common import credit_package_to_dict, recharge_order_to_dict, validate_credit_package_payload
-from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.api_common import credit_package_to_dict, plan_to_dict, recharge_order_to_dict, validate_credit_package_payload
+from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan
 from apps.billing.paddle import PaddleBillingService
 from apps.billing.schemas import CreditPackageIn
 from apps.payment.models import PaymentSettings
@@ -674,6 +674,27 @@ def _package_to_product_dict(package: CreditPackage, workspace_product: Workspac
     return data
 
 
+def _plan_to_product_dict(plan: Plan, workspace_product: WorkspaceProduct) -> dict:
+    data = plan_to_dict(plan)
+    config = product_billing_config(workspace_product)
+    code = plan.plan_code or plan.slug
+    data["source"] = "platform" if not plan.workspace_product_id else "product"
+    data["inherited"] = not bool(plan.workspace_product_id)
+    if not plan.workspace_product_id:
+        data["product_enabled"] = (
+            config["inherit_platform_plans"]
+            and code not in config["disabled_platform_plan_codes"]
+            and plan.slug not in config["disabled_platform_plan_codes"]
+        )
+        if config["enabled_platform_plan_codes"]:
+            data["product_enabled"] = data["product_enabled"] and (
+                code in config["enabled_platform_plan_codes"] or plan.slug in config["enabled_platform_plan_codes"]
+            )
+    else:
+        data["product_enabled"] = plan.is_active
+    return data
+
+
 def _product_user_to_dict(product_user: ProductUser, balance_map: dict[str, Decimal]) -> dict:
     account = product_user.account
     balance = balance_map.get(str(product_user.id), Decimal("0"))
@@ -825,19 +846,31 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
     if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
 
+    product_mode = payload.source or "custom"
+    is_gateway_product = product_mode == "gateway"
+    gateway_template = None
+    product_type = "router" if is_gateway_product else payload.type
+    if ProductDefinition.objects.filter(publisher_workspace=workspace, slug=payload.slug).exists():
+        raise HttpError(400, "Product slug already exists in this workspace")
+    if is_gateway_product:
+        gateway_template = ProductInstallationService.ensure_tokenrouter_definition(owner_account=request.api_user)
     try:
-        capabilities = validate_capabilities(payload.type, payload.enabled_capabilities)
+        capabilities = validate_capabilities(
+            product_type,
+            gateway_template.default_capabilities if gateway_template is not None else payload.enabled_capabilities,
+        )
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
-    if payload.database_service_id or payload.database_option:
+    if not is_gateway_product and (payload.database_service_id or payload.database_option):
         capabilities["database"] = True
-    product_mode = payload.source or "custom"
     fullstack_platform = (payload.fullstack_platform or "").strip()
+    if is_gateway_product:
+        product_mode = "gateway_product"
     if product_mode in {"cloudflare_fullstack", "server_fullstack"}:
         fullstack_platform = "cloudflare" if product_mode == "cloudflare_fullstack" else "server"
         product_mode = "fullstack_app"
     if product_mode == "custom":
-        product_mode = "fullstack_app" if payload.type == "app" else "external_service"
+        product_mode = "fullstack_app" if product_type == "app" else "external_service"
     if product_mode == "fullstack_app":
         fullstack_platform = "cloudflare" if fullstack_platform == "cloudflare" else "server"
     requires_database = bool(capabilities.get("database"))
@@ -878,6 +911,11 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             "product_mode": product_mode,
             "external_service": payload.external_service or {},
         }
+        if gateway_template is not None:
+            settings["gateway_template"] = {
+                "slug": TOKENROUTER_SLUG,
+                "definition_id": str(gateway_template.id),
+            }
         if product_mode == "fullstack_app":
             repository_url = _fullstack_repository_url(workspace, payload.slug, payload.github_repository_url)
             settings["github"] = {
@@ -901,11 +939,16 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             slug=payload.slug,
             name=payload.name,
             description=payload.description,
-            type=payload.type,
+            type=product_type,
             status="active",
             visibility="workspace",
             installable=False,
             default_capabilities=capabilities,
+            capability_schema=gateway_template.capability_schema if gateway_template is not None else {},
+            default_settings=gateway_template.default_settings if gateway_template is not None else {},
+            config_schema=gateway_template.config_schema if gateway_template is not None else {},
+            provider_mode=gateway_template.provider_mode if gateway_template is not None else "platform_managed",
+            billing_mode=gateway_template.billing_mode if gateway_template is not None else "product_user_wallet",
         )
         workspace_product = WorkspaceProduct.objects.create(
             workspace=workspace,
@@ -913,7 +956,7 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             installed_by_account=request.api_user,
             install_source="workspace_admin",
             instance_name=payload.name,
-            status="draft",
+            status="active" if is_gateway_product else "draft",
             enabled_capabilities=capabilities,
             capability_settings={},
             settings=settings,
@@ -1623,8 +1666,17 @@ def list_workspace_product_packages(request, workspace_id: str, workspace_produc
             "created_at",
         )
         platform_packages = list(platform_queryset)
+    platform_plans = list(
+        Plan.objects.filter(is_active=True, workspace_product__isnull=True).order_by(
+            "sort_order",
+            "name",
+            "billing_interval",
+            "created_at",
+        )
+    )
     return {
         "config": config,
+        "plans": [_plan_to_product_dict(plan, workspace_product) for plan in platform_plans],
         "packages": [_package_to_product_dict(package, workspace_product) for package in platform_packages + packages],
     }
 
@@ -1640,7 +1692,21 @@ def update_workspace_product_package_settings(
     workspace, workspace_product = _workspace_product_for_resource(workspace_id, workspace_product_id)
     if not _can_manage_product_workspace(request.api_user, workspace):
         raise HttpError(403, "Workspace admin permission required")
+    try:
+        subscription_credit_multiplier = Decimal(str(payload.subscription_credit_multiplier or "1"))
+    except Exception as exc:
+        raise HttpError(400, "Invalid subscription credit multiplier") from exc
+    if subscription_credit_multiplier < 0:
+        raise HttpError(400, "subscription credit multiplier must be non-negative")
     config = {
+        "inherit_platform_plans": payload.inherit_platform_plans,
+        "enabled_platform_plan_codes": sorted(
+            {plan_code.strip() for plan_code in payload.enabled_platform_plan_codes if plan_code.strip()}
+        ),
+        "disabled_platform_plan_codes": sorted(
+            {plan_code.strip() for plan_code in payload.disabled_platform_plan_codes if plan_code.strip()}
+        ),
+        "subscription_credit_multiplier": str(subscription_credit_multiplier),
         "inherit_platform_packages": payload.inherit_platform_packages,
         "enabled_platform_package_ids": sorted(
             {package_id.strip() for package_id in payload.enabled_platform_package_ids if package_id.strip()}

@@ -6,14 +6,16 @@ from uuid import uuid4
 import pytest
 from django.test import Client, override_settings
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder
+from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan
 from apps.payment.models import PaymentSettings
+from apps.products.services import ProductInstallationService, set_product_capability_config
 from apps.users.models import User
 
 
 @pytest.mark.django_db(transaction=True)
 def test_user_can_create_recharge_order_via_api():
     user = User.objects.create_user(username="api-order-user", password="pw1234", balance=Decimal("0"))
+    ProductInstallationService.bootstrap_account(user)
     package = CreditPackage.objects.create(
         name="Daily",
         package_type="mixed",
@@ -53,6 +55,7 @@ def test_user_can_create_recharge_order_via_api():
 @override_settings(PUBLIC_BASE_URL="")
 def test_user_billing_api_lists_packages_orders_payment_methods_and_cancels():
     user = User.objects.create_user(username="billing-user-api", password="pw1234", balance=Decimal("0"))
+    ProductInstallationService.bootstrap_account(user)
     active_package = CreditPackage.objects.create(
         name="Visible",
         package_type="credit",
@@ -138,6 +141,7 @@ def test_user_recharge_order_requires_authentication():
 @pytest.mark.django_db(transaction=True)
 def test_user_recharge_order_rejects_missing_disabled_and_invalid_packages():
     user = User.objects.create_user(username="billing-errors-user", password="pw1234", balance=Decimal("0"))
+    ProductInstallationService.bootstrap_account(user)
     disabled_package = CreditPackage.objects.create(
         name="Disabled",
         package_type="credit",
@@ -170,6 +174,49 @@ def test_user_recharge_order_rejects_missing_disabled_and_invalid_packages():
     assert disabled_response.status_code == 404
     assert invalid_response.status_code in {400, 422}
     assert not CreditRechargeOrder.objects.filter(user=user).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_user_billing_catalog_scales_inherited_subscription_credits_by_product_multiplier():
+    user = User.objects.create_user(username="billing-plan-user", password="pw1234", balance=Decimal("0"))
+    context = ProductInstallationService.bootstrap_account(user)
+    set_product_capability_config(
+        context.workspace_product,
+        "billing",
+        {
+            "inherit_platform_plans": True,
+            "subscription_credit_multiplier": "0.5",
+            "disabled_platform_plan_codes": ["plus"],
+            "inherit_platform_packages": True,
+        },
+    )
+    Plan.objects.create(
+        slug="go-monthly",
+        name="Go",
+        plan_code="go",
+        monthly_credits=Decimal("100"),
+        billing_interval="month",
+        metadata={"price_amount": "3.00", "price_currency": "USD"},
+    )
+    Plan.objects.create(
+        slug="plus-monthly",
+        name="Plus",
+        plan_code="plus",
+        monthly_credits=Decimal("200"),
+        billing_interval="month",
+        metadata={"price_amount": "8.00", "price_currency": "USD"},
+    )
+
+    client = Client()
+    token = _login_token(client, username=user.username, password="pw1234")
+    response = Client(HTTP_AUTHORIZATION=f"Bearer {token}").get("/api/billing/catalog")
+
+    assert response.status_code == 200
+    plans = response.json()["plans"]
+    assert [plan["plan_code"] for plan in plans] == ["go"]
+    assert plans[0]["base_monthly_credits"] == "100.000000"
+    assert plans[0]["monthly_credits"] == "50.000000"
+    assert plans[0]["credit_multiplier"] == "0.5"
 
 
 def _login_token(client: Client, *, username: str, password: str) -> str:

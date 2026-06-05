@@ -94,6 +94,7 @@ import {
   type DomainZone,
   type ProductConsoleSummary,
   type ProductConfigVersion,
+  type ProductBillingPlan,
   type ProductCreditPackagePayload,
   type ProductCurrentConfig,
   type ProductDomain,
@@ -309,6 +310,23 @@ function formatMoney(value: unknown) {
 function formatCredits(value: unknown) {
   const num = Number(value || 0)
   return Number.isFinite(num) ? num.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'
+}
+
+function membershipPlansForDisplay(): ProductBillingPlan[] {
+  const rows = productPackages.value?.plans || []
+  const monthly = rows.filter(plan => plan.billing_interval === 'month')
+  return (monthly.length ? monthly : rows).sort((a, b) => a.sort_order - b.sort_order)
+}
+
+function productSubscriptionMultiplier(): number {
+  const value = Number(productPackages.value?.config.subscription_credit_multiplier || 1)
+  return Number.isFinite(value) && value >= 0 ? value : 1
+}
+
+function effectivePlanCredits(plan: ProductBillingPlan): string {
+  const base = Number(plan.base_monthly_credits || plan.monthly_credits || 0)
+  const effective = base * productSubscriptionMultiplier()
+  return formatCredits(effective)
 }
 
 function formatTime(value: number | null | undefined) {
@@ -900,6 +918,34 @@ async function savePackageInheritance(value: boolean) {
   })
 }
 
+async function savePlanInheritance(value: boolean) {
+  if (!product.value || !productPackages.value) return
+  productPackages.value = await updateProductPackageSettings(connection.value, workspaceId.value, product.value.id, {
+    ...productPackages.value.config,
+    inherit_platform_plans: value,
+  })
+}
+
+async function saveSubscriptionMultiplier(value: string) {
+  if (!product.value || !productPackages.value) return
+  productPackages.value = await updateProductPackageSettings(connection.value, workspaceId.value, product.value.id, {
+    ...productPackages.value.config,
+    subscription_credit_multiplier: value || '1',
+  })
+}
+
+async function togglePlatformPlan(planCode: string, enabled: boolean) {
+  if (!product.value || !productPackages.value) return
+  const config = { ...productPackages.value.config }
+  const disabled = new Set(config.disabled_platform_plan_codes)
+  if (enabled) disabled.delete(planCode)
+  else disabled.add(planCode)
+  productPackages.value = await updateProductPackageSettings(connection.value, workspaceId.value, product.value.id, {
+    ...config,
+    disabled_platform_plan_codes: Array.from(disabled),
+  })
+}
+
 function openPackageDialog() {
   const defaultProvider = productPackagePaymentProviders()[0]?.key || 'wx'
   packageForm.value = {
@@ -1367,6 +1413,67 @@ onMounted(loadAll)
     </section>
 
     <section v-if="activeTab === 'commerce' && product?.enabled_capabilities?.billing" class="space-y-5">
+      <Card>
+        <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle class="flex items-center gap-2 text-base"><PackagePlus class="size-4" />会员订阅基准套餐</CardTitle>
+            <p class="mt-1 text-sm text-slate-500">价格继承平台会员套餐，积分按当前产品倍率发放。倍率修改只影响新购买用户。</p>
+          </div>
+          <label class="flex items-center gap-2 text-sm text-slate-600">
+            <input :checked="productPackages?.config.inherit_platform_plans" type="checkbox" class="size-4" @change="savePlanInheritance(($event.target as HTMLInputElement).checked)" />
+            继承平台会员
+          </label>
+        </CardHeader>
+        <CardContent class="space-y-4">
+          <div class="grid gap-2 sm:max-w-xs">
+            <Label for="subscription-credit-multiplier">会员积分倍率</Label>
+            <Input
+              id="subscription-credit-multiplier"
+              :model-value="productPackages?.config.subscription_credit_multiplier || '1'"
+              type="number"
+              min="0"
+              step="0.0001"
+              placeholder="1"
+              @change="saveSubscriptionMultiplier(($event.target as HTMLInputElement).value)"
+            />
+            <p class="text-xs text-slate-500">例如 0.5 表示发放基准积分的一半，2 表示发放两倍积分。</p>
+          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>档位</TableHead>
+                <TableHead>基准积分/月</TableHead>
+                <TableHead>产品积分/月</TableHead>
+                <TableHead>价格</TableHead>
+                <TableHead class="text-right">产品启用</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="plan in membershipPlansForDisplay()" :key="plan.id">
+                <TableCell>
+                  <div class="font-medium text-slate-900">{{ plan.tier_name || plan.name }}</div>
+                  <div class="text-xs text-slate-500">{{ plan.plan_code || plan.slug }}</div>
+                </TableCell>
+                <TableCell>{{ formatCredits(plan.base_monthly_credits || plan.monthly_credits) }}</TableCell>
+                <TableCell>{{ effectivePlanCredits(plan) }}</TableCell>
+                <TableCell>{{ plan.price_amount }} {{ plan.price_currency }} / 月</TableCell>
+                <TableCell class="text-right">
+                  <input
+                    :checked="plan.product_enabled"
+                    type="checkbox"
+                    class="size-4"
+                    @change="togglePlatformPlan(plan.plan_code || plan.slug, ($event.target as HTMLInputElement).checked)"
+                  />
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!membershipPlansForDisplay().length">
+                <TableCell colspan="5" class="h-20 text-center text-slate-500">暂无平台会员套餐</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle class="flex items-center gap-2 text-base"><PackagePlus class="size-4" />套餐管理</CardTitle>

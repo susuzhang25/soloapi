@@ -50,7 +50,7 @@ def credit_package_to_dict(package: CreditPackage) -> dict:
     }
 
 
-def plan_to_dict(plan: Plan) -> dict:
+def plan_to_dict(plan: Plan, *, monthly_credits=None, credit_multiplier: str = "1") -> dict:
     paddle_mapping = getattr(plan, "active_paddle_mapping", None)
     if isinstance(paddle_mapping, list):
         paddle_mapping = paddle_mapping[0] if paddle_mapping else None
@@ -68,6 +68,7 @@ def plan_to_dict(plan: Plan) -> dict:
         synced_amount = mapping_metadata.get("synced_amount")
         if synced_amount is not None:
             price_amount = str((Decimal(str(synced_amount or "0")) / Decimal("100")).quantize(Decimal("0.01")))
+    effective_monthly_credits = plan.monthly_credits if monthly_credits is None else monthly_credits
     return {
         "id": str(plan.id),
         "workspace_product_id": str(plan.workspace_product_id) if plan.workspace_product_id else None,
@@ -84,7 +85,9 @@ def plan_to_dict(plan: Plan) -> dict:
             tier.activity_discount_percent if tier else metadata.get("activity_discount_percent") or "0"
         ),
         "auto_generated": bool(metadata.get("auto_generated_yearly", False)),
-        "monthly_credits": str(plan.monthly_credits),
+        "monthly_credits": str(effective_monthly_credits),
+        "base_monthly_credits": str(plan.monthly_credits),
+        "credit_multiplier": str(credit_multiplier),
         "billing_interval": plan.billing_interval,
         "price_amount": price_amount or "0.00",
         "price_currency": price_currency or "USD",

@@ -114,6 +114,7 @@ class PackageGrantService:
         workspace_product: WorkspaceProduct | None,
         price_amount,
         price_currency: str,
+        credit_amount=None,
         metadata: dict | None = None,
         payment_provider: str = "paddle",
     ) -> CreditRechargeOrder:
@@ -158,7 +159,7 @@ class PackageGrantService:
                         status="pending",
                         price_amount=price_amount,
                         price_currency=price_currency.upper(),
-                        credit_amount=plan.monthly_credits,
+                        credit_amount=credit_amount if credit_amount is not None else plan.monthly_credits,
                         request_count=0,
                         model_scope="*",
                         valid_days=None,

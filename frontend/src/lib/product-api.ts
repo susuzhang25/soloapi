@@ -214,12 +214,38 @@ export interface ProductCreditPackage {
   product_enabled: boolean
 }
 
+export interface ProductBillingPlan {
+  id: string
+  workspace_product_id: string | null
+  slug: string
+  name: string
+  description: string
+  plan_code: string
+  tier_name: string
+  monthly_credits: string
+  base_monthly_credits: string
+  credit_multiplier: string
+  billing_interval: string
+  price_amount: string
+  price_currency: string
+  is_active: boolean
+  sort_order: number
+  source: 'platform' | 'product'
+  inherited: boolean
+  product_enabled: boolean
+}
+
 export interface ProductPackagesResponse {
   config: {
+    inherit_platform_plans: boolean
+    enabled_platform_plan_codes: string[]
+    disabled_platform_plan_codes: string[]
+    subscription_credit_multiplier: string
     inherit_platform_packages: boolean
     enabled_platform_package_ids: string[]
     disabled_platform_package_ids: string[]
   }
+  plans: ProductBillingPlan[]
   packages: ProductCreditPackage[]
 }
 

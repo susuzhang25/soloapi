@@ -66,6 +66,8 @@ class PlanOut(Schema):
     activity_discount_percent: str = "0"
     auto_generated: bool = False
     monthly_credits: str
+    base_monthly_credits: str = ""
+    credit_multiplier: str = "1"
     billing_interval: str
     price_amount: str
     price_currency: str

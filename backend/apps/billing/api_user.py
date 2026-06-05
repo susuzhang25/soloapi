@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from gateway.api.deps import _require_auth
 from ninja import Router
 from ninja.errors import HttpError
@@ -24,7 +24,9 @@ from apps.payment.services import PaymentService
 from apps.products.services import (
     BootstrapResult,
     ProductInstallationService,
+    effective_plan_monthly_credits,
     product_billing_config,
+    product_subscription_credit_multiplier,
     product_payment_config,
     resolve_product_domain_context,
 )
@@ -79,6 +81,25 @@ def _visible_credit_pack_or_404(package_id, product_context) -> CreditPackage:
         if enabled_ids and str(package.pk) not in enabled_ids:
             raise HttpError(404, "Package not found")
     return package
+
+
+def _visible_subscription_plan_or_404(plan_id, product_context) -> Plan:
+    config = product_billing_config(product_context.workspace_product)
+    plan = Plan.objects.filter(pk=plan_id, is_active=True).first()
+    if not plan:
+        raise HttpError(404, "Plan not found")
+    if plan.workspace_product_id and plan.workspace_product_id != product_context.workspace_product.pk:
+        raise HttpError(404, "Plan not found")
+    if not plan.workspace_product_id:
+        if not config["inherit_platform_plans"]:
+            raise HttpError(404, "Plan not found")
+        plan_key = plan.plan_code or plan.slug
+        if plan_key in config["disabled_platform_plan_codes"] or plan.slug in config["disabled_platform_plan_codes"]:
+            raise HttpError(404, "Plan not found")
+        enabled_codes = config["enabled_platform_plan_codes"]
+        if enabled_codes and plan_key not in enabled_codes and plan.slug not in enabled_codes:
+            raise HttpError(404, "Plan not found")
+    return plan
 
 
 def _ensure_subscription_mapping(plan: Plan, workspace_product) -> PaymentPriceMapping:
@@ -140,12 +161,19 @@ def get_billing_catalog(request):
     product_context = _billing_product_context(request)
     plan_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="subscription")
     pack_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="credit_pack")
-    plans = (
-        Plan.objects.filter(is_active=True)
-        .filter(workspace_product__isnull=True)
-        .order_by("sort_order", "created_at")
-        .prefetch_related(Prefetch("price_mappings", queryset=plan_mappings, to_attr="active_paddle_mapping"))
-    )
+    billing_config = product_billing_config(product_context.workspace_product)
+    plans = Plan.objects.none()
+    if billing_config["inherit_platform_plans"]:
+        plans = Plan.objects.filter(is_active=True).filter(workspace_product__isnull=True)
+        disabled_codes = billing_config["disabled_platform_plan_codes"]
+        if disabled_codes:
+            plans = plans.exclude(Q(plan_code__in=disabled_codes) | Q(slug__in=disabled_codes))
+        enabled_codes = billing_config["enabled_platform_plan_codes"]
+        if enabled_codes:
+            plans = plans.filter(Q(plan_code__in=enabled_codes) | Q(slug__in=enabled_codes))
+        plans = plans.order_by("sort_order", "created_at").prefetch_related(
+            Prefetch("price_mappings", queryset=plan_mappings, to_attr="active_paddle_mapping")
+        )
     product_plans = (
         Plan.objects.filter(is_active=True, workspace_product=product_context.workspace_product)
         .order_by("sort_order", "created_at")
@@ -157,7 +185,6 @@ def get_billing_catalog(request):
         .prefetch_related(Prefetch("price_mappings", queryset=pack_mappings, to_attr="active_paddle_mapping"))
     )
     platform_packages = CreditPackage.objects.none()
-    billing_config = product_billing_config(product_context.workspace_product)
     if billing_config["inherit_platform_packages"]:
         platform_packages = CreditPackage.objects.filter(is_active=True, workspace_product__isnull=True)
         disabled_ids = billing_config["disabled_platform_package_ids"]
@@ -170,7 +197,18 @@ def get_billing_catalog(request):
             Prefetch("price_mappings", queryset=pack_mappings, to_attr="active_paddle_mapping")
         )
     return {
-        "plans": [plan_to_dict(plan) for plan in list(plans) + list(product_plans)],
+        "plans": [
+            plan_to_dict(
+                plan,
+                monthly_credits=effective_plan_monthly_credits(plan, product_context.workspace_product),
+                credit_multiplier=(
+                    product_subscription_credit_multiplier(product_context.workspace_product)
+                    if not plan.workspace_product_id
+                    else "1"
+                ),
+            )
+            for plan in list(plans) + list(product_plans)
+        ],
         "credit_packs": [credit_package_to_dict(package) for package in list(packages) + list(platform_packages)],
     }
 
@@ -228,9 +266,10 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
             item_type=payload.item_type,
         ).first()
     elif payload.item_type == "subscription" and payload.item_id:
+        plan = _visible_subscription_plan_or_404(payload.item_id, product_context)
         mapping = PaymentPriceMapping.objects.filter(
             provider="paddle",
-            plan_id=payload.item_id,
+            plan=plan,
             workspace_product=product_context.workspace_product,
             is_active=True,
             item_type="subscription",
@@ -239,9 +278,6 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
             if mapping:
                 mapping = PaddleBillingService.ensure_subscription_price_mapping(mapping=mapping)
             else:
-                plan = Plan.objects.filter(pk=payload.item_id, is_active=True).first()
-                if not plan:
-                    raise HttpError(404, "Paddle price mapping not found")
                 mapping = _ensure_subscription_mapping(plan, product_context.workspace_product)
         except ValueError as exc:
             raise HttpError(400, str(exc)) from exc
@@ -260,6 +296,8 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
             raise HttpError(400, str(exc)) from exc
     if not mapping:
         raise HttpError(404, "Paddle price mapping not found")
+    if mapping.item_type == "subscription" and mapping.plan_id:
+        _visible_subscription_plan_or_404(mapping.plan_id, product_context)
     try:
         result = PaddleBillingService.checkout_payload(
             account=request.api_user,

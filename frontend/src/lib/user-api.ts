@@ -150,6 +150,8 @@ export interface BillingPlan {
   activity_discount_percent: string
   auto_generated: boolean
   monthly_credits: string
+  base_monthly_credits: string
+  credit_multiplier: string
   billing_interval: string
   price_amount: string
   price_currency: string

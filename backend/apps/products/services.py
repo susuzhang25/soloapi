@@ -165,7 +165,21 @@ def product_payment_config(workspace_product: WorkspaceProduct) -> dict:
 
 def product_billing_config(workspace_product: WorkspaceProduct) -> dict:
     config = product_capability_config(workspace_product, "billing")
+    try:
+        subscription_credit_multiplier = Decimal(str(config.get("subscription_credit_multiplier") or "1"))
+    except Exception:
+        subscription_credit_multiplier = Decimal("1")
+    if subscription_credit_multiplier < 0:
+        subscription_credit_multiplier = Decimal("0")
     return {
+        "inherit_platform_plans": bool(config.get("inherit_platform_plans", True)),
+        "enabled_platform_plan_codes": sorted(
+            {str(item).strip() for item in config.get("enabled_platform_plan_codes", []) if str(item).strip()}
+        ),
+        "disabled_platform_plan_codes": sorted(
+            {str(item).strip() for item in config.get("disabled_platform_plan_codes", []) if str(item).strip()}
+        ),
+        "subscription_credit_multiplier": str(subscription_credit_multiplier),
         "inherit_platform_packages": bool(config.get("inherit_platform_packages", True)),
         "enabled_platform_package_ids": sorted(
             {str(item).strip() for item in config.get("enabled_platform_package_ids", []) if str(item).strip()}
@@ -174,6 +188,18 @@ def product_billing_config(workspace_product: WorkspaceProduct) -> dict:
             {str(item).strip() for item in config.get("disabled_platform_package_ids", []) if str(item).strip()}
         ),
     }
+
+
+def product_subscription_credit_multiplier(workspace_product: WorkspaceProduct) -> Decimal:
+    return Decimal(str(product_billing_config(workspace_product)["subscription_credit_multiplier"]))
+
+
+def effective_plan_monthly_credits(plan, workspace_product: WorkspaceProduct) -> Decimal:
+    amount = Decimal(str(plan.monthly_credits or "0"))
+    if plan.workspace_product_id:
+        return amount
+    multiplier = product_subscription_credit_multiplier(workspace_product)
+    return (amount * multiplier).quantize(Decimal("0.000001"))
 
 
 def product_login_config(workspace_product: WorkspaceProduct) -> dict:

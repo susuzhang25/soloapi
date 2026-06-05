@@ -25,7 +25,11 @@ from apps.billing.models import (
 from apps.billing.services import PackageGrantService, SubscriptionPurchaseService
 from apps.payment.models import PaymentSettings
 from apps.products.models import WorkspaceProduct
-from apps.products.services import ProductInstallationService
+from apps.products.services import (
+    ProductInstallationService,
+    effective_plan_monthly_credits,
+    product_subscription_credit_multiplier,
+)
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
 from apps.workspaces.models import Workspace
@@ -647,17 +651,28 @@ class PaddleBillingService:
                     currency=currency,
                     metadata=purchase,
                 )
+            effective_monthly_credits = effective_plan_monthly_credits(mapping.plan, workspace_product)
+            credit_multiplier = (
+                product_subscription_credit_multiplier(workspace_product)
+                if not mapping.plan.workspace_product_id
+                else Decimal("1")
+            )
             return PackageGrantService.create_subscription_order(
                 user=account,
                 plan=checkout_mapping.plan,
                 workspace_product=workspace_product,
                 price_amount=payable_amount,
                 price_currency=currency,
+                credit_amount=effective_monthly_credits,
                 payment_provider="paddle",
                 metadata={
                     **metadata,
                     **purchase,
                     "plan_id": str(checkout_mapping.plan_id),
+                    "base_plan_id": str(mapping.plan_id),
+                    "base_monthly_credits": str(mapping.plan.monthly_credits),
+                    "subscription_credit_multiplier": str(credit_multiplier),
+                    "effective_monthly_credits": str(effective_monthly_credits),
                     "workspace_product_id": str(workspace_product.pk),
                     "paddle_price_id": checkout_mapping.price_id,
                     "paddle_price_mapping_id": str(checkout_mapping.pk),
@@ -1029,10 +1044,10 @@ class PaddleBillingService:
 
     @classmethod
     def _grant_subscription_period_credits(cls, event: PaymentEvent, subscription: Subscription) -> None:
-        amount = Decimal(subscription.plan.monthly_credits)
+        metadata = dict(subscription.metadata or {})
+        amount = Decimal(str(metadata.get("effective_monthly_credits") or subscription.plan.monthly_credits))
         if amount <= 0:
             return
-        metadata = dict(subscription.metadata or {})
         custom = metadata.get("custom_data") if isinstance(metadata.get("custom_data"), dict) else {}
         account_id = str(metadata.get("soloapi_account_id") or custom.get("soloapi_account_id") or "")
         account = User.objects.filter(pk=account_id).first() if account_id else None

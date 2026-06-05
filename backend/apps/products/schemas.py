@@ -155,6 +155,10 @@ class ProductPaymentPatchIn(Schema):
 
 
 class ProductBillingPatchIn(Schema):
+    inherit_platform_plans: bool = True
+    enabled_platform_plan_codes: list[str] = []
+    disabled_platform_plan_codes: list[str] = []
+    subscription_credit_multiplier: str = "1"
     inherit_platform_packages: bool = True
     enabled_platform_package_ids: list[str] = []
     disabled_platform_package_ids: list[str] = []

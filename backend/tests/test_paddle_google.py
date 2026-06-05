@@ -19,7 +19,7 @@ from apps.payment.schemas import LoginSettingsIn
 from apps.payment.providers.stripe import CHECKOUT_SESSIONS_URL, StripeProvider
 from apps.payment.services import PaymentService
 from apps.products.models import ProductDomain, ProductUser, WorkspaceProduct
-from apps.products.services import ProductInstallationService
+from apps.products.services import ProductInstallationService, set_product_capability_config
 from apps.users.models import User
 from apps.workspaces.models import Workspace
 
@@ -692,6 +692,85 @@ def test_paddle_subscription_renewal_extends_existing_period_and_grants_once():
     assert subscription.plan == plan
     assert subscription.current_period_ends_at.date() == (old_ends_at + timezone.timedelta(days=30)).date()
     assert user.balance == Decimal("2000.000000")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_paddle_subscription_order_locks_product_credit_multiplier_for_renewal():
+    settings = PaymentSettings.load()
+    settings.paddle_enabled = True
+    settings.paddle_client_token = "test_client_token"
+    settings.paddle_sandbox = True
+    settings.save()
+
+    user = User.objects.create_user(username="paddle-sub-multiplier", email="paddle-sub-multiplier@example.com", balance=Decimal("0"))
+    context = ProductInstallationService.bootstrap_account(user)
+    set_product_capability_config(
+        context.workspace_product,
+        "billing",
+        {
+            "inherit_platform_plans": True,
+            "subscription_credit_multiplier": "0.5",
+            "inherit_platform_packages": True,
+        },
+    )
+    MembershipTier.objects.create(code="plus-multiplier", name="Plus", sort_order=20)
+    plan = Plan.objects.create(
+        slug="plus-multiplier-monthly",
+        name="Plus",
+        plan_code="plus-multiplier",
+        monthly_credits=Decimal("2000"),
+        billing_interval="month",
+        metadata={"price_amount": "8.00", "price_currency": "USD"},
+    )
+    mapping = PaymentPriceMapping.objects.create(
+        provider="paddle",
+        price_id="pri_sub_multiplier",
+        item_type="subscription",
+        workspace_product=context.workspace_product,
+        plan=plan,
+        metadata={"synced_amount": "800", "synced_currency": "USD"},
+    )
+    starts_at = timezone.now() - timezone.timedelta(days=20)
+    old_ends_at = timezone.now() + timezone.timedelta(days=10)
+    subscription = Subscription.objects.create(
+        provider="paddle",
+        provider_subscription_id="sub_multiplier_existing",
+        workspace=context.workspace,
+        workspace_product=context.workspace_product,
+        plan=plan,
+        status="active",
+        current_period_starts_at=starts_at,
+        current_period_ends_at=old_ends_at,
+        metadata={
+            "soloapi_account_id": str(user.pk),
+            "effective_monthly_credits": "1000.000000",
+            "subscription_credit_multiplier": "0.5",
+        },
+    )
+
+    checkout = PaddleBillingService.checkout_payload(account=user, mapping=mapping, workspace_product=context.workspace_product)
+    order = CreditRechargeOrder.objects.get(pk=checkout.custom_data["soloapi_order_id"])
+    assert order.credit_amount == Decimal("1000.000000")
+    assert order.metadata["effective_monthly_credits"] == "1000.000000"
+    assert order.metadata["subscription_credit_multiplier"] == "0.5"
+
+    PaddleBillingService.process_webhook(
+        payload={
+            "event_id": "evt_sub_multiplier",
+            "event_type": "transaction.completed",
+            "data": {
+                "id": "txn_sub_multiplier",
+                "status": "completed",
+                "custom_data": checkout.custom_data,
+                "items": [{"price_id": checkout.price_id}],
+            },
+        }
+    )
+
+    user.refresh_from_db()
+    subscription.refresh_from_db()
+    assert subscription.metadata["effective_monthly_credits"] == "1000.000000"
+    assert user.balance == Decimal("1000.000000")
 
 
 @pytest.mark.django_db(transaction=True)

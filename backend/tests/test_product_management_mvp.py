@@ -180,6 +180,43 @@ def test_product_create_generates_draft_product_and_real_product_database(monkey
 
 
 @pytest.mark.django_db(transaction=True)
+def test_gateway_product_create_uses_tokenrouter_template_without_runtime_data():
+    from apps.products.api_workspace import create_workspace_product
+
+    user, workspace = _workspace_with_member("gateway-product-create")
+    response = create_workspace_product.__wrapped__(
+        SimpleNamespace(api_user=user),
+        str(workspace.pk),
+        ProductCreateIn(
+            name="网关中文站",
+            slug="gateway-cn",
+            type="router",
+            description="Chinese gateway",
+            source="gateway",
+        ),
+    )
+
+    workspace_product = WorkspaceProduct.objects.get(pk=response["id"])
+    definition = workspace_product.product_definition
+
+    assert workspace_product.status == "active"
+    assert workspace_product.install_source == "workspace_admin"
+    assert workspace_product.settings["product_mode"] == "gateway_product"
+    assert workspace_product.settings["gateway_template"]["slug"] == "tokenrouter"
+    assert definition.slug == "gateway-cn"
+    assert definition.name == "网关中文站"
+    assert definition.type == "router"
+    assert definition.is_official is False
+    assert definition.installable is False
+    assert definition.default_capabilities["ai_gateway"] is True
+    assert definition.default_capabilities["api_management"] is True
+    assert definition.default_capabilities["payment"] is True
+    assert workspace_product.enabled_capabilities == definition.default_capabilities
+    assert not ProductUser.objects.filter(workspace_product=workspace_product).exists()
+    assert response["builtin"] is False
+
+
+@pytest.mark.django_db(transaction=True)
 def test_cloudflare_fullstack_product_create_provisions_d1_r2_without_ssh_upload(monkeypatch):
     from apps.products.api_workspace import create_workspace_product
 
