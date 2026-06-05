@@ -126,6 +126,41 @@ def test_user_billing_api_lists_packages_orders_payment_methods_and_cancels():
 
 
 @pytest.mark.django_db(transaction=True)
+def test_user_billing_api_is_blocked_when_product_payment_capability_disabled():
+    user = User.objects.create_user(username="billing-disabled-user", password="pw1234", balance=Decimal("0"))
+    context = ProductInstallationService.bootstrap_account(user)
+    capabilities = dict(context.workspace_product.enabled_capabilities or {})
+    capabilities["payment"] = False
+    context.workspace_product.enabled_capabilities = capabilities
+    context.workspace_product.save(update_fields=["enabled_capabilities", "updated_at"])
+    CreditPackage.objects.create(
+        name="Hidden Package",
+        package_type="credit",
+        price_amount=Decimal("3.00"),
+        price_currency="CNY",
+        credit_amount=Decimal("30"),
+        is_active=True,
+    )
+
+    client = Client()
+    token = _login_token(client, username=user.username, password="pw1234")
+    authed = Client(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    me_response = authed.get("/api/user/me")
+    catalog_response = authed.get("/api/billing/catalog")
+    packages_response = authed.get("/api/user/credit-packages")
+    orders_response = authed.get("/api/user/recharge-orders")
+    methods_response = authed.get("/api/user/payment/methods")
+
+    assert me_response.status_code == 200
+    assert me_response.json()["commerce_enabled"] is False
+    assert catalog_response.status_code == 403
+    assert packages_response.status_code == 403
+    assert orders_response.status_code == 403
+    assert methods_response.status_code == 403
+
+
+@pytest.mark.django_db(transaction=True)
 def test_user_recharge_order_requires_authentication():
     client = Client()
 

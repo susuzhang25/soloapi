@@ -25,6 +25,7 @@ from apps.products.services import (
     BootstrapResult,
     ProductInstallationService,
     effective_plan_monthly_credits,
+    product_commerce_enabled,
     product_billing_config,
     product_subscription_credit_multiplier,
     product_payment_config,
@@ -63,6 +64,13 @@ def _billing_product_context(request) -> BootstrapResult:
     if context is None:
         raise HttpError(403, "No product access assigned")
     return context
+
+
+def _commerce_product_context(request) -> BootstrapResult:
+    product_context = _billing_product_context(request)
+    if not product_commerce_enabled(product_context.workspace_product):
+        raise HttpError(403, "Package payment is not enabled for this product")
+    return product_context
 
 
 def _visible_credit_pack_or_404(package_id, product_context) -> CreditPackage:
@@ -130,7 +138,7 @@ def _ensure_subscription_mapping(plan: Plan, workspace_product) -> PaymentPriceM
 @router.get("/user/credit-packages", response=list[CreditPackageOut])
 @_require_auth
 def list_user_credit_packages(request):
-    product_context = _billing_product_context(request)
+    product_context = _commerce_product_context(request)
     config = product_billing_config(product_context.workspace_product)
     packages = CreditPackage.objects.filter(
         is_active=True,
@@ -158,7 +166,7 @@ def list_user_credit_packages(request):
 @router.get("/billing/catalog")
 @_require_auth
 def get_billing_catalog(request):
-    product_context = _billing_product_context(request)
+    product_context = _commerce_product_context(request)
     plan_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="subscription")
     pack_mappings = PaymentPriceMapping.objects.filter(provider="paddle", is_active=True, item_type="credit_pack")
     billing_config = product_billing_config(product_context.workspace_product)
@@ -216,7 +224,7 @@ def get_billing_catalog(request):
 @router.post("/billing/checkout", response=PaddleCheckoutOut)
 @_require_auth
 def create_billing_checkout(request, payload: PaddleCheckoutIn):
-    product_context = _billing_product_context(request)
+    product_context = _commerce_product_context(request)
     mapping = None
     order = None
     if payload.order_id:
@@ -319,6 +327,7 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
 @router.get("/user/recharge-orders", response=list[RechargeOrderOut])
 @_require_auth
 def list_my_recharge_orders(request, limit: int = 50):
+    _commerce_product_context(request)
     limit = min(limit, 200)
     PackageGrantService.expire_pending_orders(user_id=str(request.api_user.pk))
     orders = list(
@@ -340,7 +349,7 @@ def list_my_recharge_orders(request, limit: int = 50):
 @router.post("/user/recharge-orders", response=RechargeOrderOut)
 @_require_auth
 def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
-    product_context = _billing_product_context(request)
+    product_context = _commerce_product_context(request)
     package = _visible_credit_pack_or_404(payload.package_id, product_context)
     try:
         order = PackageGrantService.create_order(
@@ -356,12 +365,15 @@ def create_my_recharge_order(request, payload: RechargeOrderCreateIn):
 @router.post("/user/recharge-orders/{order_id}/pay")
 @_require_auth
 def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
+    _commerce_product_context(request)
     try:
         order = CreditRechargeOrder.objects.get(pk=order_id, user=request.api_user)
     except CreditRechargeOrder.DoesNotExist:
         raise HttpError(404, "Order not found")
     if order.status != "pending":
         raise HttpError(400, "Order is not pending")
+    if order.workspace_product and not product_commerce_enabled(order.workspace_product):
+        raise HttpError(403, "Package payment is not enabled for this product")
     if order.payment_provider and payload.payway != order.payment_provider:
         raise HttpError(400, "Order payment method does not match package payment provider")
     if order.workspace_product:
@@ -404,13 +416,14 @@ def pay_my_recharge_order(request, order_id: str, payload: PayOrderIn):
 @router.get("/user/payment/methods")
 @_require_auth
 def list_payment_methods(request):
-    product_context = _billing_product_context(request)
+    product_context = _commerce_product_context(request)
     return {"methods": _available_user_payment_methods(product_context.workspace_product)}
 
 
 @router.post("/user/recharge-orders/{order_id}/cancel", response=RechargeOrderOut)
 @_require_auth
 def cancel_my_recharge_order(request, order_id: str):
+    _commerce_product_context(request)
     try:
         order = PackageGrantService.cancel_order(order_id=order_id, user=request.api_user)
     except CreditRechargeOrder.DoesNotExist:
@@ -423,6 +436,7 @@ def cancel_my_recharge_order(request, order_id: str):
 @router.post("/user/recharge-orders/{order_id}/sync", response=RechargeOrderOut)
 @_require_auth
 def sync_my_recharge_order(request, order_id: str):
+    _commerce_product_context(request)
     try:
         order = CreditRechargeOrder.objects.select_related("package", "user").get(pk=order_id, user=request.api_user)
     except CreditRechargeOrder.DoesNotExist:
@@ -439,6 +453,7 @@ def sync_my_recharge_order(request, order_id: str):
 @router.get("/user/recharge-orders/{order_id}/receipt")
 @_require_auth
 def get_my_recharge_order_receipt(request, order_id: str):
+    _commerce_product_context(request)
     try:
         order = CreditRechargeOrder.objects.get(pk=order_id, user=request.api_user)
     except CreditRechargeOrder.DoesNotExist:

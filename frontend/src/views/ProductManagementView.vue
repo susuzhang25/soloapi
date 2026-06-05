@@ -148,7 +148,7 @@ function defaultCapabilities(mode: CreateMode): Record<string, boolean> {
     ai_gateway: true,
     usage_metering: true,
     billing: true,
-    payment: true,
+    payment: mode !== 'gateway',
     api_management: true,
     product_user_management: true,
     agent_task: false,
@@ -363,7 +363,7 @@ onMounted(loadAll)
           </CardTitle>
         </CardHeader>
         <CardContent class="space-y-3 text-sm text-slate-600">
-          <p>创建独立 AI 网关产品，默认带模型调用、API Key、套餐支付、登录域名和请求记录。</p>
+          <p>创建独立 AI 网关产品，默认带模型调用、API Key、登录域名和请求记录，套餐支付可按产品开启。</p>
           <Button size="sm" variant="outline" :disabled="!selectedWorkspaceId">
             <PackagePlus class="size-4" />
             创建
@@ -505,7 +505,7 @@ onMounted(loadAll)
         <DialogHeader>
           <DialogTitle>{{ isGatewayMode ? '新建网关产品' : isFullstackMode ? `创建${fullstackModeLabel}` : '接入外部服务' }}</DialogTitle>
           <DialogDescription>
-            {{ isGatewayMode ? '填写名称和标识后创建独立 AI 网关产品，后续可继续配置模型、套餐、登录和域名。' : isFullstackMode ? '填写产品信息后创建文档和环境配置包。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
+            {{ isGatewayMode ? '填写名称和标识后创建独立 AI 网关产品，后续可继续配置模型、套餐支付、登录和域名。' : isFullstackMode ? '填写产品信息后创建文档和环境配置包。' : '填写外部服务的 URL 和密钥，SoloAPI 自动包装成 SaaS 产品。' }}
           </DialogDescription>
         </DialogHeader>
         <div class="grid gap-4 md:grid-cols-2">

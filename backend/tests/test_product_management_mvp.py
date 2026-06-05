@@ -19,7 +19,7 @@ from apps.databases.services import provisioning
 from apps.databases.services.provisioning import CommandResult
 from apps.payment.models import PaymentSettings
 from apps.products import fullstack
-from apps.products.models import ModelPricing, ProductDeploymentBinding, ProductUser, WorkspaceProduct
+from apps.products.models import ModelPricing, ProductDeploymentBinding, ProductDomain, ProductUser, WorkspaceProduct
 from apps.products.schemas import (
     ProductBillingPatchIn,
     ProductCreateIn,
@@ -210,9 +210,13 @@ def test_gateway_product_create_uses_tokenrouter_template_without_runtime_data()
     assert definition.installable is False
     assert definition.default_capabilities["ai_gateway"] is True
     assert definition.default_capabilities["api_management"] is True
-    assert definition.default_capabilities["payment"] is True
+    assert definition.default_capabilities["payment"] is False
     assert workspace_product.enabled_capabilities == definition.default_capabilities
     assert not ProductUser.objects.filter(workspace_product=workspace_product).exists()
+    domain = ProductDomain.objects.get(workspace_product=workspace_product, domain_type="platform_subdomain")
+    assert domain.domain == f"gateway-cn-{workspace_product.id.hex[:8]}.soloapi.cloud"
+    assert domain.status == "active"
+    assert domain.is_primary is True
     assert response["builtin"] is False
 
 
@@ -546,7 +550,7 @@ def test_builtin_tokenrouter_appears_in_product_list_before_enable():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_product_subdomain_allows_www_on_external_base_domain_but_not_platform_base():
+def test_product_subdomain_allows_www_on_external_base_domain_and_auto_generates_platform_prefix():
     from apps.products.api_workspace import create_workspace_product_domain, enable_tokenrouter_product
 
     user, workspace = _workspace_with_member("product-domain-owner")
@@ -569,7 +573,15 @@ def test_product_subdomain_allows_www_on_external_base_domain_but_not_platform_b
     assert external_domain["domain_type"] == "managed_domain"
     assert external_domain["status"] == "active"
 
-    with pytest.raises(HttpError, match="This subdomain prefix is reserved"):
+    expected_suffix = workspace_product.id.hex[:8]
+    platform_domain = ProductDomain.objects.get(
+        workspace_product=workspace_product,
+        domain_type="platform_subdomain",
+    )
+    assert platform_domain.domain == f"tokenrouter-{expected_suffix}.soloapi.cloud"
+    assert platform_domain.status == "active"
+
+    with pytest.raises(HttpError, match="Platform subdomains are allocated automatically"):
         create_workspace_product_domain.__wrapped__(
             SimpleNamespace(api_user=user),
             str(workspace.pk),

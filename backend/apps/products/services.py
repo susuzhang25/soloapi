@@ -290,6 +290,58 @@ def normalize_subdomain_prefix(value: str, *, enforce_reserved: bool = True) -> 
     return prefix
 
 
+def unique_platform_subdomain(workspace_product: WorkspaceProduct, base_domain: str | None = None) -> str:
+    base = normalize_domain(base_domain or product_base_domain())
+    raw_slug = workspace_product.product_definition.slug or workspace_product.instance_name or "product"
+    slug = normalize_subdomain_prefix(raw_slug, enforce_reserved=False)
+    suffix = workspace_product.id.hex[:8]
+    prefix = normalize_subdomain_prefix(f"{slug[:54]}-{suffix}", enforce_reserved=True)
+    domain_name = normalize_domain(f"{prefix}.{base}")
+    if not ProductDomain.objects.filter(domain=domain_name).exists():
+        return domain_name
+    for _ in range(5):
+        prefix = normalize_subdomain_prefix(f"{slug[:54]}-{secrets.token_hex(4)}", enforce_reserved=True)
+        domain_name = normalize_domain(f"{prefix}.{base}")
+        if not ProductDomain.objects.filter(domain=domain_name).exists():
+            return domain_name
+    raise ValueError("Unable to allocate a unique platform subdomain")
+
+
+def ensure_platform_product_domain(
+    workspace_product: WorkspaceProduct,
+    *,
+    created_by: User | None = None,
+) -> ProductDomain:
+    base = normalize_domain(product_base_domain())
+    existing = (
+        ProductDomain.objects.filter(
+            workspace_product=workspace_product,
+            domain_type="platform_subdomain",
+            domain__endswith=f".{base}",
+        )
+        .order_by("-is_primary", "created_at")
+        .first()
+    )
+    if existing:
+        return existing
+    is_primary = not ProductDomain.objects.filter(workspace_product=workspace_product, is_primary=True).exists()
+    return ProductDomain.objects.create(
+        workspace_product=workspace_product,
+        domain=unique_platform_subdomain(workspace_product, base),
+        domain_type="platform_subdomain",
+        status="active",
+        verification_token=secrets.token_urlsafe(24),
+        is_primary=is_primary,
+        dns_provider="system",
+        created_by=created_by,
+        verified_at=timezone.now(),
+    )
+
+
+def product_commerce_enabled(workspace_product: WorkspaceProduct) -> bool:
+    return bool((workspace_product.enabled_capabilities or {}).get("payment"))
+
+
 def request_host(request) -> str:
     headers = getattr(request, "headers", {}) or {}
     explicit = str(headers.get("X-SoloAPI-Entry-Host") or "").strip()

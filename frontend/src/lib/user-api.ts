@@ -690,6 +690,8 @@ export interface UserProfile {
   status: string
   balance: string
   notes: string | null
+  product_capabilities?: Record<string, boolean>
+  commerce_enabled?: boolean
   created_at: number | null
   last_login_at: number | null
 }

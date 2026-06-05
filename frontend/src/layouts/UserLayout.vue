@@ -27,6 +27,7 @@ const connection = computed(() => ({
 const displayName = computed(() => profile.value?.display_name || profile.value?.username || 'User')
 const avatarText = computed(() => displayName.value.trim().slice(0, 1).toUpperCase() || 'U')
 const membershipLabel = computed(() => membership.value?.tier_name || 'Free')
+const commerceEnabled = computed(() => profile.value?.commerce_enabled !== false)
 
 function formatTime(ts: number | null | undefined): string {
   if (!ts) return t('user.membership.noExpiry')
@@ -72,26 +73,31 @@ interface NavItem {
   dividerBefore?: boolean
 }
 
-const navItems: NavItem[] = [
-  { labelKey: 'user.nav.dashboard', icon: BarChart3, to: '/user/dashboard' },
-  {
-    labelKey: 'user.nav.apiGroup',
-    icon: KeyRound,
-    children: [
-      { labelKey: 'user.nav.keys', icon: KeyRound, to: '/user/keys' },
-      { labelKey: 'user.nav.models', icon: BookOpen, to: '/user/models' },
-    ],
-  },
-  {
-    labelKey: 'user.nav.billingGroup',
-    icon: PackageCheck,
-    children: [
-      { labelKey: 'user.nav.credits', icon: PackageCheck, to: '/user/credits' },
-      { labelKey: 'user.nav.rechargeOrders', icon: ReceiptText, to: '/user/recharge-orders' },
-      { labelKey: 'user.nav.consumption', icon: ScrollText, to: '/user/request-logs' },
-    ],
-  },
-]
+const navItems = computed<NavItem[]>(() => {
+  const items: NavItem[] = [
+    { labelKey: 'user.nav.dashboard', icon: BarChart3, to: '/user/dashboard' },
+    {
+      labelKey: 'user.nav.apiGroup',
+      icon: KeyRound,
+      children: [
+        { labelKey: 'user.nav.keys', icon: KeyRound, to: '/user/keys' },
+        { labelKey: 'user.nav.models', icon: BookOpen, to: '/user/models' },
+        { labelKey: 'user.nav.consumption', icon: ScrollText, to: '/user/request-logs' },
+      ],
+    },
+  ]
+  if (commerceEnabled.value) {
+    items.push({
+      labelKey: 'user.nav.billingGroup',
+      icon: PackageCheck,
+      children: [
+        { labelKey: 'user.nav.credits', icon: PackageCheck, to: '/user/credits' },
+        { labelKey: 'user.nav.rechargeOrders', icon: ReceiptText, to: '/user/recharge-orders' },
+      ],
+    })
+  }
+  return items
+})
 
 function isActivePath(path: string) {
   return route.path === path || route.path.startsWith(`${path}/`)
@@ -170,6 +176,7 @@ onMounted(loadProfileSummary)
       <!-- Bottom -->
       <div class="border-t border-slate-200 px-3 py-3">
         <RouterLink
+          v-if="commerceEnabled"
           to="/user/credits"
           class="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 text-[13px] font-semibold text-white shadow-sm transition-colors hover:bg-slate-800"
           :title="t('layout.recharge')"

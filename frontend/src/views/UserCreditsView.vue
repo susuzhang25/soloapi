@@ -99,6 +99,7 @@ const checkoutState = ref<{
   orderId?: string
   orderNo?: string
 } | null>(null)
+const commerceAvailable = ref(true)
 let checkoutPollTimer: number | null = null
 let paddleScriptPromise: Promise<void> | null = null
 
@@ -539,6 +540,12 @@ async function fetchData() {
   isLoading.value = true
   feedback.value = null
   try {
+    const profile = await getMe(connection.value)
+    commerceAvailable.value = profile.commerce_enabled !== false
+    if (!commerceAvailable.value) {
+      await router.replace('/user/dashboard')
+      return
+    }
     const [catalog, orderRows, membershipState] = await Promise.all([
       getBillingCatalog(connection.value),
       listMyRechargeOrders(connection.value),

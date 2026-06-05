@@ -20,7 +20,13 @@ from ninja.errors import HttpError
 from apps.billing.models import Subscription, UserRequestQuota
 from apps.billing.schemas import RequestQuotaOut
 from apps.products.models import ModelPricing
-from apps.products.services import BootstrapResult, ProductInstallationService, product_enabled_model_ids, resolve_product_domain_context
+from apps.products.services import (
+    BootstrapResult,
+    ProductInstallationService,
+    product_commerce_enabled,
+    product_enabled_model_ids,
+    resolve_product_domain_context,
+)
 
 
 def _user_product_context_or_403(request):
@@ -315,6 +321,14 @@ def user_membership(request):
 @_require_auth
 def get_me(request):
     u = request.api_user
+    product_capabilities = {}
+    commerce_enabled = True
+    try:
+        product_context = _user_product_context_or_403(request)
+        product_capabilities = product_context.workspace_product.enabled_capabilities or {}
+        commerce_enabled = product_commerce_enabled(product_context.workspace_product)
+    except HttpError:
+        commerce_enabled = False
     return {
         "id": str(u.id),
         "username": u.username,
@@ -324,6 +338,8 @@ def get_me(request):
         "status": u.status,
         "balance": str(u.balance),
         "notes": u.notes or None,
+        "product_capabilities": product_capabilities,
+        "commerce_enabled": commerce_enabled,
         "created_at": _ts(u.created_at),
         "last_login_at": _ts(u.last_login_at),
     }

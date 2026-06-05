@@ -17,7 +17,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { Button } from '@/components/ui/button'
-import { getUserDashboard, getUserMembership, listMyRequestQuotas, type UserDashboardStats, type UserMembership, type UserRequestQuota } from '@/lib/user-api'
+import { getMe, getUserDashboard, getUserMembership, listMyRequestQuotas, type UserDashboardStats, type UserMembership, type UserProfile, type UserRequestQuota } from '@/lib/user-api'
 
 const userToken = useStorage('soloapi.user.token', '')
 const { t } = useI18n()
@@ -26,6 +26,7 @@ const router = useRouter()
 const stats = ref<UserDashboardStats | null>(null)
 const quotas = ref<UserRequestQuota[]>([])
 const membership = ref<UserMembership | null>(null)
+const profile = ref<UserProfile | null>(null)
 const isLoading = ref(false)
 
 const connection = computed(() => ({
@@ -36,13 +37,15 @@ const connection = computed(() => ({
 async function fetchDashboard() {
   isLoading.value = true
   try {
-    const [dashboardData, quotaData] = await Promise.all([
+    const [dashboardData, quotaData, profileData] = await Promise.all([
       getUserDashboard(connection.value),
       listMyRequestQuotas(connection.value),
+      getMe(connection.value),
     ])
     membership.value = await getUserMembership(connection.value)
     stats.value = dashboardData
     quotas.value = quotaData
+    profile.value = profileData
   } catch {
     // ignore
   } finally {
@@ -138,6 +141,7 @@ const activeQuotas = computed(() => (
     .sort((a, b) => quotaExpiryValue(a) - quotaExpiryValue(b))
 ))
 const nextQuota = computed(() => activeQuotas.value[0] || null)
+const commerceEnabled = computed(() => profile.value?.commerce_enabled !== false)
 
 onMounted(fetchDashboard)
 </script>
@@ -171,7 +175,7 @@ onMounted(fetchDashboard)
               <div class="mt-3 text-4xl font-semibold tracking-tight text-slate-950">{{ formatCredits(Number(stats.balance)) }}</div>
               <div class="mt-1 text-sm text-slate-500">{{ t('user.dashboard.balance') }}</div>
             </div>
-            <Button size="sm" class="bg-slate-950 text-white hover:bg-slate-800" @click="router.push('/user/credits')">
+            <Button v-if="commerceEnabled" size="sm" class="bg-slate-950 text-white hover:bg-slate-800" @click="router.push('/user/credits')">
               {{ t('user.credits.buyNow') }}
               <ArrowRight class="ml-2 size-4" />
             </Button>
@@ -235,7 +239,7 @@ onMounted(fetchDashboard)
               {{ t('user.membership.expiresAt') }} {{ formatTime(membership?.current_period_ends_at || null) }}
             </div>
           </div>
-          <Button size="sm" variant="outline" @click="router.push('/user/credits')">
+          <Button v-if="commerceEnabled" size="sm" variant="outline" @click="router.push('/user/credits')">
             {{ t('user.membership.manage') }}
             <ArrowRight class="ml-2 size-3.5" />
           </Button>
@@ -268,7 +272,7 @@ onMounted(fetchDashboard)
             </h2>
             <p class="mt-1 max-w-2xl text-xs leading-5 text-slate-500">{{ t('user.dashboard.quotaQueueDescription') }}</p>
           </div>
-          <Button variant="outline" size="sm" @click="router.push('/user/credits')">
+          <Button v-if="commerceEnabled" variant="outline" size="sm" @click="router.push('/user/credits')">
             {{ t('user.dashboard.viewBilling') }}
             <ArrowRight class="ml-2 size-3.5" />
           </Button>
@@ -340,7 +344,7 @@ onMounted(fetchDashboard)
             <span>{{ t('user.nav.models') }}</span>
             <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />
           </button>
-          <button class="group flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900" @click="router.push('/user/credits')">
+          <button v-if="commerceEnabled" class="group flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900" @click="router.push('/user/credits')">
             <Wallet class="size-4" />
             <span>{{ t('user.nav.credits') }}</span>
             <ArrowRight class="ml-auto size-3.5 transition-transform group-hover:translate-x-0.5" />

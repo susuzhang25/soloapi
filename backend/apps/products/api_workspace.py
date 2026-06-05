@@ -71,6 +71,7 @@ from apps.products.schemas import (
 )
 from apps.products.services import (
     TOKENROUTER_SLUG,
+    ensure_platform_product_domain,
     ProductInstallationService,
     normalize_domain,
     normalize_subdomain_prefix,
@@ -271,6 +272,13 @@ def _sync_managed_domain_dns(
             record_name=domain_name,
             target=target_domain,
         )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+
+
+def _ensure_platform_product_domain_or_400(workspace_product: WorkspaceProduct, *, created_by=None) -> ProductDomain:
+    try:
+        return ensure_platform_product_domain(workspace_product, created_by=created_by)
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
 
@@ -861,6 +869,8 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
         )
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
+    if is_gateway_product:
+        capabilities["payment"] = False
     if not is_gateway_product and (payload.database_service_id or payload.database_option):
         capabilities["database"] = True
     fullstack_platform = (payload.fullstack_platform or "").strip()
@@ -961,6 +971,7 @@ def create_workspace_product(request, workspace_id: str, payload: ProductCreateI
             capability_settings={},
             settings=settings,
         )
+        _ensure_platform_product_domain_or_400(workspace_product, created_by=request.api_user)
     result = _workspace_product_to_dict(workspace_product)
     warnings = []
     product_database = None
@@ -1027,6 +1038,7 @@ def enable_tokenrouter_product(request, workspace_id: str):
         product_user.status = "active"
         product_user.save(update_fields=["status", "updated_at"])
     ProductInstallationService.ensure_credit_account(product_user=product_user)
+    _ensure_platform_product_domain_or_400(workspace_product, created_by=request.api_user)
     return _builtin_product_to_dict(workspace, definition)
 
 
@@ -1514,6 +1526,8 @@ def create_workspace_product_domain(
         domain_type = "platform_subdomain"
     if domain_type not in {"platform_subdomain", "managed_domain", "custom"}:
         raise HttpError(400, "Invalid domain type")
+    if domain_type == "platform_subdomain":
+        raise HttpError(400, "Platform subdomains are allocated automatically")
     deployment_integration = None
     dns_provider = "manual"
     if payload.deployment_integration_id:
@@ -1525,11 +1539,13 @@ def create_workspace_product_domain(
         dns_provider = deployment_integration.provider
     try:
         base = ""
-        if domain_type in {"platform_subdomain", "managed_domain"}:
-            base = normalize_domain(product_base_domain() if domain_type == "platform_subdomain" else (payload.base_domain or product_base_domain()))
+        if domain_type == "managed_domain":
+            base = normalize_domain(payload.base_domain or product_base_domain())
+            if base == normalize_domain(product_base_domain()):
+                raise HttpError(400, "Default platform subdomains are allocated automatically")
             prefix = normalize_subdomain_prefix(
                 payload.subdomain_prefix or payload.domain.split(".", 1)[0],
-                enforce_reserved=domain_type == "platform_subdomain",
+                enforce_reserved=False,
             )
             domain_name = normalize_domain(f"{prefix}.{base}")
         else:
