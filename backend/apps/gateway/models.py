@@ -17,6 +17,7 @@ __all__ = [
     "DeploymentIntegration",
     "GatewaySettings",
     "ModelMapping",
+    "PlatformDomain",
     "ModelPricing",
     "Provider",
     "ProviderEndpoint",
@@ -104,6 +105,41 @@ class Provider(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class PlatformDomain(models.Model):
+    DOMAIN_TYPE_CHOICES = [
+        ("primary", "Primary platform domain"),
+        ("alias", "Platform alias domain"),
+    ]
+    STATUS_CHOICES = [
+        ("active", "Active"),
+        ("disabled", "Disabled"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, verbose_name="ID")
+    domain = models.CharField(max_length=255, unique=True, verbose_name="Domain")
+    domain_type = models.CharField(max_length=32, choices=DOMAIN_TYPE_CHOICES, default="alias", verbose_name="Type")
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default="active", verbose_name="Status")
+    notes = models.TextField(blank=True, default="", verbose_name="Notes")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "platform_domains"
+        ordering = ["domain"]
+        verbose_name = "Platform domain"
+        verbose_name_plural = "Platform domains"
+        indexes = [
+            models.Index(fields=["domain", "status"], name="platform_domain_status_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.domain = (self.domain or "").strip().lower().rstrip(".")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.domain
 
 
 class ProviderTemplate(models.Model):
@@ -830,6 +866,20 @@ class GatewaySettings(models.Model):
     mbd_enabled = models.BooleanField(default=False, verbose_name="启用面包多支付")
     mbd_app_id = models.CharField(max_length=64, blank=True, default="", verbose_name="面包多 App ID")
     mbd_app_key = models.CharField(max_length=128, blank=True, default="", verbose_name="面包多 App Key")
+
+    cdn_enabled = models.BooleanField(default=False, verbose_name="启用 CDN 加速")
+    cdn_provider = models.CharField(
+        max_length=32,
+        blank=True,
+        default="cloudflare",
+        choices=[("cloudflare", "Cloudflare"), ("edgeone", "EdgeOne")],
+        verbose_name="CDN 服务商",
+    )
+    cdn_origin_host = models.CharField(max_length=255, blank=True, default="", verbose_name="CDN 源站地址")
+    cdn_primary_domain = models.CharField(max_length=255, blank=True, default="soloapi.cloud", verbose_name="平台主域名")
+    cdn_wildcard_domain = models.CharField(
+        max_length=255, blank=True, default="*.soloapi.cloud", verbose_name="产品泛域名"
+    )
 
     backup_auto_enabled = models.BooleanField(default=True, verbose_name="启用自动备份")
     backup_frequency = models.CharField(

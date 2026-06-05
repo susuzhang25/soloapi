@@ -649,6 +649,8 @@ class UserRequestLogOut(Schema):
     routing_mode: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
     total_cost_usd: str = "0"
     charge_mode: str | None = None
     charged_credits: str = "0"
@@ -739,6 +741,11 @@ class GatewaySettingsOut(Schema):
     mbd_enabled: bool = False
     mbd_app_id: str = ""
     mbd_app_key: str = ""
+    cdn_enabled: bool = False
+    cdn_provider: str = "cloudflare"
+    cdn_origin_host: str = ""
+    cdn_primary_domain: str = "soloapi.cloud"
+    cdn_wildcard_domain: str = "*.soloapi.cloud"
     updated_at: str = ""
 
 
@@ -770,6 +777,11 @@ class GatewaySettingsIn(Schema):
     mbd_enabled: bool | None = None
     mbd_app_id: str | None = None
     mbd_app_key: str | None = None
+    cdn_enabled: bool | None = None
+    cdn_provider: str | None = None
+    cdn_origin_host: str | None = None
+    cdn_primary_domain: str | None = None
+    cdn_wildcard_domain: str | None = None
 
 
 class PayOrderIn(Schema):

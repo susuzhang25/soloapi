@@ -7,6 +7,7 @@ import {
   CreditCard,
   Database,
   Download,
+  Gauge,
   LoaderCircle,
   RotateCcw,
   Trash2,
@@ -73,18 +74,16 @@ import {
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const adminToken = useStorage('soloapi.admin.token', '')
 const { t, locale } = useI18n()
-const githubCallbackUrl = computed(() => `${window.location.origin}/login`)
-const googleRedirectUrls = computed(() => [
-  `${window.location.origin}/admin/login`,
-  `${window.location.origin}/user/login`,
-  `${window.location.origin}/login`,
-])
+const githubCallbackUrl = computed(() => loginSettings.value?.github_redirect_uri || `${window.location.origin}/auth/github-callback`)
+const googleCallbackUrl = computed(() => loginSettings.value?.google_redirect_uri || `${window.location.origin}/auth/google-callback`)
 const googleOauthClientUrl = 'https://console.cloud.google.com/apis/credentials/oauthclient'
 const githubOauthClientUrl = 'https://github.com/settings/applications/new'
 const resendApiKeyUrl = 'https://resend.com/api-keys'
+const cloudflareDashboardUrl = 'https://dash.cloudflare.com/'
+const edgeOneDashboardUrl = 'https://console.cloud.tencent.com/edgeone'
 
 // ── Tab state ─────────────────────────────────────────────────────────────────
-type SettingsTab = 'backup' | 'gateway' | 'payment' | 'login'
+type SettingsTab = 'backup' | 'gateway' | 'cdn' | 'payment' | 'login'
 
 const activeTab = ref<SettingsTab>('backup')
 
@@ -145,6 +144,15 @@ const healthyServerIntegrations = computed(() =>
 
 function setFeedback(type: 'success' | 'error', message: string) {
   feedback.value = { type, message }
+}
+
+async function copyText(value: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    setFeedback('success', `${label}已复制`)
+  } catch {
+    setFeedback('error', `${label}复制失败`)
+  }
 }
 
 async function fetchAll() {
@@ -327,6 +335,66 @@ async function saveGwSettings() {
   }
 }
 
+const cdnProviderName = computed(() => gwSettings.value?.cdn_provider === 'edgeone' ? 'EdgeOne' : 'Cloudflare')
+const cdnDashboardUrl = computed(() => gwSettings.value?.cdn_provider === 'edgeone' ? edgeOneDashboardUrl : cloudflareDashboardUrl)
+const cdnOrigin = computed(() => gwSettings.value?.cdn_origin_host?.trim() || '<服务器公网 IP 或 origin 域名>')
+const cdnPrimaryDomain = computed(() => gwSettings.value?.cdn_primary_domain?.trim() || 'soloapi.cloud')
+const cdnWildcardDomain = computed(() => gwSettings.value?.cdn_wildcard_domain?.trim() || '*.soloapi.cloud')
+const cdnStaticPaths = '/assets/*, /favicon.ico, /favicon.svg, /manifest.webmanifest, 图片/CSS/JS/字体'
+const cdnBypassPaths = '/api/*, /auth/*, /v1/*, /v1beta/*, /admin/*, /health, /docs, /openapi.json'
+const cdnConfigText = computed(() => {
+  const origin = cdnOrigin.value
+  const primary = cdnPrimaryDomain.value
+  const wildcard = cdnWildcardDomain.value
+  if (gwSettings.value?.cdn_provider === 'edgeone') {
+    return [
+      'EdgeOne CDN 配置',
+      '',
+      '加速域名：',
+      `- ${primary}`,
+      `- ${wildcard}`,
+      '',
+      '源站：',
+      `- 源站地址：${origin}`,
+      '- 回源协议：HTTPS',
+      '- 回源端口：443',
+      '- 回源 Host：跟随客户端请求 Host',
+      '',
+      '缓存规则：',
+      `- 静态资源长缓存：${cdnStaticPaths}`,
+      `- 不缓存动态请求：${cdnBypassPaths}`,
+      '- /v1/* 和 /v1beta/* 关闭缓存，避免影响模型流式输出',
+      '',
+      '自定义域名：',
+      '- 默认可直连 Caddy；需要 CDN 时，再添加为 EdgeOne 加速域名或按 EdgeOne 泛域名策略接入。',
+    ].join('\n')
+  }
+  return [
+    'Cloudflare CDN 配置',
+    '',
+    'DNS：',
+    `- A @ ${origin} Proxied`,
+    `- A * ${origin} Proxied`,
+    `- 或 CNAME @ ${origin} Proxied`,
+    `- 或 CNAME * ${origin} Proxied`,
+    '',
+    '域名：',
+    `- 平台主域名：${primary}`,
+    `- 产品泛域名：${wildcard}`,
+    '',
+    'SSL/TLS：',
+    '- 优先 Full strict；首次证书不稳定时可先用 Full 跑通，再切 Full strict。',
+    '',
+    'Cache Rules：',
+    `- 缓存静态资源：${cdnStaticPaths}`,
+    `- Bypass Cache：${cdnBypassPaths}`,
+    '- /v1/* 和 /v1beta/* 禁止缓存，避免影响 streaming。',
+    '',
+    'Origin Rules：',
+    '- 不要配置 Host Header override，必须保留用户访问域名回源。',
+  ].join('\n')
+})
+
 function integrationLabel(integration: DeploymentIntegration): string {
   if (integration.provider === 'cloudflare') {
     const accountName = typeof integration.public_config?.account_name === 'string' ? integration.public_config.account_name : ''
@@ -482,6 +550,7 @@ const showWechatApiKey = ref(false)
 const showWechatPrivateKey = ref(false)
 const showWechatPlatformPublicKey = ref(false)
 const showGithubClientSecret = ref(false)
+const showGoogleClientSecret = ref(false)
 const showResendApiKey = ref(false)
 
 async function fetchPaymentSettings() {
@@ -520,10 +589,24 @@ const loginSaving = ref(false)
 const loginTestEmailRecipient = ref('')
 const loginTestingEmail = ref(false)
 
+function isMaskedSecret(value: string | null | undefined): boolean {
+  const stripped = (value || '').trim()
+  return stripped.startsWith('****') || (!!stripped && [...stripped].every((char) => char === '*' || char === '•' || char === '●'))
+}
+
+function cleanLoginSecretInputs(settings: LoginSettings): LoginSettings {
+  return {
+    ...settings,
+    resend_api_key: isMaskedSecret(settings.resend_api_key) ? '' : settings.resend_api_key,
+    google_client_secret: isMaskedSecret(settings.google_client_secret) ? '' : settings.google_client_secret,
+    github_client_secret: isMaskedSecret(settings.github_client_secret) ? '' : settings.github_client_secret,
+  }
+}
+
 async function fetchLoginSettings() {
   loginLoading.value = true
   try {
-    loginSettings.value = await getLoginSettings(connection.value)
+    loginSettings.value = cleanLoginSecretInputs(await getLoginSettings(connection.value))
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
@@ -536,7 +619,7 @@ async function saveLoginSettings() {
   loginSaving.value = true
   feedback.value = null
   try {
-    loginSettings.value = await updateLoginSettings(connection.value, loginSettings.value)
+    loginSettings.value = cleanLoginSecretInputs(await updateLoginSettings(connection.value, loginSettings.value))
     setFeedback('success', t('settings.loginSaved'))
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -561,7 +644,7 @@ async function sendLoginTestEmail() {
 // Load gateway settings when tab is activated
 function onTabChange(tab: SettingsTab) {
   activeTab.value = tab
-  if (tab === 'gateway' && !gwSettings.value) {
+  if ((tab === 'gateway' || tab === 'cdn') && !gwSettings.value) {
     fetchGwSettings()
   }
   if (tab === 'payment' && !paymentSettings.value) {
@@ -591,6 +674,16 @@ function onTabChange(tab: SettingsTab) {
       >
         <Database class="inline size-3.5 mr-1.5" />
         {{ t('settings.backupTitle') }}
+      </button>
+      <button
+        :class="[
+          'rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
+          activeTab === 'cdn' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+        ]"
+        @click="onTabChange('cdn')"
+      >
+        <Gauge class="inline size-3.5 mr-1.5" />
+        CDN 加速
       </button>
       <button
         :class="[
@@ -966,6 +1059,84 @@ function onTabChange(tab: SettingsTab) {
     </template>
 
     <!-- ─── Gateway settings tab ────────────────────────────────────────────── -->
+    <template v-if="activeTab === 'cdn'">
+      <div v-if="gwLoading" class="py-20 text-center text-sm text-muted-foreground">
+        <LoaderCircle class="mr-2 inline size-5 animate-spin" />{{ t('common.loading') }}
+      </div>
+
+      <div v-else-if="gwSettings" class="space-y-5">
+        <Card class="border-border/60 shadow-sm">
+          <CardHeader>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <Gauge class="size-4 text-muted-foreground" />
+                <CardTitle class="text-base font-medium">CDN 加速</CardTitle>
+              </div>
+              <Button as="a" variant="outline" size="sm" :href="cdnDashboardUrl" target="_blank" rel="noreferrer">
+                <Link class="size-4" />
+                直达 {{ cdnProviderName }} 配置
+              </Button>
+            </div>
+            <p class="text-sm text-muted-foreground">
+              CDN 只做反向代理、静态资源缓存和抗压；Caddy 继续作为唯一 origin 入口。
+            </p>
+          </CardHeader>
+          <CardContent class="space-y-5">
+            <div class="flex items-center justify-between">
+              <Label>开启 CDN 加速</Label>
+              <Switch v-model:model-value="gwSettings.cdn_enabled" />
+            </div>
+            <div class="grid gap-4 md:grid-cols-2">
+              <div class="space-y-2">
+                <Label>CDN 服务商</Label>
+                <select v-model="gwSettings.cdn_provider" class="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm">
+                  <option value="cloudflare">Cloudflare</option>
+                  <option value="edgeone">EdgeOne</option>
+                </select>
+              </div>
+              <div class="space-y-2">
+                <Label>源站地址</Label>
+                <Input v-model="gwSettings.cdn_origin_host" class="font-mono text-xs" placeholder="服务器公网 IP 或 origin.example.com" />
+              </div>
+              <div class="space-y-2">
+                <Label>平台主域名</Label>
+                <Input v-model="gwSettings.cdn_primary_domain" class="font-mono text-xs" placeholder="soloapi.cloud" />
+              </div>
+              <div class="space-y-2">
+                <Label>产品泛域名</Label>
+                <Input v-model="gwSettings.cdn_wildcard_domain" class="font-mono text-xs" placeholder="*.soloapi.cloud" />
+              </div>
+            </div>
+
+            <div class="grid gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
+              <div class="font-medium">实施建议</div>
+              <div>平台主域名和产品泛域名先接 CDN；客户自定义域名默认直连 Caddy，需要加速时再按 CDN 模式接入。</div>
+              <div>回源协议使用 HTTPS/443，回源 Host 必须跟随客户端请求 Host。</div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <Label>{{ cdnProviderName }} 需要添加的配置内容</Label>
+                <Button variant="outline" size="sm" @click="copyText(cdnConfigText, 'CDN 配置内容')">
+                  <Copy class="size-4" />
+                  复制配置
+                </Button>
+              </div>
+              <pre class="max-h-[460px] overflow-auto rounded-md border border-slate-200 bg-slate-950 p-4 text-xs leading-6 text-slate-100">{{ cdnConfigText }}</pre>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <Button :disabled="gwSaving" @click="saveGwSettings">
+                <LoaderCircle v-if="gwSaving" class="mr-2 size-4 animate-spin" />
+                <Save v-else class="mr-2 size-4" />
+                保存 CDN 设置
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    </template>
+
     <template v-if="activeTab === 'gateway'">
       <div v-if="gwLoading" class="py-20 text-center text-sm text-muted-foreground">
         <LoaderCircle class="mr-2 inline size-5 animate-spin" />{{ t('common.loading') }}
@@ -1631,18 +1802,27 @@ function onTabChange(tab: SettingsTab) {
               />
               <p class="text-xs text-muted-foreground">{{ t('settings.googleClientIdsHelp') }}</p>
             </div>
-            <div class="space-y-2 rounded-md border border-border/70 bg-muted/30 p-3">
-              <p class="text-xs font-medium text-muted-foreground">{{ t('settings.googleRedirectUris') }}</p>
-              <div class="space-y-1">
-                <div
-                  v-for="url in googleRedirectUrls"
-                  :key="url"
-                  class="break-all rounded border border-border/60 bg-background px-2 py-1.5 font-mono text-xs text-foreground"
-                >
-                  {{ url }}
-                </div>
+            <div class="space-y-2">
+              <Label>{{ t('settings.googleClientSecret') }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="loginSettings.google_client_secret"
+                  :type="showGoogleClientSecret ? 'text' : 'password'"
+                  class="flex-1 font-mono text-xs"
+                  placeholder="已保存则留空；输入新 Secret 会覆盖"
+                />
+                <Button variant="ghost" size="sm" class="shrink-0" @click="showGoogleClientSecret = !showGoogleClientSecret">
+                  <Eye v-if="!showGoogleClientSecret" class="size-4" />
+                  <EyeOff v-else class="size-4" />
+                </Button>
               </div>
-              <p class="text-xs text-muted-foreground">{{ t('settings.googleRedirectUrisHelp') }}</p>
+            </div>
+            <div class="space-y-2 rounded-md border border-border/70 bg-muted/30 p-3">
+              <p class="text-xs font-medium text-muted-foreground">{{ t('settings.googleRedirectUri') }}</p>
+              <div class="break-all rounded border border-border/60 bg-background px-2 py-1.5 font-mono text-xs text-foreground">
+                {{ googleCallbackUrl }}
+              </div>
+              <p class="text-xs text-muted-foreground">{{ t('settings.googleRedirectUriHelp') }}</p>
             </div>
           </CardContent>
         </Card>
@@ -1684,16 +1864,19 @@ function onTabChange(tab: SettingsTab) {
                   v-model="loginSettings.github_client_secret"
                   :type="showGithubClientSecret ? 'text' : 'password'"
                   class="flex-1 font-mono text-xs"
+                  placeholder="已保存则留空；输入新 Secret 会覆盖"
                 />
                 <Button variant="ghost" size="sm" class="shrink-0" @click="showGithubClientSecret = !showGithubClientSecret">
                   <Eye v-if="!showGithubClientSecret" class="size-4" />
                   <EyeOff v-else class="size-4" />
                 </Button>
               </div>
-              <p class="text-xs text-muted-foreground">
-                {{ t('settings.githubCallbackHelp') }}
-                <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">{{ githubCallbackUrl }}</code>
-              </p>
+            </div>
+            <div class="space-y-2 rounded-md border border-border/70 bg-muted/30 p-3">
+              <p class="text-xs font-medium text-muted-foreground">{{ t('settings.githubCallbackHelp') }}</p>
+              <div class="break-all rounded border border-border/60 bg-background px-2 py-1.5 font-mono text-xs text-foreground">
+                {{ githubCallbackUrl }}
+              </div>
             </div>
           </CardContent>
         </Card>

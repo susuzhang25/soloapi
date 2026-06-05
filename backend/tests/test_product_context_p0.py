@@ -1,10 +1,13 @@
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 from django.db import IntegrityError
-from django.test import RequestFactory, override_settings
-from gateway.models import ApiKey, VirtualModel
+from django.test import Client, RequestFactory, override_settings
+from django.utils import timezone
+from gateway.models import ApiKey, RequestLog, VirtualModel
+from gateway.api.deps import _fallback_store, _store_token
 from gateway.proxy._auth import _authenticate
 from gateway.proxy._dispatch import (
     _apply_product_fallback_context,
@@ -15,8 +18,11 @@ from gateway.proxy._dispatch import (
 from gateway.services.product_context import GatewayContextService, ProductContextError
 
 from apps.products.capabilities import default_capabilities_for_product_type, validate_capabilities
-from apps.products.models import ModelPricing, ProductDefinition, ProductUser, WorkspaceProduct
+from apps.products.models import ModelPricing, ProductDefinition, ProductDomain, ProductUser, WorkspaceProduct
 from apps.products.services import ProductInstallationService, product_enabled_model_ids
+from apps.billing.api_admin import _sync_auto_yearly_plan
+from apps.billing.api_common import plan_to_dict
+from apps.billing.models import MembershipTier, Plan, Subscription
 from apps.users.models import User
 from apps.wallet.ledger import CreditAccountLedgerService
 from apps.wallet.models import CreditAccount, CreditLedgerEntry
@@ -41,6 +47,254 @@ def test_bootstrap_account_creates_default_workspace_tokenrouter_wallet_and_open
     assert CreditAccount.objects.filter(product_user=first.product_user, credit_type="tokenrouter_credit").count() == 1
     assert first.credit_account.balance == Decimal("12.500000")
     assert CreditLedgerEntry.objects.filter(reason="migration_opening_balance").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_platform_admin_password_login_rejected_on_product_domain():
+    admin = User.objects.create_user(
+        username="product-domain-admin",
+        email="product-domain-admin@example.com",
+        password="pw1234",
+        role="admin",
+    )
+    context = ProductInstallationService.bootstrap_account(admin)
+    ProductDomain.objects.create(
+        workspace_product=context.workspace_product,
+        domain="admin-login-block.example.test",
+        status="active",
+        is_primary=True,
+    )
+
+    client = Client()
+    product_response = client.post(
+        "/auth/login",
+        data=json.dumps({"username": "product-domain-admin@example.com", "password": "pw1234"}),
+        content_type="application/json",
+        HTTP_X_SOLOAPI_ENTRY_HOST="admin-login-block.example.test",
+    )
+    assert product_response.status_code == 403
+    assert "管理员账号不能通过产品域名访问" in product_response.json()["detail"]
+
+    platform_response = client.post(
+        "/auth/login",
+        data=json.dumps({"username": "product-domain-admin@example.com", "password": "pw1234"}),
+        content_type="application/json",
+        HTTP_HOST="soloapi.example.test",
+    )
+    assert platform_response.status_code == 200
+    assert platform_response.json()["role"] == "admin"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_platform_admin_session_token_rejected_on_product_domain_api(monkeypatch):
+    monkeypatch.setattr("gateway.services.redis_client.safe_set", lambda *args, **kwargs: False)
+    monkeypatch.setattr("gateway.services.redis_client.safe_get", lambda *args, **kwargs: None)
+    monkeypatch.setattr("gateway.services.redis_client.safe_delete", lambda *args, **kwargs: None)
+    _fallback_store.clear()
+
+    admin = User.objects.create_user(username="product-domain-token-admin", password="pw1234", role="admin")
+    user = User.objects.create_user(username="product-domain-token-user", password="pw1234", role="user")
+    context = ProductInstallationService.bootstrap_account(admin)
+    ProductDomain.objects.create(
+        workspace_product=context.workspace_product,
+        domain="admin-token-block.example.test",
+        status="active",
+        is_primary=True,
+    )
+    admin_token = "admin-product-domain-session"
+    user_token = "user-product-domain-session"
+    _store_token(admin_token, str(admin.pk))
+    _store_token(user_token, str(user.pk))
+
+    client = Client()
+    product_admin_response = client.get(
+        "/api/user/me",
+        HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        HTTP_X_SOLOAPI_ENTRY_HOST="admin-token-block.example.test",
+    )
+    assert product_admin_response.status_code == 403
+    assert "管理员账号不能通过产品域名访问" in product_admin_response.json()["detail"]
+
+    platform_admin_response = client.get(
+        "/api/user/me",
+        HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        HTTP_HOST="soloapi.example.test",
+    )
+    assert platform_admin_response.status_code == 200
+    assert platform_admin_response.json()["role"] == "admin"
+
+    product_user_response = client.get(
+        "/api/user/me",
+        HTTP_AUTHORIZATION=f"Bearer {user_token}",
+        HTTP_X_SOLOAPI_ENTRY_HOST="admin-token-block.example.test",
+    )
+    assert product_user_response.status_code == 200
+    assert product_user_response.json()["role"] == "user"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_plan_to_dict_exposes_membership_tier_metadata():
+    MembershipTier.objects.create(
+        code="plus-test",
+        name="Plus",
+        description="Tier description",
+        benefits=["Higher credits", "Priority access"],
+        badge="Popular",
+        highlighted=True,
+        annual_discount_percent=Decimal("20"),
+        activity_discount_percent=Decimal("5"),
+    )
+    plan = Plan.objects.create(
+        slug="plus-monthly",
+        name="Plus Monthly",
+        plan_code="plus-test",
+        monthly_credits=Decimal("100"),
+        billing_interval="month",
+        metadata={
+            "price_amount": "20.00",
+            "price_currency": "USD",
+            "tier_name": "Plus",
+            "benefits": ["Higher credits", "Priority access"],
+            "badge": "Popular",
+            "highlighted": True,
+        },
+    )
+
+    payload = plan_to_dict(plan)
+
+    assert payload["plan_code"] == "plus-test"
+    assert payload["tier_name"] == "Plus"
+    assert payload["benefits"] == ["Higher credits", "Priority access"]
+    assert payload["badge"] == "Popular"
+    assert payload["highlighted"] is True
+    assert payload["annual_discount_percent"] == "20.00"
+    assert payload["activity_discount_percent"] == "5.00"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_monthly_plan_sync_creates_auto_yearly_plan_from_tier_discounts():
+    tier = MembershipTier.objects.create(
+        code="plus-sync-test",
+        name="Plus",
+        benefits=["Higher credits"],
+        annual_discount_percent=Decimal("20"),
+        activity_discount_percent=Decimal("10"),
+    )
+    monthly = Plan.objects.create(
+        slug="plus-monthly",
+        name="Plus Monthly",
+        plan_code="plus-sync-test",
+        monthly_credits=Decimal("100"),
+        billing_interval="month",
+        metadata={"price_amount": "10.00", "price_currency": "USD"},
+    )
+
+    yearly = _sync_auto_yearly_plan(monthly, tier)
+    payload = plan_to_dict(yearly)
+
+    assert yearly.slug == "plus-yearly"
+    assert yearly.billing_interval == "year"
+    assert yearly.monthly_credits == Decimal("1200")
+    assert yearly.metadata["auto_generated_yearly"] is True
+    assert yearly.metadata["monthly_plan_id"] == str(monthly.id)
+    assert payload["price_amount"] == "86.40"
+    assert payload["auto_generated"] is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_monthly_plan_sync_repairs_legacy_yearly_plan_for_same_tier():
+    tier = MembershipTier.objects.create(
+        code="pro-sync-test",
+        name="Pro",
+        benefits=["Production credits"],
+        annual_discount_percent=Decimal("16.67"),
+    )
+    monthly = Plan.objects.create(
+        slug="pro_monthly",
+        name="Pro",
+        plan_code="pro-sync-test",
+        monthly_credits=Decimal("1000000"),
+        billing_interval="month",
+        metadata={"price_amount": "5.00", "price_currency": "USD"},
+    )
+    legacy_yearly = Plan.objects.create(
+        slug="pro-yealy",
+        name="Pro Yearly",
+        plan_code="pro-sync-test",
+        monthly_credits=Decimal("1200000"),
+        billing_interval="year",
+        metadata={"price_amount": "60.00", "price_currency": "USD"},
+    )
+
+    yearly = _sync_auto_yearly_plan(monthly, tier)
+
+    assert yearly.pk == legacy_yearly.pk
+    assert yearly.monthly_credits == Decimal("12000000")
+    assert yearly.metadata["auto_generated_yearly"] is True
+    assert yearly.metadata["monthly_plan_id"] == str(monthly.id)
+    assert yearly.metadata["price_amount"] == "50.00"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_user_membership_returns_free_and_active_period_usage(monkeypatch):
+    monkeypatch.setattr("gateway.services.redis_client.safe_set", lambda *args, **kwargs: False)
+    monkeypatch.setattr("gateway.services.redis_client.safe_get", lambda *args, **kwargs: None)
+    monkeypatch.setattr("gateway.services.redis_client.safe_delete", lambda *args, **kwargs: None)
+    _fallback_store.clear()
+
+    user = User.objects.create_user(username="membership-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    token = "membership-user-session"
+    _store_token(token, str(user.pk))
+    client = Client()
+    auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+    free_response = client.get("/api/user/membership", **auth_headers)
+    assert free_response.status_code == 200
+    assert free_response.json()["status"] == "free"
+    assert free_response.json()["tier_name"] == "Free"
+
+    plan = Plan.objects.create(
+        slug="pro-monthly",
+        name="Pro Monthly",
+        plan_code="pro",
+        monthly_credits=Decimal("200"),
+        billing_interval="month",
+        metadata={"tier_name": "Pro", "price_amount": "30.00", "price_currency": "USD"},
+    )
+    starts_at = timezone.now() - timezone.timedelta(days=2)
+    ends_at = timezone.now() + timezone.timedelta(days=28)
+    Subscription.objects.create(
+        provider="paddle",
+        provider_subscription_id="sub_membership_test",
+        workspace=context.workspace,
+        workspace_product=context.workspace_product,
+        plan=plan,
+        status="active",
+        current_period_starts_at=starts_at,
+        current_period_ends_at=ends_at,
+    )
+    log = RequestLog.objects.create(
+        request_id="membership-log-1",
+        user=user,
+        account=user,
+        workspace_product=context.workspace_product,
+        product_user=context.product_user,
+        status_code=200,
+        charged_credits=Decimal("12.5"),
+    )
+    RequestLog.objects.filter(pk=log.pk).update(created_at=timezone.now())
+
+    active_response = client.get("/api/user/membership", **auth_headers)
+    payload = active_response.json()
+
+    assert active_response.status_code == 200
+    assert payload["status"] == "active"
+    assert payload["tier_code"] == "pro"
+    assert payload["tier_name"] == "Pro"
+    assert Decimal(payload["period_credits"]) == Decimal("200")
+    assert Decimal(payload["period_spent_credits"]) == Decimal("12.5")
+    assert Decimal(payload["period_remaining_credits"]) == Decimal("187.5")
 
 
 @pytest.mark.django_db
@@ -226,7 +480,7 @@ def test_workspace_admin_created_product_definition_is_active(monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_workspace_product_api_key_does_not_store_plaintext_key_value():
+def test_workspace_product_user_visible_api_key_stores_plaintext_for_reveal():
     from gateway.api import api as _api  # noqa: F401
 
     from apps.products.api_workspace import create_my_workspace_product_api_key
@@ -243,7 +497,7 @@ def test_workspace_product_api_key_does_not_store_plaintext_key_value():
 
     api_key = ApiKey.objects.get(pk=response["id"])
     assert response["raw_key"].startswith("sk-solo-")
-    assert api_key.key_value == ""
+    assert api_key.key_value == response["raw_key"]
     assert api_key.key_type == "external_user"
     assert api_key.visibility == "user_visible"
 
@@ -307,7 +561,7 @@ def test_workspace_product_api_key_list_hides_internal_keys():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_legacy_user_api_key_endpoints_hide_internal_keys_and_do_not_store_plaintext():
+def test_legacy_user_api_key_endpoints_hide_internal_keys_and_reveal_visible_keys():
     from gateway.api import api as _api  # noqa: F401
     from gateway.api.user import create_my_key, delete_my_key, list_my_keys
 
@@ -324,14 +578,81 @@ def test_legacy_user_api_key_endpoints_hide_internal_keys_and_do_not_store_plain
     listed = list_my_keys.__wrapped__(SimpleNamespace(api_user=user))
 
     assert created["raw_key"].startswith("sk-solo-")
-    assert key.key_value == ""
+    assert key.key_value == created["raw_key"]
     assert key.key_type == "external_user"
     assert key.visibility == "user_visible"
     assert [item["id"] for item in listed] == [str(key.pk)]
+    assert listed[0]["key_value"] == created["raw_key"]
 
     delete_my_key.__wrapped__(SimpleNamespace(api_user=user), str(internal.pk))
     internal.refresh_from_db()
     assert internal.is_active is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_user_api_key_endpoints_scope_keys_to_bound_product_domain():
+    from gateway.api import api as _api  # noqa: F401
+    from gateway.api.user import delete_my_key, list_my_keys
+
+    user = User.objects.create_user(username="bound-domain-key-user", password="pw")
+    context = ProductInstallationService.bootstrap_account(user)
+    other_workspace = Workspace.objects.create(
+        slug="other-key-workspace",
+        name="Other key workspace",
+        owner_account=user,
+        status="active",
+    )
+    other_product = WorkspaceProduct.objects.create(
+        workspace=other_workspace,
+        product_definition=context.workspace_product.product_definition,
+        instance_name="Other TokenRouter",
+        status="active",
+    )
+    other_product_user = ProductUser.objects.create(
+        workspace_product=other_product,
+        account=user,
+        status="active",
+        source="test",
+    )
+    current_key = ApiKey.objects.create(
+        key_hash="bound-domain-current",
+        key_prefix="current",
+        user=user,
+        account=user,
+        workspace_product=context.workspace_product,
+        product_user=context.product_user,
+        key_type="external_user",
+        visibility="user_visible",
+    )
+    other_key = ApiKey.objects.create(
+        key_hash="bound-domain-other",
+        key_prefix="other",
+        user=user,
+        account=user,
+        workspace_product=other_product,
+        product_user=other_product_user,
+        key_type="external_user",
+        visibility="user_visible",
+    )
+    ProductDomain.objects.create(
+        workspace_product=context.workspace_product,
+        domain="www.jiuge.ai",
+        domain_type="custom",
+        status="active",
+        is_primary=True,
+    )
+    request = RequestFactory().get(
+        "/api/user/api-keys",
+        HTTP_HOST="www.jiuge.ai",
+        HTTP_X_SOLOAPI_ENTRY_HOST="www.jiuge.ai",
+    )
+    request.api_user = user
+
+    listed = list_my_keys.__wrapped__(request)
+    delete_my_key.__wrapped__(request, str(other_key.pk))
+
+    assert [item["id"] for item in listed] == [str(current_key.pk)]
+    assert ApiKey.objects.filter(pk=other_key.pk).exists()
 
 
 @pytest.mark.django_db(transaction=True)

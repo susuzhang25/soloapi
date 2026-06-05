@@ -1,3 +1,5 @@
+import uuid
+from decimal import Decimal
 from urllib.parse import urlencode
 
 from django.db.models import Prefetch
@@ -77,6 +79,31 @@ def _visible_credit_pack_or_404(package_id, product_context) -> CreditPackage:
         if enabled_ids and str(package.pk) not in enabled_ids:
             raise HttpError(404, "Package not found")
     return package
+
+
+def _ensure_subscription_mapping(plan: Plan, workspace_product) -> PaymentPriceMapping:
+    metadata = dict(plan.metadata or {})
+    price_amount = Decimal(str(metadata.get("price_amount") or "0"))
+    price_currency = str(metadata.get("price_currency") or "USD").upper()
+    desired_minor_amount = PaddleBillingService.amount_to_minor_units(price_amount, price_currency)
+    mapping_workspace_product = plan.workspace_product or workspace_product
+    product_suffix = str(mapping_workspace_product.pk) if mapping_workspace_product else "platform"
+    mapping = PaymentPriceMapping.objects.create(
+        provider="paddle",
+        price_id=f"pending-plan-{plan.pk}-{product_suffix}-{uuid.uuid4().hex[:8]}",
+        item_type="subscription",
+        workspace_product=mapping_workspace_product,
+        plan=plan,
+        credit_pack=None,
+        is_active=True,
+        metadata={
+            "desired_amount": desired_minor_amount,
+            "desired_currency": price_currency,
+            "price_amount": str(price_amount),
+            "price_currency": price_currency,
+        },
+    )
+    return PaddleBillingService.ensure_subscription_price_mapping(mapping=mapping)
 
 
 @router.get("/user/credit-packages", response=list[CreditPackageOut])
@@ -204,14 +231,20 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
         mapping = PaymentPriceMapping.objects.filter(
             provider="paddle",
             plan_id=payload.item_id,
+            workspace_product=product_context.workspace_product,
             is_active=True,
             item_type="subscription",
         ).first()
-        if mapping:
-            try:
+        try:
+            if mapping:
                 mapping = PaddleBillingService.ensure_subscription_price_mapping(mapping=mapping)
-            except ValueError as exc:
-                raise HttpError(400, str(exc)) from exc
+            else:
+                plan = Plan.objects.filter(pk=payload.item_id, is_active=True).first()
+                if not plan:
+                    raise HttpError(404, "Paddle price mapping not found")
+                mapping = _ensure_subscription_mapping(plan, product_context.workspace_product)
+        except ValueError as exc:
+            raise HttpError(400, str(exc)) from exc
     elif payload.item_type == "credit_pack" and payload.item_id:
         credit_pack = _visible_credit_pack_or_404(payload.item_id, product_context)
         if credit_pack.payment_provider != "paddle":
@@ -221,7 +254,7 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
         try:
             mapping = PaddleBillingService.ensure_credit_pack_price_mapping(
                 credit_pack=credit_pack,
-                workspace_product=credit_pack.workspace_product,
+                workspace_product=credit_pack.workspace_product or product_context.workspace_product,
             )
         except ValueError as exc:
             raise HttpError(400, str(exc)) from exc
@@ -250,11 +283,19 @@ def create_billing_checkout(request, payload: PaddleCheckoutIn):
 def list_my_recharge_orders(request, limit: int = 50):
     limit = min(limit, 200)
     PackageGrantService.expire_pending_orders(user_id=str(request.api_user.pk))
-    orders = (
+    orders = list(
         CreditRechargeOrder.objects.select_related("package", "user")
         .filter(user=request.api_user)
         .order_by("-created_at")[:limit]
     )
+    for order in orders:
+        if order.payment_provider == "paddle" and (
+            order.status == "pending" or (order.status == "paid" and order.package_type == "subscription")
+        ):
+            try:
+                PaddleBillingService.sync_order_transaction(order=order)
+            except ValueError:
+                pass
     return [recharge_order_to_dict(order) for order in orders]
 
 
@@ -339,3 +380,48 @@ def cancel_my_recharge_order(request, order_id: str):
     except ValueError as exc:
         raise HttpError(400, str(exc)) from exc
     return recharge_order_to_dict(order)
+
+
+@router.post("/user/recharge-orders/{order_id}/sync", response=RechargeOrderOut)
+@_require_auth
+def sync_my_recharge_order(request, order_id: str):
+    try:
+        order = CreditRechargeOrder.objects.select_related("package", "user").get(pk=order_id, user=request.api_user)
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    if order.payment_provider != "paddle":
+        return recharge_order_to_dict(order)
+    try:
+        order = PaddleBillingService.sync_order_transaction(order=order)
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return recharge_order_to_dict(order)
+
+
+@router.get("/user/recharge-orders/{order_id}/receipt")
+@_require_auth
+def get_my_recharge_order_receipt(request, order_id: str):
+    try:
+        order = CreditRechargeOrder.objects.get(pk=order_id, user=request.api_user)
+    except CreditRechargeOrder.DoesNotExist:
+        raise HttpError(404, "Order not found")
+    if order.status != "granted":
+        raise HttpError(400, "Receipt is only available for granted orders")
+    if order.payment_provider != "paddle":
+        raise HttpError(400, "Receipt is only available for Paddle orders")
+    transaction_id = order.payment_trade_no or str((order.metadata or {}).get("paddle_transaction_id") or "")
+    if not transaction_id:
+        raise HttpError(400, "Paddle transaction id is missing")
+    settings = PaymentSettings.load()
+    if not (settings.paddle_enabled and settings.paddle_api_key):
+        raise HttpError(400, "Paddle API is not configured")
+    try:
+        receipt_url = PaddleBillingService.get_transaction_invoice_url(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            transaction_id=transaction_id,
+            disposition="attachment",
+        )
+    except ValueError as exc:
+        raise HttpError(400, str(exc)) from exc
+    return {"receipt_url": receipt_url}

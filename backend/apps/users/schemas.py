@@ -69,6 +69,9 @@ class EmailCodeRequestIn(Schema):
 class EmailCodeRequestOut(Schema):
     sent: bool = True
     detail: str = ""
+    expires_in: int = 0
+    expires_at: int | None = None
+    product_name: str = "SoloAPI"
 
 
 class EmailRegisterIn(Schema):

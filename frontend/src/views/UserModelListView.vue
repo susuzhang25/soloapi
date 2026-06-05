@@ -17,11 +17,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { modelProviderRefs } from '@/lib/model-provider-display'
-import { displayProviderName } from '@/lib/provider-display'
 import { listUserModels, listMyKeys, type UserModelRecord, type UserApiKey } from '@/lib/user-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const userToken = useStorage('soloapi.user.token', '')
 const { t } = useI18n()
 
@@ -35,7 +32,7 @@ const useDialogOpen = ref(false)
 const useKeys = ref<{ id: string; name: string | null; key_value: string | null }[]>([])
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim(),
+  baseUrl: '',
   token: userToken.value.trim(),
 }))
 
@@ -45,7 +42,7 @@ const filteredModels = computed(() => {
   return allModels.value.filter(
     (m) =>
       m.model_id.toLowerCase().includes(keyword) ||
-      modelProviderRefs(m).some((p) => displayProviderName(p.name, p.id).toLowerCase().includes(keyword)),
+      (m.display_name || '').toLowerCase().includes(keyword),
   )
 })
 
@@ -147,7 +144,6 @@ onMounted(fetchModels)
             <TableHeader>
               <TableRow>
                 <TableHead>{{ t('common.model') }}</TableHead>
-                <TableHead>{{ t('pricing.providers') }}</TableHead>
                 <TableHead>{{ t('common.input') }} ($/M)</TableHead>
                 <TableHead>{{ t('common.output') }} ($/M)</TableHead>
                 <TableHead>{{ t('common.cacheRead') }} ($/M)</TableHead>
@@ -164,14 +160,6 @@ onMounted(fetchModels)
                   <div class="flex items-center gap-2">
                     {{ item.model_id }}
                     <Eye v-if="item.supports_vision" class="size-4 text-blue-500" />
-                  </div>
-                </TableCell>
-                <TableCell class="align-top">
-                  <div class="flex flex-wrap gap-1">
-                    <Badge v-for="prov in modelProviderRefs(item)" :key="prov.id" variant="secondary" class="text-[10px]">
-                      {{ displayProviderName(prov.name, prov.id) }}
-                    </Badge>
-                    <span v-if="!modelProviderRefs(item).length" class="text-xs text-muted-foreground">—</span>
                   </div>
                 </TableCell>
                 <TableCell class="align-top font-mono text-sm">{{ fmtCost(item.input_cost_per_million) }}</TableCell>
@@ -206,13 +194,13 @@ onMounted(fetchModels)
               </TableRow>
 
               <TableRow v-if="!isLoading && !filteredModels.length">
-                <TableCell colspan="10" class="py-14 text-center text-sm text-muted-foreground">
+                <TableCell colspan="9" class="py-14 text-center text-sm text-muted-foreground">
                   {{ searchQuery ? t('pricing.noMatches') : t('user.models.noModels') }}
                 </TableCell>
               </TableRow>
 
               <TableRow v-if="isLoading">
-                <TableCell colspan="10" class="py-14 text-center text-sm text-muted-foreground">
+                <TableCell colspan="9" class="py-14 text-center text-sm text-muted-foreground">
                   <LoaderCircle class="mr-2 inline size-4 animate-spin" />
                   {{ t('common.loading') }}
                 </TableCell>

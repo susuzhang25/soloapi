@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStorage } from '@vueuse/core'
-import { BarChart3, Bot, Boxes, BriefcaseBusiness, ChevronDown, ChevronRight, Clock, CloudCog, Database, DollarSign, LogOut, Package, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
+import { BarChart3, Bot, Boxes, BriefcaseBusiness, ChevronDown, ChevronRight, Clock, CloudCog, Database, DollarSign, Globe2, LogOut, Package, ReceiptText, Route, Settings2, User, Users, WalletCards, Zap } from 'lucide-vue-next'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -54,6 +54,7 @@ const navItems: NavItem[] = [
     labelKey: 'layout.nav.platformOps',
     icon: CloudCog,
     children: [
+      { labelKey: 'layout.nav.sites', icon: Globe2, to: '/admin/platform-ops/sites' },
       { labelKey: 'layout.nav.deployments', icon: CloudCog, to: '/admin/platform-ops/deployments' },
       { labelKey: 'layout.nav.databases', icon: Database, to: '/admin/platform-ops/databases' },
     ],

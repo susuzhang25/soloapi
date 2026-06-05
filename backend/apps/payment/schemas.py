@@ -73,9 +73,12 @@ class LoginSettingsOut(Schema):
     resend_from_name: str = "SoloAPI"
     google_login_enabled: bool = False
     google_client_ids: str = ""
+    google_client_secret: str = ""
     github_login_enabled: bool = False
     github_client_id: str = ""
     github_client_secret: str = ""
+    google_redirect_uri: str = ""
+    github_redirect_uri: str = ""
     updated_at: str = ""
 
 
@@ -89,6 +92,7 @@ class LoginSettingsIn(Schema):
     resend_from_name: str | None = None
     google_login_enabled: bool | None = None
     google_client_ids: str | None = None
+    google_client_secret: str | None = None
     github_login_enabled: bool | None = None
     github_client_id: str | None = None
     github_client_secret: str | None = None
@@ -97,6 +101,7 @@ class LoginSettingsIn(Schema):
 class PublicGoogleLoginSettingsOut(Schema):
     enabled: bool = False
     client_id: str = ""
+    redirect_uri: str = ""
 
 
 class GoogleLoginIn(Schema):
@@ -106,6 +111,7 @@ class GoogleLoginIn(Schema):
 class PublicGithubLoginSettingsOut(Schema):
     enabled: bool = False
     client_id: str = ""
+    redirect_uri: str = ""
 
 
 class GithubLoginIn(Schema):

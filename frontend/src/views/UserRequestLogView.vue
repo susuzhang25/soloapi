@@ -9,11 +9,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { displayProviderName } from '@/lib/provider-display'
 import { formatRoutedModel } from '@/lib/request-log-display'
 import { listMyLogs, getUserDashboard, type UserRequestLog, type UserDashboardStats } from '@/lib/user-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const userToken = useStorage('soloapi.user.token', '')
 const { t, locale } = useI18n()
 
@@ -29,7 +27,7 @@ const sortDir = ref<'desc' | 'asc'>('desc')
 const dashStats = ref<UserDashboardStats | null>(null)
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim(),
+  baseUrl: '',
   token: userToken.value.trim(),
 }))
 
@@ -97,6 +95,10 @@ function formatLatency(ms: number | null): string {
   if (ms == null) return '—'
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
   return `${ms}ms`
+}
+
+function cacheTokens(log: UserRequestLog): number {
+  return (log.cache_read_tokens || 0) + (log.cache_creation_tokens || 0)
 }
 
 onMounted(() => {
@@ -205,11 +207,11 @@ onMounted(() => {
                   <ArrowDown v-else class="size-3" />
                 </button>
               </TableHead>
-              <TableHead>{{ t('common.provider') }}</TableHead>
               <TableHead>{{ t('common.keyName') }}</TableHead>
               <TableHead>{{ t('common.model') }}</TableHead>
               <TableHead>{{ t('logs.inputTokens') }}</TableHead>
               <TableHead>{{ t('logs.outputTokens') }}</TableHead>
+              <TableHead>{{ t('logs.cacheTokens') }}</TableHead>
               <TableHead>{{ t('logs.costUsd') }}</TableHead>
               <TableHead>{{ t('logs.latency') }}</TableHead>
               <TableHead>{{ t('common.status') }}</TableHead>
@@ -221,14 +223,12 @@ onMounted(() => {
                 {{ formatTime(log.created_at) }}
               </TableCell>
               <TableCell class="align-top text-sm">
-                <Badge variant="secondary" class="text-xs">{{ displayProviderName(log.provider_name, log.provider_id) || '—' }}</Badge>
-              </TableCell>
-              <TableCell class="align-top text-sm">
                 <Badge variant="secondary" class="text-xs">{{ log.api_key_name || '—' }}</Badge>
               </TableCell>
               <TableCell class="align-top font-mono text-sm">{{ formatRoutedModel(log) || '—' }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ log.input_tokens }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ log.output_tokens }}</TableCell>
+              <TableCell class="align-top font-mono text-sm">{{ cacheTokens(log) }}</TableCell>
               <TableCell class="align-top font-mono text-sm">{{ Number(log.charged_credits || 0).toFixed(4) }}</TableCell>
               <TableCell class="align-top whitespace-nowrap text-sm">{{ formatLatency(log.latency_ms) }}</TableCell>
               <TableCell class="align-top">

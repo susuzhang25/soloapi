@@ -5,6 +5,7 @@ from django.contrib import admin
 from django.http import FileResponse, JsonResponse
 from django.urls import path, re_path
 from gateway.api import api, auth_api
+from gateway.models import PlatformDomain
 
 from apps.billing.views import paddle_webhook
 from apps.payment.views import (
@@ -17,6 +18,8 @@ from apps.payment.views import (
     stripe_payment_callback,
     wechat_pay_payment_callback,
 )
+from apps.products.models import ProductDomain, WorkspaceProduct
+from apps.products.services import normalize_domain, product_base_domain
 from gateway import proxy
 
 admin.site.site_header = "SoloAPI 管理后台"
@@ -43,6 +46,47 @@ def api_not_found(request, **kwargs):
     return JsonResponse({"error": {"type": "not_found", "message": "API endpoint not found"}}, status=404)
 
 
+def caddy_ask(request):
+    raw_domain = request.GET.get("domain") or ""
+    try:
+        domain = normalize_domain(raw_domain)
+    except ValueError:
+        return JsonResponse({"allowed": False}, status=404)
+
+    base_domain = product_base_domain()
+    if domain == base_domain:
+        return JsonResponse({"allowed": True, "source": "platform"})
+
+    is_platform_domain = PlatformDomain.objects.filter(domain=domain, status="active").exists()
+    if is_platform_domain:
+        return JsonResponse({"allowed": True, "source": "platform_domain"})
+
+    is_bound_domain = ProductDomain.objects.filter(
+        domain=domain,
+        status="active",
+        workspace_product__status="active",
+        workspace_product__workspace__status="active",
+        workspace_product__product_definition__status="active",
+    ).exists()
+    if is_bound_domain:
+        return JsonResponse({"allowed": True, "source": "bound_domain"})
+
+    suffix = f".{base_domain}"
+    if domain.endswith(suffix):
+        slug = domain[: -len(suffix)]
+        if slug and "." not in slug:
+            is_product_subdomain = WorkspaceProduct.objects.filter(
+                product_definition__slug=slug,
+                status="active",
+                workspace__status="active",
+                product_definition__status="active",
+            ).exists()
+            if is_product_subdomain:
+                return JsonResponse({"allowed": True, "source": "product_subdomain"})
+
+    return JsonResponse({"allowed": False}, status=404)
+
+
 def serve_spa(request, **kwargs):
     whitenoise_root = getattr(settings, "WHITENOISE_ROOT", None)
     if whitenoise_root and (whitenoise_root / "index.html").exists():
@@ -59,6 +103,7 @@ def serve_spa(request, **kwargs):
 urlpatterns = [
     path("admin/django/", admin.site.urls),
     path("health", lambda r: JsonResponse({"status": "ok"}), name="health"),
+    path("internal/caddy/ask", caddy_ask, name="caddy_ask"),
     # Auth endpoints at root level: /auth/login, /auth/setup-status, etc.
     path("auth/", auth_api.urls),
     # Django Ninja API – all /api/admin/*, /api/user/* endpoints

@@ -68,6 +68,8 @@ export interface UserRequestLog {
   routing_mode: string | null
   input_tokens: number
   output_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
   total_cost_usd: string
   charge_mode: string | null
   charged_credits: string
@@ -140,6 +142,13 @@ export interface BillingPlan {
   name: string
   description: string
   plan_code: string
+  tier_name: string
+  benefits: string[]
+  badge: string
+  highlighted: boolean
+  annual_discount_percent: string
+  activity_discount_percent: string
+  auto_generated: boolean
   monthly_credits: string
   billing_interval: string
   price_amount: string
@@ -151,9 +160,38 @@ export interface BillingPlan {
   updated_at: number | null
 }
 
+export interface MembershipTier {
+  id: string
+  code: string
+  name: string
+  description: string
+  benefits: string[]
+  badge: string
+  highlighted: boolean
+  annual_discount_percent: string
+  activity_discount_percent: string
+  is_active: boolean
+  sort_order: number
+  created_at: number | null
+  updated_at: number | null
+}
+
 export interface BillingCatalog {
   plans: BillingPlan[]
   credit_packs: CreditPackage[]
+}
+
+export interface UserMembership {
+  status: 'free' | 'active' | 'trialing' | 'past_due' | 'paused' | 'canceled'
+  tier_code: string
+  tier_name: string
+  plan_name: string
+  billing_interval: string
+  current_period_starts_at: number | null
+  current_period_ends_at: number | null
+  period_credits: string
+  period_spent_credits: string
+  period_remaining_credits: string
 }
 
 export interface PaddleCheckoutPayload {
@@ -223,6 +261,20 @@ export async function cancelMyRechargeOrder(config: AdminConnectionConfig, order
   try {
     const r = await rootClient(config).post<RechargeOrder>(`/api/user/recharge-orders/${orderId}/cancel`)
     return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function syncMyRechargeOrder(config: AdminConnectionConfig, orderId: string): Promise<RechargeOrder> {
+  try {
+    const r = await rootClient(config).post<RechargeOrder>(`/api/user/recharge-orders/${orderId}/sync`)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getMyRechargeOrderReceipt(config: AdminConnectionConfig, orderId: string): Promise<string> {
+  try {
+    const r = await rootClient(config).get<{ receipt_url: string }>(`/api/user/recharge-orders/${orderId}/receipt`)
+    return r.data.receipt_url
   } catch (e) { throw normalizeAxiosError(e) }
 }
 
@@ -332,6 +384,13 @@ export interface UserTransaction {
 export async function getBillingCatalog(config: AdminConnectionConfig): Promise<BillingCatalog> {
   try {
     const r = await rootClient(config).get<BillingCatalog>('/api/billing/catalog')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function getUserMembership(config: AdminConnectionConfig): Promise<UserMembership> {
+  try {
+    const r = await rootClient(config).get<UserMembership>('/api/user/membership')
     return r.data
   } catch (e) { throw normalizeAxiosError(e) }
 }
@@ -483,7 +542,46 @@ export async function listAdminCreditPackages(config: AdminConnectionConfig): Pr
 
 export type CreditPackagePayload = Omit<CreditPackage, 'id' | 'created_at' | 'updated_at' | 'paddle_price_id'>
 
-export type BillingPlanPayload = Omit<BillingPlan, 'id' | 'workspace_product_id' | 'created_at' | 'updated_at' | 'paddle_price_id' | 'plan_code'>
+export type BillingPlanPayload = Pick<
+  BillingPlan,
+  'slug' | 'name' | 'description' | 'plan_code' | 'billing_interval' | 'price_amount' | 'price_currency' | 'monthly_credits' | 'is_active' | 'sort_order'
+>
+
+export type MembershipTierPayload = Omit<MembershipTier, 'id' | 'created_at' | 'updated_at'>
+
+export async function listMembershipTiers(config: AdminConnectionConfig): Promise<MembershipTier[]> {
+  try {
+    const r = await apiClient(config).get<MembershipTier[]>('/admin/membership-tiers')
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function createMembershipTier(
+  config: AdminConnectionConfig,
+  payload: MembershipTierPayload,
+): Promise<MembershipTier> {
+  try {
+    const r = await apiClient(config).post<MembershipTier>('/admin/membership-tiers', payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function updateMembershipTier(
+  config: AdminConnectionConfig,
+  tierId: string,
+  payload: MembershipTierPayload,
+): Promise<MembershipTier> {
+  try {
+    const r = await apiClient(config).put<MembershipTier>(`/admin/membership-tiers/${tierId}`, payload)
+    return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function deleteMembershipTier(config: AdminConnectionConfig, tierId: string): Promise<void> {
+  try {
+    await apiClient(config).delete(`/admin/membership-tiers/${tierId}`)
+  } catch (e) { throw normalizeAxiosError(e) }
+}
 
 export async function listAdminPlans(config: AdminConnectionConfig): Promise<BillingPlan[]> {
   try {
@@ -510,6 +608,12 @@ export async function updateAdminPlan(
   try {
     const r = await apiClient(config).put<BillingPlan>(`/admin/plans/${planId}`, payload)
     return r.data
+  } catch (e) { throw normalizeAxiosError(e) }
+}
+
+export async function deleteAdminPlan(config: AdminConnectionConfig, planId: string): Promise<void> {
+  try {
+    await apiClient(config).delete(`/admin/plans/${planId}`)
   } catch (e) { throw normalizeAxiosError(e) }
 }
 

@@ -312,7 +312,7 @@ else:
 GATEWAY_SETTINGS = {
     "app_name": os.getenv("APP_NAME", "SoloAPI"),
     "app_version": os.getenv("APP_VERSION", "0.1.0"),
-    "require_auth": _env_bool("REQUIRE_AUTH", False),
+    "require_auth": _env_bool("REQUIRE_AUTH", True),
     "provider_selection_mode": os.getenv("PROVIDER_SELECTION_MODE", "load_balance"),
     "provider_cache_enabled": _env_bool("PROVIDER_CACHE_ENABLED", True),
     "provider_cache_ttl": _env_int("PROVIDER_CACHE_TTL", 30),

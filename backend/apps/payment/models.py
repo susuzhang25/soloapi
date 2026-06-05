@@ -32,6 +32,7 @@ class PaymentSettings(models.Model):
     wechat_pay_platform_public_key_id = models.CharField(max_length=128, blank=True, default="")
     google_login_enabled = models.BooleanField(default=False)
     google_client_ids = models.TextField(blank=True, default="")
+    google_client_secret = models.CharField(max_length=255, blank=True, default="")
     github_login_enabled = models.BooleanField(default=False)
     github_client_id = models.CharField(max_length=128, blank=True, default="")
     github_client_secret = models.CharField(max_length=255, blank=True, default="")

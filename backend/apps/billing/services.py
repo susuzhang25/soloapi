@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 from django.conf import settings
 from django.db import IntegrityError
 from django.db import transaction as db_transaction
+from django.db.models import Q
 from django.utils import timezone
 from gateway.services.quota import normalize_model_scope
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan, UserRequestQuota
+from apps.billing.models import CreditPackage, CreditRechargeOrder, MembershipTier, PaymentPriceMapping, Plan, Subscription, UserRequestQuota
 from apps.products.models import WorkspaceProduct
 from apps.products.services import ProductInstallationService
 from apps.users.models import User
@@ -355,3 +357,117 @@ class PackageGrantService:
             order.metadata = metadata
             order.save(update_fields=["status", "metadata", "updated_at"])
             return order
+
+
+class SubscriptionPurchaseService:
+    ACTIVE_STATUSES = ["active", "trialing"]
+    MIN_PADDLE_AMOUNT_BY_CURRENCY = {"USD": Decimal("0.70")}
+
+    @staticmethod
+    def period_delta(interval: str):
+        if str(interval or "").lower() == "year":
+            return timezone.timedelta(days=365)
+        return timezone.timedelta(days=30)
+
+    @classmethod
+    def active_subscription_for(
+        cls,
+        *,
+        account: User,
+        workspace_product: WorkspaceProduct,
+    ) -> Subscription | None:
+        now = timezone.now()
+        account_id = str(account.pk)
+        return (
+            Subscription.objects.select_related("plan")
+            .filter(
+                workspace_product=workspace_product,
+                status__in=cls.ACTIVE_STATUSES,
+            )
+            .filter(Q(current_period_ends_at__isnull=True) | Q(current_period_ends_at__gt=now))
+            .filter(
+                Q(metadata__soloapi_account_id=account_id)
+                | Q(metadata__custom_data__soloapi_account_id=account_id)
+                | Q(metadata__soloapi_account_id__isnull=True, workspace__owner_account=account)
+            )
+            .order_by("-current_period_ends_at", "-created_at")
+            .first()
+        )
+
+    @staticmethod
+    def tier_rank(plan: Plan) -> int:
+        tier = MembershipTier.objects.filter(code=plan.plan_code).first() if plan.plan_code else None
+        if tier:
+            return int(tier.sort_order)
+        return int(plan.sort_order)
+
+    @staticmethod
+    def plan_price(plan: Plan) -> Decimal:
+        metadata = dict(plan.metadata or {})
+        if metadata.get("price_amount") not in {None, ""}:
+            return Decimal(str(metadata.get("price_amount")))
+        mapping = (
+            PaymentPriceMapping.objects.filter(provider="paddle", item_type="subscription", plan=plan)
+            .order_by("-is_active", "-created_at")
+            .first()
+        )
+        if mapping:
+            synced = (mapping.metadata or {}).get("synced_amount")
+            if synced not in {None, ""}:
+                return (Decimal(str(synced)) / Decimal("100")).quantize(Decimal("0.01"))
+        return Decimal("0")
+
+    @classmethod
+    def remaining_value(cls, subscription: Subscription, *, now=None) -> Decimal:
+        now = now or timezone.now()
+        starts_at = subscription.current_period_starts_at or subscription.created_at or now
+        ends_at = subscription.current_period_ends_at
+        if not ends_at or ends_at <= now:
+            return Decimal("0.00")
+        total_seconds = Decimal(str(max((ends_at - starts_at).total_seconds(), 1)))
+        remaining_seconds = Decimal(str(max((ends_at - now).total_seconds(), 0)))
+        value = cls.plan_price(subscription.plan) * remaining_seconds / total_seconds
+        return value.quantize(Decimal("0.01"))
+
+    @classmethod
+    def prepare_purchase(
+        cls,
+        *,
+        account: User,
+        plan: Plan,
+        workspace_product: WorkspaceProduct,
+        price_amount: Decimal,
+        price_currency: str,
+    ) -> dict:
+        active = cls.active_subscription_for(account=account, workspace_product=workspace_product)
+        action = "new"
+        discount = Decimal("0.00")
+        payable = Decimal(price_amount).quantize(Decimal("0.01"))
+        active_rank = None
+        target_rank = cls.tier_rank(plan)
+
+        if active:
+            active_rank = cls.tier_rank(active.plan)
+            if active_rank > target_rank:
+                raise ValueError("Current membership tier is higher; downgrade is available after it expires")
+            if active.plan.plan_code == plan.plan_code:
+                action = "renew"
+            else:
+                action = "upgrade"
+                discount = cls.remaining_value(active)
+                minimum = cls.MIN_PADDLE_AMOUNT_BY_CURRENCY.get(price_currency.upper(), Decimal("0.01"))
+                payable = max(minimum, (payable - discount).quantize(Decimal("0.01")))
+                discount = max(Decimal("0.00"), (Decimal(price_amount).quantize(Decimal("0.01")) - payable))
+
+        return {
+            "purchase_action": action,
+            "active_subscription_id": str(active.pk) if active else "",
+            "active_plan_id": str(active.plan_id) if active else "",
+            "active_plan_code": active.plan.plan_code if active else "",
+            "active_tier_rank": active_rank,
+            "target_tier_rank": target_rank,
+            "subscription_discount_amount": str(discount),
+            "subscription_original_amount": str(Decimal(price_amount).quantize(Decimal("0.01"))),
+            "subscription_payable_amount": str(payable),
+            "subscription_price_currency": price_currency.upper(),
+        }

@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { useStorage } from '@vueuse/core'
-import { ChevronDown, ChevronUp, Eye, EyeOff, Github, LoaderCircle, Zap } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { Eye, EyeOff, Github, LoaderCircle, Zap } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -14,8 +13,6 @@ const LOGIN_FETCH_TIMEOUT_MS = 8000
 const router = useRouter()
 const { t } = useI18n()
 
-const baseUrl = useStorage('soloapi.admin.base-url', '')
-
 const username = ref('')
 const password = ref('')
 const displayName = ref('')
@@ -27,12 +24,17 @@ const isGoogleSubmitting = ref(false)
 const isGithubSubmitting = ref(false)
 const isSendingCode = ref(false)
 const error = ref('')
+const notice = ref('')
+const codeExpiresAt = ref<number | null>(null)
+const codeCountdown = ref(0)
+let codeCountdownTimer: number | null = null
 const showPassword = ref(false)
-const showServerConfig = ref(!!baseUrl.value)
 const googleLoginEnabled = ref(false)
 const googleClientId = ref('')
+const googleSettingsRedirectUri = ref('')
 const githubLoginEnabled = ref(false)
 const githubClientId = ref('')
+const githubSettingsRedirectUri = ref('')
 const emailPasswordLoginEnabled = ref(true)
 const emailRegistrationEnabled = ref(false)
 const emailCodeLoginEnabled = ref(false)
@@ -51,17 +53,26 @@ const productMode = computed(() => loginContext.value?.kind === 'product')
 const brandName = computed(() => productMode.value ? (loginContext.value?.name || 'SoloAPI Product') : 'SoloAPI')
 const brandDescription = computed(() =>
   productMode.value
-    ? (loginContext.value?.description || t('login.productBrandDescription'))
+    ? t('login.productBrandDescription', { name: brandName.value })
     : t('login.brandDescription'),
 )
 
 // "register" mode is auto-detected when the gateway has zero admins yet —
 // the first visitor of a fresh install gets to create the root account.
 const mode = ref<'login' | 'register'>('login')
-const initialised = ref(false)
+const isHandlingOauthCallback = ref(false)
+const isOauthCallback = computed(() => {
+  const query = router.currentRoute.value.query
+  const hasGithubCallback = typeof query.code === 'string' && typeof query.state === 'string'
+  const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : ''
+  const hashParams = new URLSearchParams(hash)
+  const hasGoogleCallback = (!!hashParams.get('id_token') || !!hashParams.get('error')) && !!hashParams.get('state')
+  return hasGithubCallback || hasGoogleCallback
+})
+const isProcessingCallback = computed(() => isHandlingOauthCallback.value || isGoogleSubmitting.value || isGithubSubmitting.value)
 
 function apiBase(): string {
-  return baseUrl.value.trim().replace(/\/+$/, '') || window.location.origin
+  return window.location.origin
 }
 
 async function loginFetch(input: RequestInfo | URL, init: RequestInit = {}) {
@@ -90,16 +101,25 @@ async function detectSetupState() {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
+  void initialiseLoginPage()
+})
+
+onUnmounted(() => {
+  stopCodeCountdown()
+})
+
+async function initialiseLoginPage() {
+  isHandlingOauthCallback.value = isOauthCallback.value
   try {
     await loadLoginContext()
-    await Promise.all([detectSetupState(), loadGoogleSettings(), loadGithubSettings(), loadEmailSettings()])
+    await Promise.allSettled([detectSetupState(), loadGoogleSettings(), loadGithubSettings(), loadEmailSettings()])
     await handleGoogleRedirectCallback()
     await handleGithubCallback()
   } finally {
-    initialised.value = true
+    isHandlingOauthCallback.value = false
   }
-})
+}
 
 function routeAfterAuth(role: string) {
   const redirect = router.currentRoute.value.query.redirect
@@ -111,7 +131,7 @@ function routeAfterAuth(role: string) {
   if (role === 'admin') {
     router.replace('/admin/model-gateway/providers')
   } else {
-    router.replace('/user/keys')
+    router.replace('/user/dashboard')
   }
 }
 
@@ -131,6 +151,37 @@ function storeAuthToken(token: string, role: string) {
   }
 }
 
+function stopCodeCountdown() {
+  if (codeCountdownTimer !== null) {
+    window.clearInterval(codeCountdownTimer)
+    codeCountdownTimer = null
+  }
+}
+
+function updateCodeCountdown() {
+  if (!codeExpiresAt.value) {
+    codeCountdown.value = 0
+    stopCodeCountdown()
+    return
+  }
+  codeCountdown.value = Math.max(0, Math.ceil((codeExpiresAt.value - Date.now()) / 1000))
+  if (codeCountdown.value <= 0) stopCodeCountdown()
+}
+
+function startCodeCountdown(expiresAtSeconds: number | null, expiresInSeconds: number) {
+  stopCodeCountdown()
+  const fallbackExpiresAt = Date.now() + Math.max(0, expiresInSeconds) * 1000
+  codeExpiresAt.value = expiresAtSeconds ? expiresAtSeconds * 1000 : fallbackExpiresAt
+  updateCodeCountdown()
+  codeCountdownTimer = window.setInterval(updateCodeCountdown, 1000)
+}
+
+function formatCountdown(seconds: number): string {
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
 async function loadGoogleSettings() {
   try {
     const r = await loginFetch(`${apiBase()}/auth/google-settings`, { headers: authHeaders() })
@@ -138,8 +189,10 @@ async function loadGoogleSettings() {
     const data = await r.json()
     googleLoginEnabled.value = !!data.enabled
     googleClientId.value = data.client_id || ''
+    googleSettingsRedirectUri.value = data.redirect_uri || ''
   } catch {
     googleLoginEnabled.value = false
+    googleSettingsRedirectUri.value = ''
   }
 }
 
@@ -150,8 +203,10 @@ async function loadGithubSettings() {
     const data = await r.json()
     githubLoginEnabled.value = !!data.enabled
     githubClientId.value = data.client_id || ''
+    githubSettingsRedirectUri.value = data.redirect_uri || ''
   } catch {
     githubLoginEnabled.value = false
+    githubSettingsRedirectUri.value = ''
   }
 }
 
@@ -210,11 +265,20 @@ async function handleGoogleCredential(response: { credential?: string }) {
 }
 
 function googleRedirectUri(): string {
+  return googleSettingsRedirectUri.value || `${window.location.origin}/auth/google-callback`
+}
+
+function googleReturnUri(): string {
   return `${window.location.origin}${window.location.pathname}`
 }
 
+function encodeOauthState(payload: Record<string, string>): string {
+  const json = JSON.stringify(payload)
+  return btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
 function startGoogleLogin() {
-  if (!googleClientId.value) return
+  if (!googleClientId.value || !googleSettingsRedirectUri.value) return
   const state = crypto.randomUUID()
   const nonce = crypto.randomUUID()
   sessionStorage.setItem('soloapi.google.state', state)
@@ -222,10 +286,10 @@ function startGoogleLogin() {
   const params = new URLSearchParams({
     client_id: googleClientId.value,
     redirect_uri: googleRedirectUri(),
-    response_type: 'id_token',
+    response_type: 'code',
     scope: 'openid email profile',
     nonce,
-    state,
+    state: encodeOauthState({ state, return_uri: googleReturnUri() }),
     prompt: 'select_account',
   })
   window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
@@ -236,8 +300,9 @@ async function handleGoogleRedirectCallback() {
   if (!hash) return
   const params = new URLSearchParams(hash)
   const credential = params.get('id_token') || ''
+  const callbackError = params.get('error') || ''
   const state = params.get('state') || ''
-  if (!credential || !state) return
+  if ((!credential && !callbackError) || !state) return
   const expected = sessionStorage.getItem('soloapi.google.state')
   sessionStorage.removeItem('soloapi.google.state')
   sessionStorage.removeItem('soloapi.google.nonce')
@@ -246,22 +311,30 @@ async function handleGoogleRedirectCallback() {
     error.value = t('login.googleFailed')
     return
   }
+  if (callbackError) {
+    error.value = t('login.googleFailed')
+    return
+  }
   await handleGoogleCredential({ credential })
 }
 
 function githubRedirectUri(): string {
+  return githubSettingsRedirectUri.value || `${window.location.origin}/login`
+}
+
+function oauthReturnUri(): string {
   return `${window.location.origin}${window.location.pathname}`
 }
 
 function startGithubLogin() {
-  if (!githubClientId.value) return
+  if (!githubClientId.value || !githubSettingsRedirectUri.value) return
   const state = crypto.randomUUID()
   sessionStorage.setItem('soloapi.github.state', state)
   const params = new URLSearchParams({
     client_id: githubClientId.value,
     redirect_uri: githubRedirectUri(),
     scope: 'read:user user:email',
-    state,
+    state: encodeOauthState({ state, return_uri: oauthReturnUri() }),
   })
   window.location.href = `https://github.com/login/oauth/authorize?${params.toString()}`
 }
@@ -301,6 +374,7 @@ async function handleGithubCallback() {
 
 async function sendEmailCode(purpose: 'register' | 'login') {
   error.value = ''
+  notice.value = ''
   isSendingCode.value = true
   try {
     const r = await loginFetch(`${apiBase()}/auth/email-code`, {
@@ -312,6 +386,13 @@ async function sendEmailCode(purpose: 'register' | 'login') {
       const data = await r.json().catch(() => ({}))
       throw new Error(data.detail || t('login.emailCodeFailed'))
     }
+    const data = await r.json().catch(() => ({}))
+    const expiresIn = Number(data.expires_in || 300)
+    startCodeCountdown(typeof data.expires_at === 'number' ? data.expires_at : null, expiresIn)
+    notice.value = t('login.emailCodeSent', {
+      email: username.value.trim(),
+      minutes: Math.max(1, Math.ceil(expiresIn / 60)),
+    })
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('login.emailCodeFailed')
   } finally {
@@ -443,7 +524,7 @@ async function handleSubmit() {
           </p>
         </div>
 
-        <div v-if="!initialised" class="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white/70 text-sm text-slate-500">
+        <div v-if="isProcessingCallback" class="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white/70 text-sm text-slate-500">
           <LoaderCircle class="mr-2 size-4 animate-spin" />
           {{ t('login.signingIn') }}
         </div>
@@ -545,13 +626,23 @@ async function handleSubmit() {
               <Button
                 variant="outline"
                 class="h-11 shrink-0 rounded-lg"
-                :disabled="!resendConfigured || isSendingCode || !username.trim()"
+                :disabled="!resendConfigured || isSendingCode || codeCountdown > 0 || !username.trim()"
                 @click="sendEmailCode(authMode === 'register' ? 'register' : 'login')"
               >
                 <LoaderCircle v-if="isSendingCode" class="mr-2 size-4 animate-spin" />
-                {{ t('login.sendCode') }}
+                {{ codeCountdown > 0 ? t('login.resendCodeCountdown', { time: formatCountdown(codeCountdown) }) : t('login.sendCode') }}
               </Button>
             </div>
+            <p v-if="codeCountdown > 0" class="text-xs text-slate-500">
+              {{ t('login.emailCodeValidFor', { time: formatCountdown(codeCountdown) }) }}
+            </p>
+          </div>
+
+          <div
+            v-if="notice"
+            class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+          >
+            {{ notice }}
           </div>
 
           <div
@@ -563,7 +654,7 @@ async function handleSubmit() {
 
           <Button
             class="h-11 w-full rounded-lg bg-gradient-to-r from-violet-600 to-cyan-500 text-sm font-medium text-white shadow-lg shadow-violet-600/25 transition-all hover:shadow-violet-500/30 hover:brightness-110 disabled:opacity-50"
-            :disabled="!initialised || isSubmitting || !username.trim() || (authMode !== 'code' && !password.trim()) || (mode === 'login' && authMode !== 'password' && !verificationCode.trim())"
+            :disabled="isSubmitting || !username.trim() || (authMode !== 'code' && !password.trim()) || (mode === 'login' && authMode !== 'password' && !verificationCode.trim())"
             @click="handleSubmit"
           >
             <LoaderCircle v-if="isSubmitting" class="mr-2 size-4 animate-spin" />
@@ -606,27 +697,9 @@ async function handleSubmit() {
               <Github v-else class="mr-2 size-4" />
               {{ t('login.githubSignIn') }}
             </Button>
-          </div>
-
-          <!-- Server URL — collapsed by default, expand to configure -->
-          <div class="space-y-2">
-            <button
-              type="button"
-              class="flex w-full items-center justify-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-slate-600"
-              @click="showServerConfig = !showServerConfig"
-            >
-              <component :is="showServerConfig ? ChevronUp : ChevronDown" class="size-3.5" />
-              {{ t('login.serverUrl') }}
-            </button>
-            <div v-if="showServerConfig" class="space-y-1.5">
-              <Input
-                v-model="baseUrl"
-                class="h-10 rounded-lg border-slate-200 bg-white text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-violet-500 focus:ring-violet-500/20"
-                :placeholder="t('settings.backendUrlPlaceholder')"
-                @change="async () => { await loadLoginContext(); detectSetupState(); loadGoogleSettings(); loadGithubSettings(); loadEmailSettings() }"
-              />
-              <p class="text-[11px] text-slate-400">{{ t('settings.backendUrlHelp') }}</p>
-            </div>
+            <p v-if="productMode" class="text-center text-[11px] leading-5 text-slate-400">
+              {{ t('login.socialOauthNotice', { name: brandName }) }}
+            </p>
           </div>
         </div>
 

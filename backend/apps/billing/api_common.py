@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from gateway.services.quota import normalize_model_scope
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder, PaymentPriceMapping, Plan
+from apps.billing.models import CreditPackage, CreditRechargeOrder, MembershipTier, PaymentPriceMapping, Plan
 from apps.billing.schemas import CreditPackageIn
 
 
@@ -55,6 +55,11 @@ def plan_to_dict(plan: Plan) -> dict:
     if isinstance(paddle_mapping, list):
         paddle_mapping = paddle_mapping[0] if paddle_mapping else None
     metadata = dict(plan.metadata or {})
+    tier = None
+    if plan.plan_code:
+        tier = MembershipTier.objects.filter(code=plan.plan_code).first()
+    tier_benefits = tier.benefits if tier and isinstance(tier.benefits, list) else None
+    benefits = tier_benefits or (metadata.get("benefits") if isinstance(metadata.get("benefits"), list) else [])
     price_amount = str(metadata.get("price_amount") or "")
     price_currency = str(metadata.get("price_currency") or "USD").upper()
     if paddle_mapping:
@@ -68,8 +73,17 @@ def plan_to_dict(plan: Plan) -> dict:
         "workspace_product_id": str(plan.workspace_product_id) if plan.workspace_product_id else None,
         "slug": plan.slug,
         "name": plan.name,
-        "description": plan.description,
+        "description": tier.description if tier and tier.description else plan.description,
         "plan_code": plan.plan_code,
+        "tier_name": tier.name if tier else str(metadata.get("tier_name") or plan.plan_code or plan.name),
+        "benefits": [str(item) for item in benefits if str(item).strip()],
+        "badge": tier.badge if tier else str(metadata.get("badge") or ""),
+        "highlighted": bool(tier.highlighted if tier else metadata.get("highlighted", False)),
+        "annual_discount_percent": str(tier.annual_discount_percent if tier else metadata.get("annual_discount_percent") or "0"),
+        "activity_discount_percent": str(
+            tier.activity_discount_percent if tier else metadata.get("activity_discount_percent") or "0"
+        ),
+        "auto_generated": bool(metadata.get("auto_generated_yearly", False)),
         "monthly_credits": str(plan.monthly_credits),
         "billing_interval": plan.billing_interval,
         "price_amount": price_amount or "0.00",

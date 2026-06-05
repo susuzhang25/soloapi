@@ -71,18 +71,25 @@ import { formatRoutedModel } from '@/lib/request-log-display'
 import type { RequestLogRecord } from '@/lib/request-log-api'
 import {
   createAdminCreditPackage,
+  createMembershipTier,
   createAdminPlan,
   cancelRechargeOrder,
+  deleteAdminPlan,
+  deleteMembershipTier,
   listAdminCreditPackages,
+  listMembershipTiers,
   listAdminPlans,
   listAdminRechargeOrders,
   markRechargeOrderPaid,
+  updateMembershipTier,
   updateAdminPlan,
   updateAdminCreditPackage,
   type BillingPlan,
   type BillingPlanPayload,
   type CreditPackage,
   type CreditPackagePayload,
+  type MembershipTier,
+  type MembershipTierPayload,
   type RechargeOrder,
 } from '@/lib/user-api'
 
@@ -99,6 +106,7 @@ const usageRecords = ref<RequestLogRecord[]>([])
 const revenueRecords = ref<RevenueRecord[]>([])
 const creditPackages = ref<CreditPackage[]>([])
 const billingPlans = ref<BillingPlan[]>([])
+const membershipTiers = ref<MembershipTier[]>([])
 const rechargeOrders = ref<RechargeOrder[]>([])
 const usageTotal = ref(0)
 const revenueTotal = ref(0)
@@ -106,8 +114,10 @@ const isLoading = ref(false)
 const isBillingLoading = ref(false)
 const isPackageDialogOpen = ref(false)
 const isPlanDialogOpen = ref(false)
+const isTierDialogOpen = ref(false)
 const isSubmittingPackage = ref(false)
 const isSubmittingPlan = ref(false)
+const isSubmittingTier = ref(false)
 const orderActionId = ref<string | null>(null)
 const selectedBucket = ref('')
 const groupBy = ref<BusinessGroupBy>('day')
@@ -116,7 +126,10 @@ const modelFilter = ref('')
 const lossOnly = ref(false)
 const editingPackage = ref<CreditPackage | null>(null)
 const editingPlan = ref<BillingPlan | null>(null)
+const editingTier = ref<MembershipTier | null>(null)
 const packageStatusTarget = ref<CreditPackage | null>(null)
+const planDeleteTarget = ref<BillingPlan | null>(null)
+const tierDeleteTarget = ref<MembershipTier | null>(null)
 const packageManagementTab = ref<'subscription' | 'one_off'>('subscription')
 const orderStatusFilter = ref('all')
 const orderUserFilter = ref('')
@@ -201,13 +214,23 @@ const packageForm = reactive({
 })
 
 const planForm = reactive({
-  slug: '',
-  name: '',
-  description: '',
-  billing_interval: 'month' as 'month' | 'year',
+  plan_code: '',
   price_amount: '',
   price_currency: 'USD',
   monthly_credits: '',
+  is_active: true,
+  sort_order: '',
+})
+
+const tierForm = reactive({
+  code: '',
+  name: '',
+  description: '',
+  benefits_text: '',
+  badge: '',
+  highlighted: false,
+  annual_discount_percent: '16.67',
+  activity_discount_percent: '0',
   is_active: true,
   sort_order: '',
 })
@@ -353,15 +376,26 @@ function resetPackageForm() {
 
 function resetPlanForm() {
   editingPlan.value = null
-  planForm.slug = ''
-  planForm.name = ''
-  planForm.description = ''
-  planForm.billing_interval = 'month'
+  planForm.plan_code = membershipTiers.value.find(tier => tier.is_active)?.code || membershipTiers.value[0]?.code || ''
   planForm.price_amount = ''
   planForm.price_currency = 'USD'
   planForm.monthly_credits = ''
   planForm.is_active = true
   planForm.sort_order = ''
+}
+
+function resetTierForm() {
+  editingTier.value = null
+  tierForm.code = ''
+  tierForm.name = ''
+  tierForm.description = ''
+  tierForm.benefits_text = ''
+  tierForm.badge = ''
+  tierForm.highlighted = false
+  tierForm.annual_discount_percent = '16.67'
+  tierForm.activity_discount_percent = '0'
+  tierForm.is_active = true
+  tierForm.sort_order = ''
 }
 
 function openCreatePackageDialog() {
@@ -375,6 +409,11 @@ function openCreatePackageDialog() {
 function openCreatePlanDialog() {
   resetPlanForm()
   isPlanDialogOpen.value = true
+}
+
+function openCreateTierDialog() {
+  resetTierForm()
+  isTierDialogOpen.value = true
 }
 
 function openEditPackageDialog(pkg: CreditPackage) {
@@ -398,17 +437,30 @@ function openEditPackageDialog(pkg: CreditPackage) {
 }
 
 function openEditPlanDialog(plan: BillingPlan) {
+  if (plan.billing_interval !== 'month' || plan.auto_generated) return
   editingPlan.value = plan
-  planForm.slug = plan.slug
-  planForm.name = plan.name
-  planForm.description = plan.description || ''
-  planForm.billing_interval = plan.billing_interval === 'year' ? 'year' : 'month'
+  planForm.plan_code = plan.plan_code || plan.slug
   planForm.price_amount = plan.price_amount
   planForm.price_currency = plan.price_currency || 'USD'
   planForm.monthly_credits = plan.monthly_credits
   planForm.is_active = plan.is_active
   planForm.sort_order = String(plan.sort_order || 0)
   isPlanDialogOpen.value = true
+}
+
+function openEditTierDialog(tier: MembershipTier) {
+  editingTier.value = tier
+  tierForm.code = tier.code
+  tierForm.name = tier.name
+  tierForm.description = tier.description || ''
+  tierForm.benefits_text = (tier.benefits || []).join('\n')
+  tierForm.badge = tier.badge || ''
+  tierForm.highlighted = !!tier.highlighted
+  tierForm.annual_discount_percent = tier.annual_discount_percent || '16.67'
+  tierForm.activity_discount_percent = tier.activity_discount_percent || '0'
+  tierForm.is_active = tier.is_active
+  tierForm.sort_order = String(tier.sort_order || 0)
+  isTierDialogOpen.value = true
 }
 
 function toText(value: unknown): string {
@@ -448,11 +500,16 @@ function buildPackagePayload(): CreditPackagePayload {
 function buildPlanPayload(): BillingPlanPayload {
   const sortOrderText = toText(planForm.sort_order).trim()
   const sortOrder = sortOrderText ? Number(sortOrderText) : 0
+  const planCode = toText(planForm.plan_code).trim()
+  const tier = membershipTiers.value.find(item => item.code === planCode)
+  const slug = `${planCode}-monthly`
+  const name = `${tier?.name || planCode}`
   return {
-    slug: toText(planForm.slug).trim(),
-    name: toText(planForm.name).trim(),
-    description: toText(planForm.description).trim(),
-    billing_interval: planForm.billing_interval,
+    slug,
+    name,
+    description: tier?.description || '',
+    plan_code: planCode,
+    billing_interval: 'month',
     price_amount: toText(planForm.price_amount).trim() || '0',
     price_currency: toText(planForm.price_currency).trim() || 'USD',
     monthly_credits: toText(planForm.monthly_credits).trim() || '0',
@@ -460,6 +517,53 @@ function buildPlanPayload(): BillingPlanPayload {
     sort_order: Number.isFinite(sortOrder) ? Math.trunc(sortOrder) : 0,
   }
 }
+
+function buildTierPayload(): MembershipTierPayload {
+  const sortOrderText = toText(tierForm.sort_order).trim()
+  const sortOrder = sortOrderText ? Number(sortOrderText) : 0
+  return {
+    code: toText(tierForm.code).trim().toLowerCase(),
+    name: toText(tierForm.name).trim(),
+    description: toText(tierForm.description).trim(),
+    benefits: toText(tierForm.benefits_text).split('\n').map(item => item.trim()).filter(Boolean),
+    badge: toText(tierForm.badge).trim(),
+    highlighted: tierForm.highlighted,
+    annual_discount_percent: toText(tierForm.annual_discount_percent).trim() || '0',
+    activity_discount_percent: toText(tierForm.activity_discount_percent).trim() || '0',
+    is_active: tierForm.is_active,
+    sort_order: Number.isFinite(sortOrder) ? Math.trunc(sortOrder) : 0,
+  }
+}
+
+function planTierName(plan: BillingPlan): string {
+  return plan.tier_name || plan.plan_code || plan.name
+}
+
+function planIntervalLabel(plan: BillingPlan): string {
+  return plan.billing_interval === 'year' ? t('business.yearly') : t('business.monthly')
+}
+
+function editableMonthlyPlan(plans: BillingPlan[]): BillingPlan | null {
+  return plans.find(plan => plan.billing_interval === 'month' && !plan.auto_generated) || null
+}
+
+const billingPlanGroups = computed(() => {
+  const groups = new Map<string, BillingPlan[]>()
+  for (const plan of billingPlans.value) {
+    const key = plan.plan_code || plan.slug
+    groups.set(key, [...(groups.get(key) || []), plan])
+  }
+  return Array.from(groups.entries())
+    .map(([key, plans]) => ({
+      key,
+      tierName: planTierName(plans[0]),
+      description: plans.find(plan => plan.description)?.description || '',
+      highlighted: plans.some(plan => plan.highlighted),
+      badge: plans.find(plan => plan.badge)?.badge || '',
+      plans: plans.sort((a, b) => (a.billing_interval === 'month' ? 0 : 1) - (b.billing_interval === 'month' ? 0 : 1)),
+    }))
+    .sort((a, b) => (a.plans[0]?.sort_order || 0) - (b.plans[0]?.sort_order || 0))
+})
 
 function packageToPayload(pkg: CreditPackage): CreditPackagePayload {
   return {
@@ -637,7 +741,8 @@ async function fetchBusiness() {
 async function fetchBillingManagement() {
   isBillingLoading.value = true
   try {
-    const [plansResult, packagesResult, ordersResult] = await Promise.all([
+    const [tiersResult, plansResult, packagesResult, ordersResult] = await Promise.all([
+      listMembershipTiers(connection.value),
       listAdminPlans(connection.value),
       listAdminCreditPackages(connection.value),
       listAdminRechargeOrders(connection.value, {
@@ -646,6 +751,7 @@ async function fetchBillingManagement() {
         limit: 50,
       }),
     ])
+    membershipTiers.value = tiersResult
     billingPlans.value = plansResult
     creditPackages.value = packagesResult
     rechargeOrders.value = ordersResult
@@ -657,8 +763,8 @@ async function fetchBillingManagement() {
 }
 
 async function submitPlanForm() {
-  if (!toText(planForm.name).trim() || !toText(planForm.slug).trim()) {
-    setFeedback('error', t('business.planNameRequired'))
+  if (!toText(planForm.plan_code).trim()) {
+    setFeedback('error', t('business.tierRequired'))
     return
   }
   const sortOrderText = toText(planForm.sort_order).trim()
@@ -676,19 +782,53 @@ async function submitPlanForm() {
     const payload = buildPlanPayload()
     if (editingPlan.value) {
       const updated = await updateAdminPlan(connection.value, editingPlan.value.id, payload)
-      billingPlans.value = billingPlans.value.map(item => (item.id === updated.id ? updated : item))
       setFeedback('success', t('business.packageUpdated', { name: updated.name }))
     } else {
       const created = await createAdminPlan(connection.value, payload)
-      billingPlans.value = [created, ...billingPlans.value]
       setFeedback('success', t('business.packageCreated', { name: created.name }))
     }
+    await fetchBillingManagement()
     isPlanDialogOpen.value = false
     resetPlanForm()
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isSubmittingPlan.value = false
+  }
+}
+
+async function submitTierForm() {
+  if (!toText(tierForm.code).trim() || !toText(tierForm.name).trim()) {
+    setFeedback('error', t('business.tierNameRequired'))
+    return
+  }
+  const sortOrderText = toText(tierForm.sort_order).trim()
+  if (
+    !Number.isFinite(Number(toText(tierForm.annual_discount_percent).trim() || 0)) ||
+    !Number.isFinite(Number(toText(tierForm.activity_discount_percent).trim() || 0)) ||
+    (sortOrderText && !Number.isFinite(Number(sortOrderText)))
+  ) {
+    setFeedback('error', t('business.packageNumberInvalid'))
+    return
+  }
+  isSubmittingTier.value = true
+  feedback.value = null
+  try {
+    const payload = buildTierPayload()
+    if (editingTier.value) {
+      const updated = await updateMembershipTier(connection.value, editingTier.value.id, payload)
+      setFeedback('success', t('business.packageUpdated', { name: updated.name }))
+    } else {
+      const created = await createMembershipTier(connection.value, payload)
+      setFeedback('success', t('business.packageCreated', { name: created.name }))
+    }
+    await fetchBillingManagement()
+    isTierDialogOpen.value = false
+    resetTierForm()
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isSubmittingTier.value = false
   }
 }
 
@@ -740,6 +880,15 @@ function openPackageStatusConfirm(pkg: CreditPackage) {
   packageStatusTarget.value = pkg
 }
 
+function openPlanDeleteConfirm(plan: BillingPlan) {
+  if (plan.billing_interval !== 'month' || plan.auto_generated) return
+  planDeleteTarget.value = plan
+}
+
+function openTierDeleteConfirm(tier: MembershipTier) {
+  tierDeleteTarget.value = tier
+}
+
 async function togglePackageStatus() {
   const pkg = packageStatusTarget.value
   if (!pkg) return
@@ -756,6 +905,40 @@ async function togglePackageStatus() {
       status: updated.is_active ? t('common.enabled') : t('common.disabled'),
     }))
     packageStatusTarget.value = null
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
+  }
+}
+
+async function confirmDeletePlan() {
+  const plan = planDeleteTarget.value
+  if (!plan) return
+  orderActionId.value = plan.id
+  feedback.value = null
+  try {
+    await deleteAdminPlan(connection.value, plan.id)
+    await fetchBillingManagement()
+    setFeedback('success', t('business.planDeleted', { name: plan.name }))
+    planDeleteTarget.value = null
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
+  }
+}
+
+async function confirmDeleteTier() {
+  const tier = tierDeleteTarget.value
+  if (!tier) return
+  orderActionId.value = tier.id
+  feedback.value = null
+  try {
+    await deleteMembershipTier(connection.value, tier.id)
+    await fetchBillingManagement()
+    setFeedback('success', t('business.tierDeleted', { name: tier.name }))
+    tierDeleteTarget.value = null
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
@@ -973,7 +1156,52 @@ onMounted(refreshAll)
             </div>
           </CardHeader>
           <CardContent>
-            <div v-if="packageManagementTab === 'subscription'" class="w-full overflow-auto">
+            <div v-if="packageManagementTab === 'subscription'" class="space-y-5">
+              <div class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div class="text-sm font-medium text-slate-900">{{ t('business.tierManagement') }}</div>
+                    <p class="mt-1 text-xs text-slate-500">{{ t('business.tierManagementDescription') }}</p>
+                  </div>
+                  <Button variant="outline" size="sm" @click="openCreateTierDialog">
+                    <Plus class="mr-2 size-4" />
+                    {{ t('business.newTier') }}
+                  </Button>
+                </div>
+                <div class="mt-4 grid gap-3 md:grid-cols-3">
+                  <div v-for="tier in membershipTiers" :key="tier.id" class="rounded-lg border border-slate-200 bg-white p-3">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                          <span class="font-medium text-slate-950">{{ tier.name }}</span>
+                          <span v-if="tier.badge" class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">{{ tier.badge }}</span>
+                        </div>
+                        <div class="mt-1 font-mono text-xs text-slate-500">{{ tier.code }}</div>
+                      </div>
+                      <span :class="['shrink-0 rounded-full px-2 py-0.5 text-[11px]', tier.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600']">
+                        {{ tier.is_active ? t('common.active') : t('common.disabled') }}
+                      </span>
+                    </div>
+                    <p v-if="tier.description" class="mt-2 line-clamp-2 text-xs text-slate-500">{{ tier.description }}</p>
+                    <div class="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-500">
+                      <span>{{ t('business.annualDiscount') }} {{ tier.annual_discount_percent }}%</span>
+                      <span>{{ t('business.activityDiscount') }} {{ tier.activity_discount_percent }}%</span>
+                    </div>
+                    <div class="mt-3 flex justify-end gap-2">
+                      <Button variant="secondary" size="sm" @click="openEditTierDialog(tier)">
+                        <PencilLine class="mr-2 size-4" />
+                        {{ t('common.edit') }}
+                      </Button>
+                      <Button variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="openTierDeleteConfirm(tier)">
+                        <CircleX class="mr-2 size-4" />
+                        {{ t('common.delete') }}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="w-full overflow-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -986,34 +1214,73 @@ onMounted(refreshAll)
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  <TableRow v-for="plan in billingPlans" :key="plan.id">
+                  <TableRow v-for="group in billingPlanGroups" :key="group.key">
                     <TableCell>
-                      <div class="font-medium text-slate-900">{{ plan.name }}</div>
-                      <div class="mt-1 font-mono text-xs text-slate-500">{{ plan.slug }}</div>
+                      <div class="flex items-center gap-2">
+                        <span class="font-medium text-slate-900">{{ group.tierName }}</span>
+                        <span v-if="group.badge" class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">{{ group.badge }}</span>
+                        <span v-if="group.highlighted" class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">{{ t('business.highlighted') }}</span>
+                      </div>
+                      <div class="mt-1 font-mono text-xs text-slate-500">{{ group.key }}</div>
+                      <div v-if="group.description" class="mt-1 max-w-[260px] truncate text-xs text-slate-500">{{ group.description }}</div>
                     </TableCell>
-                    <TableCell>{{ plan.billing_interval === 'year' ? t('business.yearly') : t('business.monthly') }}</TableCell>
-                    <TableCell class="font-mono text-sm">{{ formatMoney(plan.price_amount, plan.price_currency) }}</TableCell>
-                    <TableCell class="text-xs text-slate-500">{{ formatCredits(plan.monthly_credits) }} {{ t('business.monthlyCredits') }}</TableCell>
                     <TableCell>
-                      <span :class="['inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium', plan.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600']">
-                        <span :class="['size-1.5 rounded-full', plan.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
-                        {{ plan.is_active ? t('common.active') : t('common.disabled') }}
-                      </span>
+                      <div class="flex flex-wrap gap-1.5">
+                        <span v-for="plan in group.plans" :key="plan.id" class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
+                          {{ planIntervalLabel(plan) }}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div class="space-y-1 font-mono text-xs">
+                        <div v-for="plan in group.plans" :key="plan.id">
+                          {{ planIntervalLabel(plan) }}: {{ formatMoney(plan.price_amount, plan.price_currency) }}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div class="space-y-1 text-xs text-slate-500">
+                        <div v-for="plan in group.plans" :key="plan.id">
+                          {{ planIntervalLabel(plan) }}: {{ formatCredits(plan.monthly_credits) }} {{ t('business.monthlyCredits') }}
+                        </div>
+                        <div v-if="group.plans[0]?.benefits?.length" class="pt-1 text-slate-400">
+                          {{ group.plans[0].benefits.slice(0, 2).join(' / ') }}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div class="flex flex-wrap gap-1.5">
+                        <span
+                          v-for="plan in group.plans"
+                          :key="plan.id"
+                          :class="['inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium', plan.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600']"
+                        >
+                          <span :class="['size-1.5 rounded-full', plan.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
+                          {{ planIntervalLabel(plan) }} {{ plan.is_active ? t('common.active') : t('common.disabled') }}
+                        </span>
+                      </div>
                     </TableCell>
                     <TableCell class="text-right">
-                      <Button variant="secondary" size="sm" @click="openEditPlanDialog(plan)">
-                        <PencilLine class="mr-2 size-4" />
-                        {{ t('common.edit') }}
-                      </Button>
+                      <div class="flex justify-end gap-2">
+                        <Button v-if="editableMonthlyPlan(group.plans)" variant="secondary" size="sm" @click="openEditPlanDialog(editableMonthlyPlan(group.plans)!)">
+                          <PencilLine class="mr-2 size-4" />
+                          {{ t('common.edit') }}
+                        </Button>
+                        <Button v-if="editableMonthlyPlan(group.plans)" variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="openPlanDeleteConfirm(editableMonthlyPlan(group.plans)!)">
+                          <CircleX class="mr-2 size-4" />
+                          {{ t('common.delete') }}
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
-                  <TableRow v-if="!billingPlans.length">
+                  <TableRow v-if="!billingPlanGroups.length">
                     <TableCell colspan="6" class="py-12 text-center text-sm text-slate-500">
                       {{ isBillingLoading ? t('business.loadingPackages') : t('business.noSubscriptionPlans') }}
                     </TableCell>
                   </TableRow>
                 </TableBody>
               </Table>
+              </div>
             </div>
             <div v-else class="w-full overflow-auto">
               <Table>
@@ -1264,52 +1531,33 @@ onMounted(refreshAll)
         </DialogHeader>
 
         <div class="grid gap-4 py-2">
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="space-y-2">
-              <Label for="plan-name">{{ t('common.name') }}</Label>
-              <Input id="plan-name" v-model="planForm.name" :placeholder="t('business.planNamePlaceholder')" />
-            </div>
-            <div class="space-y-2">
-              <Label for="plan-slug">Slug</Label>
-              <Input id="plan-slug" v-model="planForm.slug" class="font-mono text-xs" placeholder="pro-monthly" />
-            </div>
-          </div>
-
           <div class="space-y-2">
-            <Label for="plan-description">{{ t('business.packageDescription') }}</Label>
-            <Textarea id="plan-description" v-model="planForm.description" rows="3" :placeholder="t('business.packageDescriptionPlaceholder')" />
+            <Label>{{ t('business.selectTier') }}</Label>
+            <Select v-model="planForm.plan_code">
+              <SelectTrigger>
+                <SelectValue :placeholder="t('business.selectTier')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="tier in membershipTiers" :key="tier.code" :value="tier.code">
+                  {{ tier.name }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
-          <div class="grid gap-3 sm:grid-cols-4">
+          <div class="grid gap-3 sm:grid-cols-3">
             <div class="space-y-2">
-              <Label>{{ t('business.billingInterval') }}</Label>
-              <Select v-model="planForm.billing_interval">
-                <SelectTrigger>
-                  <SelectValue :placeholder="t('business.billingInterval')" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="month">{{ t('business.monthly') }}</SelectItem>
-                  <SelectItem value="year">{{ t('business.yearly') }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div class="space-y-2">
-              <Label for="plan-price">{{ t('business.price') }}</Label>
+              <Label for="plan-price">{{ t('business.monthlyPrice') }}</Label>
               <Input id="plan-price" v-model="planForm.price_amount" type="number" min="0" step="0.01" placeholder="19.00" />
             </div>
             <div class="space-y-2">
-              <Label for="plan-currency">{{ t('business.currency') }}</Label>
-              <Input id="plan-currency" v-model="planForm.price_currency" class="font-mono text-xs" disabled />
+              <Label for="plan-monthly-credits">{{ t('business.monthlyCredits') }}</Label>
+              <Input id="plan-monthly-credits" v-model="planForm.monthly_credits" type="number" min="0" step="0.0001" placeholder="1000" />
             </div>
             <div class="space-y-2">
               <Label for="plan-sort">{{ t('business.sortOrder') }}</Label>
               <Input id="plan-sort" v-model="planForm.sort_order" type="number" step="1" placeholder="0" />
             </div>
-          </div>
-
-          <div class="space-y-2">
-            <Label for="plan-monthly-credits">{{ t('business.monthlyCredits') }}</Label>
-            <Input id="plan-monthly-credits" v-model="planForm.monthly_credits" type="number" min="0" step="0.0001" placeholder="1000" />
           </div>
 
           <button
@@ -1330,6 +1578,95 @@ onMounted(refreshAll)
           <Button :disabled="isSubmittingPlan" @click="submitPlanForm">
             <LoaderCircle v-if="isSubmittingPlan" class="mr-2 size-4 animate-spin" />
             {{ editingPlan ? t('common.saveChanges') : t('business.createPackage') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog v-model:open="isTierDialogOpen">
+      <DialogContent class="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{{ editingTier ? t('business.editTier') : t('business.newTier') }}</DialogTitle>
+          <DialogDescription>
+            {{ t('business.tierDialogDescription') }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="grid gap-4 py-2">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label for="tier-code">{{ t('business.tierCode') }}</Label>
+              <Input id="tier-code" v-model="tierForm.code" class="font-mono text-xs" placeholder="plus" />
+            </div>
+            <div class="space-y-2">
+              <Label for="tier-name-input">{{ t('business.tierName') }}</Label>
+              <Input id="tier-name-input" v-model="tierForm.name" placeholder="Plus" />
+            </div>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label for="tier-badge">{{ t('business.badge') }}</Label>
+              <Input id="tier-badge" v-model="tierForm.badge" :placeholder="t('business.badgePlaceholder')" />
+            </div>
+            <div class="space-y-2">
+              <Label for="tier-sort">{{ t('business.sortOrder') }}</Label>
+              <Input id="tier-sort" v-model="tierForm.sort_order" type="number" step="1" placeholder="0" />
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <Label for="tier-description">{{ t('business.packageDescription') }}</Label>
+            <Textarea id="tier-description" v-model="tierForm.description" rows="2" :placeholder="t('business.packageDescriptionPlaceholder')" />
+          </div>
+
+          <div class="space-y-2">
+            <Label for="tier-benefits">{{ t('business.benefits') }}</Label>
+            <Textarea id="tier-benefits" v-model="tierForm.benefits_text" rows="4" :placeholder="t('business.benefitsPlaceholder')" />
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <Label for="tier-annual-discount">{{ t('business.annualDiscount') }}</Label>
+              <Input id="tier-annual-discount" v-model="tierForm.annual_discount_percent" type="number" min="0" max="100" step="0.01" placeholder="16.67" />
+            </div>
+            <div class="space-y-2">
+              <Label for="tier-activity-discount">{{ t('business.activityDiscount') }}</Label>
+              <Input id="tier-activity-discount" v-model="tierForm.activity_discount_percent" type="number" min="0" max="100" step="0.01" placeholder="0" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              :class="[
+                'inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
+                tierForm.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600',
+              ]"
+              @click="tierForm.is_active = !tierForm.is_active"
+            >
+              <span :class="['size-1.5 rounded-full', tierForm.is_active ? 'bg-emerald-500' : 'bg-slate-400']" />
+              {{ tierForm.is_active ? t('common.active') : t('common.disabled') }}
+            </button>
+            <button
+              type="button"
+              :class="[
+                'inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
+                tierForm.highlighted ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600',
+              ]"
+              @click="tierForm.highlighted = !tierForm.highlighted"
+            >
+              <span :class="['size-1.5 rounded-full', tierForm.highlighted ? 'bg-amber-500' : 'bg-slate-400']" />
+              {{ tierForm.highlighted ? t('business.highlighted') : t('business.notHighlighted') }}
+            </button>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="secondary" @click="isTierDialogOpen = false">{{ t('common.cancel') }}</Button>
+          <Button :disabled="isSubmittingTier" @click="submitTierForm">
+            <LoaderCircle v-if="isSubmittingTier" class="mr-2 size-4 animate-spin" />
+            {{ editingTier ? t('common.saveChanges') : t('business.createTier') }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1489,6 +1826,26 @@ onMounted(refreshAll)
       :loading="!!packageStatusTarget && orderActionId === packageStatusTarget.id"
       @confirm="togglePackageStatus"
       @cancel="packageStatusTarget = null"
+    />
+    <ConfirmDialog
+      :open="!!planDeleteTarget"
+      :title="t('business.deletePlanTitle')"
+      :description="t('business.deletePlanDescription', { name: planDeleteTarget?.name })"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      :loading="!!planDeleteTarget && orderActionId === planDeleteTarget.id"
+      @confirm="confirmDeletePlan"
+      @cancel="planDeleteTarget = null"
+    />
+    <ConfirmDialog
+      :open="!!tierDeleteTarget"
+      :title="t('business.deleteTierTitle')"
+      :description="t('business.deleteTierDescription', { name: tierDeleteTarget?.name })"
+      :confirm-label="t('common.delete')"
+      :cancel-label="t('common.cancel')"
+      :loading="!!tierDeleteTarget && orderActionId === tierDeleteTarget.id"
+      @confirm="confirmDeleteTier"
+      @cancel="tierDeleteTarget = null"
     />
   </div>
 </template>

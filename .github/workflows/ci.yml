@@ -126,6 +126,8 @@ jobs:
           trap 'rm -f .env' EXIT
           SOLOAPI_VERSION="ci-${GITHUB_SHA}" docker compose config --quiet
           SOLOAPI_VERSION="ci-${GITHUB_SHA}" docker compose --profile ops config --quiet
+          SOLOAPI_VERSION="ci-${GITHUB_SHA}" docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
+          SOLOAPI_VERSION="ci-${GITHUB_SHA}" docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ops config --quiet
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -176,7 +178,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GitHub Container Registry
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -191,10 +193,21 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Extract metadata
-        id: meta
+        id: api_meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          images: ${{ env.REGISTRY }}/jiugeli/soloapi-api
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha
+
+      - name: Extract web metadata
+        id: web_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/jiugeli/soloapi-web
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
             type=ref,event=branch
@@ -211,29 +224,41 @@ jobs:
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
             type=ref,event=tag
 
-      - name: Build and push
+      - name: Build and push API image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
           tags: |
-            ${{ steps.meta.outputs.tags }}
+            ${{ steps.api_meta.outputs.tags }}
             ${{ steps.dockerhub_meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: ${{ steps.api_meta.outputs.labels }}
           platforms: linux/amd64
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Build and push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+          tags: ${{ steps.web_meta.outputs.tags }}
+          labels: ${{ steps.web_meta.outputs.labels }}
+          platforms: linux/amd64
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
   deploy-staging:
-    name: Deploy Staging Container (dev)
+    name: Deploy Staging Images (dev)
     runs-on: ubuntu-latest
-    needs: [test, hygiene]
+    needs: [ghcr-image]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     timeout-minutes: 20
 
     steps:
-      - name: Deploy to staging container
+      - name: Deploy image stack to staging
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: soloapi.tech
@@ -253,31 +278,52 @@ jobs:
             export REPO_URL="https://ghfast.top/https://github.com/JiugeLi/soloapi.git"
             export BRANCH="dev"
             export APP_PORT="20040"
-            export PUBLIC_BASE_URL="http://soloapi.tech:20042"
-            export APP_USER="root"
-            export APP_GROUP="root"
-            export STAGING_RUNTIME="container"
-            export DEBUG="false"
-            export REQUIRE_AUTH="true"
-            export STAGING_SMOKE_ENABLED="${{ vars.STAGING_SMOKE_ENABLED || 'true' }}"
-            export STAGING_SMOKE_STRICT="${{ vars.STAGING_SMOKE_STRICT || 'true' }}"
-            export STAGING_SMOKE_MODELS="${{ vars.STAGING_SMOKE_MODELS }}"
-            export STAGING_SMOKE_SKIP_MODELS="${{ vars.STAGING_SMOKE_SKIP_MODELS || 'qwen3.6-plus' }}"
-            export STAGING_SMOKE_MAX_TOKENS="${{ vars.STAGING_SMOKE_MAX_TOKENS || '16' }}"
-            export DATABASE_URL="${{ secrets.STAGING_DATABASE_URL }}"
-            export REDIS_URL="${{ secrets.STAGING_REDIS_URL }}"
-            export DJANGO_SECRET_KEY="${{ secrets.STAGING_DJANGO_SECRET_KEY }}"
+            export SOLOAPI_VERSION="dev"
 
-            if [ -z "$DJANGO_SECRET_KEY" ]; then
-              export DJANGO_SECRET_KEY="django-insecure-staging-container-default-change-me"
+            if [ ! -d "$DEPLOY_DIR/.git" ]; then
+              mkdir -p "$DEPLOY_DIR"
+              git clone --branch "$BRANCH" "$REPO_URL" "$DEPLOY_DIR"
             fi
 
-            if [ -z "$DATABASE_URL" ]; then
-              export DATABASE_URL="postgresql://soloapi:changeme@soloapi-postgres:5432/soloapi_staging"
+            cd "$DEPLOY_DIR"
+            git remote set-url origin "$REPO_URL"
+            git fetch origin "$BRANCH"
+            git reset --hard "origin/$BRANCH"
+
+            if [ ! -f .env ]; then
+              cp .env.example .env
             fi
 
-            if [ -z "$REDIS_URL" ]; then
-              export REDIS_URL="redis://:changeme@soloapi-redis:6379/1"
+            upsert_env() {
+              key="$1"
+              value="$2"
+              if grep -q "^${key}=" .env; then
+                awk -v key="$key" -v value="$value" 'BEGIN { prefix = key "=" } index($0, prefix) == 1 { $0 = prefix value } { print }' .env > .env.tmp
+                mv .env.tmp .env
+              else
+                printf '%s=%s\n' "$key" "$value" >> .env
+              fi
+            }
+
+            upsert_env SOLOAPI_VERSION "$SOLOAPI_VERSION"
+            upsert_env SOLOAPI_API_IMAGE "ghcr.io/jiugeli/soloapi-api:$SOLOAPI_VERSION"
+            upsert_env SOLOAPI_WEB_IMAGE "ghcr.io/jiugeli/soloapi-web:$SOLOAPI_VERSION"
+            upsert_env APP_PORT "$APP_PORT"
+            upsert_env DEBUG "false"
+            upsert_env REQUIRE_AUTH "true"
+            upsert_env PUBLIC_BASE_URL "${{ vars.STAGING_PUBLIC_BASE_URL || 'http://soloapi.tech:20042' }}"
+            upsert_env DJANGO_SECRET_KEY "${{ secrets.STAGING_DJANGO_SECRET_KEY || 'django-insecure-staging-container-default-change-me' }}"
+            upsert_env POSTGRES_DB "${{ secrets.STAGING_POSTGRES_DB || 'soloapi_staging' }}"
+            upsert_env POSTGRES_USER "${{ secrets.STAGING_POSTGRES_USER || 'soloapi' }}"
+            upsert_env POSTGRES_PASSWORD "${{ secrets.STAGING_POSTGRES_PASSWORD || 'changeme' }}"
+            upsert_env REDIS_PASSWORD "${{ secrets.STAGING_REDIS_PASSWORD || 'changeme' }}"
+            upsert_env DJANGO_SUPERUSER_PASSWORD "${{ secrets.STAGING_DJANGO_SUPERUSER_PASSWORD || 'changeme' }}"
+
+            if [ -n "${{ secrets.GHCR_TOKEN }}" ]; then
+              echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME || github.actor }}" --password-stdin
             fi
 
-            curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/JiugeLi/soloapi/dev/scripts/install-staging.sh | bash
+            docker compose --env-file .env pull
+            docker compose --env-file .env --profile ops run --rm migrate
+            docker compose --env-file .env up -d --remove-orphans
+            docker compose --env-file .env ps

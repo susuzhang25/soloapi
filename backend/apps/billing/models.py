@@ -172,6 +172,38 @@ class Plan(models.Model):
         return self.name
 
 
+class MembershipTier(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code = models.SlugField(max_length=64, unique=True)
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    benefits = models.JSONField(default=list, blank=True)
+    badge = models.CharField(max_length=50, blank=True, default="")
+    highlighted = models.BooleanField(default=False)
+    annual_discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("16.67"))
+    activity_discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    is_active = models.BooleanField(default=True)
+    sort_order = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "membership_tiers"
+        ordering = ["sort_order", "name"]
+        indexes = [
+            models.Index(fields=["is_active", "sort_order"], name="tier_active_sort_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(annual_discount_percent__gte=0), name="tier_annual_discount_nonneg"),
+            models.CheckConstraint(condition=Q(annual_discount_percent__lte=100), name="tier_annual_discount_lte_100"),
+            models.CheckConstraint(condition=Q(activity_discount_percent__gte=0), name="tier_activity_discount_nonneg"),
+            models.CheckConstraint(condition=Q(activity_discount_percent__lte=100), name="tier_activity_discount_lte_100"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class PaymentPriceMapping(models.Model):
     ITEM_TYPE_CHOICES = [
         ("subscription", "Subscription"),

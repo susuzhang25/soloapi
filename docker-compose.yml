@@ -1,4 +1,66 @@
 services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: soloapi-caddy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      - ACME_EMAIL=${ACME_EMAIL:-admin@soloapi.cloud}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        sync_cert_permissions() {
+          find /data/caddy/certificates -type d -exec chmod 755 {} + 2>/dev/null || true
+          find /data/caddy/certificates \( -name '*.crt' -o -name '*.json' \) -exec chmod 644 {} + 2>/dev/null || true
+        }
+        sync_cert_permissions
+        while true; do sleep 60; sync_cert_permissions; done &
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - soloapi-caddy-data:/data
+      - soloapi-caddy-config:/config
+    networks:
+      - soloapi
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "caddy validate --config /etc/caddy/Caddyfile >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  web:
+    image: ${SOLOAPI_WEB_IMAGE:-ghcr.io/jiugeli/soloapi-web:${SOLOAPI_VERSION:-latest}}
+    container_name: soloapi-web
+    networks:
+      - soloapi
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
   postgres:
     image: postgres:16-alpine
     container_name: soloapi-postgres
@@ -46,16 +108,14 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: soloapi:local
-    container_name: soloapi-web
+  api:
+    image: ${SOLOAPI_API_IMAGE:-ghcr.io/jiugeli/soloapi-api:${SOLOAPI_VERSION:-latest}}
+    container_name: soloapi-api
     ports:
-      - "${APP_PORT:-20040}:8000"
+      - "127.0.0.1:${APP_PORT:-20040}:8000"
     volumes:
       - soloapi-app-data:/app/data
+      - soloapi-caddy-data:/caddy-data:ro
     env_file:
       - ./.env
     environment:
@@ -93,10 +153,7 @@ services:
       start_period: 40s
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: soloapi:local
+    image: ${SOLOAPI_API_IMAGE:-ghcr.io/jiugeli/soloapi-api:${SOLOAPI_VERSION:-latest}}
     container_name: soloapi-worker
     volumes:
       - soloapi-app-data:/app/data
@@ -137,10 +194,7 @@ services:
       start_period: 30s
 
   migrate:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: soloapi:local
+    image: ${SOLOAPI_API_IMAGE:-ghcr.io/jiugeli/soloapi-api:${SOLOAPI_VERSION:-latest}}
     container_name: soloapi-migrate
     profiles:
       - ops
@@ -176,10 +230,7 @@ services:
         max-file: "3"
 
   init-admin:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: soloapi:local
+    image: ${SOLOAPI_API_IMAGE:-ghcr.io/jiugeli/soloapi-api:${SOLOAPI_VERSION:-latest}}
     container_name: soloapi-init-admin
     profiles:
       - ops
@@ -242,5 +293,7 @@ networks:
 
 volumes:
   soloapi-app-data:
+  soloapi-caddy-data:
+  soloapi-caddy-config:
   soloapi-postgres-data:
   soloapi-redis-data:

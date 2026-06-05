@@ -27,9 +27,6 @@ COPY backend/apps/ apps/
 COPY backend/gateway/ gateway/
 COPY backend/soloapi/ soloapi/
 
-# Frontend static files (pre-built by CI or locally via: cd frontend && npm ci && npm run build)
-COPY frontend/dist/ ./frontend_dist/
-
 ENV DJANGO_SETTINGS_MODULE=soloapi.settings
 RUN DJANGO_SECRET_KEY=django-insecure-build-only-not-for-runtime python manage.py collectstatic --noinput \
     && (find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true)

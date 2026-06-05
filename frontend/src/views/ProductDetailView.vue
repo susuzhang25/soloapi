@@ -52,6 +52,7 @@ import {
 import { retryProductDatabase } from '@/lib/database-api'
 import { listDeploymentIntegrations, type DeploymentIntegration } from '@/lib/deployment-api'
 import { displayProviderName } from '@/lib/provider-display'
+import { getLoginSettings, type LoginSettings } from '@/lib/settings-api'
 import {
   createProductDeploymentBinding,
   createProductConfigVersion,
@@ -110,7 +111,7 @@ import {
 } from '@/lib/product-api'
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'analytics' | 'users' | 'models' | 'api_keys' | 'packages' | 'payment' | 'domains' | 'resources' | 'settings' | 'capabilities' | 'versions'
+type Tab = 'overview' | 'users' | 'models' | 'commerce' | 'domains' | 'versions' | 'config'
 type PaymentProviderRecord = NonNullable<ProductPaymentResponse['platform_payment_providers']>[number]
 
 const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
@@ -133,6 +134,7 @@ const productPackages = ref<ProductPackagesResponse | null>(null)
 const productDomains = ref<ProductDomain[]>([])
 const domainZones = ref<DomainZone[]>([])
 const productLoginSettings = ref<ProductLoginSettings | null>(null)
+const platformLoginSettings = ref<LoginSettings | null>(null)
 const currentConfig = ref<ProductCurrentConfig | null>(null)
 const configVersions = ref<ProductConfigVersion[]>([])
 const releases = ref<ProductRelease[]>([])
@@ -196,10 +198,40 @@ const loginForm = ref<ProductLoginSettings>({
   email_login_enabled: true,
   email_registration_enabled: true,
   email_code_login_enabled: true,
-  google: { enabled: false, client_id: '', client_secret: '' },
-  github: { enabled: false, client_id: '', client_secret: '' },
+  google: { enabled: false },
+  github: { enabled: false },
   callback_url: '',
   domains: [],
+})
+const googlePlatformConfigured = computed(() => {
+  const settings = platformLoginSettings.value
+  return !!(settings?.google_login_enabled && settings.google_client_ids?.trim() && settings.google_client_secret?.trim())
+})
+const githubPlatformConfigured = computed(() => {
+  const settings = platformLoginSettings.value
+  return !!(settings?.github_login_enabled && settings.github_client_id?.trim() && settings.github_client_secret?.trim())
+})
+const googlePlatformStatusText = computed(() => {
+  const settings = platformLoginSettings.value
+  if (!settings) return '平台 Google OAuth 配置读取中。'
+  const missing: string[] = []
+  if (!settings.google_login_enabled) missing.push('未启用')
+  if (!settings.google_client_ids?.trim()) missing.push('Client ID')
+  if (!settings.google_client_secret?.trim()) missing.push('Client Secret')
+  return missing.length
+    ? `平台 Google OAuth 未配置完整：${missing.join('、')}。前台不会显示 Google 登录按钮。`
+    : '平台 Google OAuth 已配置完整，勾选后前台会显示 Google 登录按钮。'
+})
+const githubPlatformStatusText = computed(() => {
+  const settings = platformLoginSettings.value
+  if (!settings) return '平台 GitHub OAuth 配置读取中。'
+  const missing: string[] = []
+  if (!settings.github_login_enabled) missing.push('未启用')
+  if (!settings.github_client_id?.trim()) missing.push('Client ID')
+  if (!settings.github_client_secret?.trim()) missing.push('Client Secret')
+  return missing.length
+    ? `平台 GitHub OAuth 未配置完整：${missing.join('、')}。前台不会显示 GitHub 登录按钮。`
+    : '平台 GitHub OAuth 已配置完整，勾选后前台会显示 GitHub 登录按钮。'
 })
 
 const bindingForm = ref({
@@ -216,14 +248,10 @@ const tabs = computed<Array<{ id: Tab; label: string; capability?: string }>>(()
   if (!product.value) return []
   const enabled = product.value?.enabled_capabilities || {}
   const items: Array<{ id: Tab; label: string; capability?: string }> = [{ id: 'overview', label: '概览' }]
-  if (enabled.usage_metering) items.push({ id: 'analytics', label: '数据分析', capability: 'usage_metering' })
   if (enabled.product_user_management) items.push({ id: 'users', label: '用户管理', capability: 'product_user_management' })
   if (enabled.ai_gateway) items.push({ id: 'models', label: '模型管理', capability: 'ai_gateway' })
-  if (enabled.api_management) items.push({ id: 'api_keys', label: 'API Key', capability: 'api_management' })
-  if (enabled.billing) items.push({ id: 'packages', label: '套餐管理', capability: 'billing' })
-  if (enabled.payment) items.push({ id: 'payment', label: '支付设置', capability: 'payment' })
-  if (enabled.database) items.push({ id: 'resources', label: '资源绑定', capability: 'database' })
-  items.push({ id: 'domains', label: '域名登录' }, { id: 'versions', label: '版本管理' }, { id: 'settings', label: '基础设置' }, { id: 'capabilities', label: '能力配置' })
+  if (enabled.billing || enabled.payment) items.push({ id: 'commerce', label: '套餐支付' })
+  items.push({ id: 'domains', label: '登录域名' }, { id: 'versions', label: '版本管理' }, { id: 'config', label: '产品配置' })
   return items
 })
 const productTypes: ProductType[] = ['app', 'api', 'router', 'agent', 'workflow']
@@ -422,7 +450,19 @@ async function loadAll() {
     const productData = await getProduct(connection.value, workspaceId.value, productId.value)
     product.value = productData
     const enabled = productData.enabled_capabilities || {}
-    const [resourceData, integrationList, summaryData, usersData, modelsData, paymentData, packagesData, domainsData, zonesData, loginSettingsData] = await Promise.all([
+    const [
+      resourceData,
+      integrationList,
+      summaryData,
+      usersData,
+      modelsData,
+      paymentData,
+      packagesData,
+      domainsData,
+      zonesData,
+      loginSettingsData,
+      platformLoginData,
+    ] = await Promise.all([
       getProductResources(connection.value, workspaceId.value, productId.value),
       listDeploymentIntegrations(connection.value),
       getProductConsole(connection.value, workspaceId.value, productId.value),
@@ -433,6 +473,7 @@ async function loadAll() {
       listProductDomains(connection.value, workspaceId.value, productId.value),
       listDomainZones(connection.value, workspaceId.value),
       getProductLoginSettings(connection.value, workspaceId.value, productId.value),
+      getLoginSettings(connection.value),
     ])
     resources.value = resourceData
     consoleSummary.value = summaryData
@@ -443,6 +484,7 @@ async function loadAll() {
     productDomains.value = domainsData
     domainZones.value = zonesData.filter((item) => item.domain)
     productLoginSettings.value = loginSettingsData
+    platformLoginSettings.value = platformLoginData
     integrations.value = integrationList
     if (!bindingForm.value.deployment_integration_id && integrationList.length) {
       bindingForm.value.deployment_integration_id = integrationList[0].id
@@ -1129,7 +1171,7 @@ onMounted(loadAll)
       </div>
     </section>
 
-    <section v-if="activeTab === 'analytics'" class="space-y-5">
+    <section v-if="activeTab === 'overview'" class="space-y-5">
       <div class="grid gap-4 md:grid-cols-4">
         <Card>
           <CardContent class="px-4 py-3">
@@ -1315,7 +1357,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'api_keys'" class="space-y-5">
+    <section v-if="activeTab === 'overview' && product?.enabled_capabilities?.api_management" class="space-y-5">
       <Card>
         <CardHeader><CardTitle class="flex items-center gap-2 text-base"><KeyRound class="size-4" />API Key</CardTitle></CardHeader>
         <CardContent class="text-sm text-slate-600">
@@ -1324,7 +1366,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'packages'" class="space-y-5">
+    <section v-if="activeTab === 'commerce' && product?.enabled_capabilities?.billing" class="space-y-5">
       <Card>
         <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle class="flex items-center gap-2 text-base"><PackagePlus class="size-4" />套餐管理</CardTitle>
@@ -1380,7 +1422,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'payment'" class="space-y-5">
+    <section v-if="activeTab === 'commerce' && product?.enabled_capabilities?.payment" class="space-y-5">
       <Card>
         <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle class="flex items-center gap-2 text-base"><CreditCard class="size-4" />支付设置</CardTitle>
@@ -1424,15 +1466,6 @@ onMounted(loadAll)
         <Card>
           <CardHeader class="gap-3 sm:flex-row sm:items-center sm:justify-between">
             <CardTitle class="flex items-center gap-2 text-base"><Globe2 class="size-4" />产品访问域名</CardTitle>
-            <Button
-              v-if="loginForm.callback_url"
-              size="sm"
-              variant="outline"
-              @click="copyText(loginForm.callback_url, 'OAuth 回调地址')"
-            >
-              <Copy class="size-4" />
-              复制回调地址
-            </Button>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
@@ -1538,26 +1571,30 @@ onMounted(loadAll)
               Google
               <input v-model="loginForm.google.enabled" type="checkbox" class="size-4" />
             </label>
-            <Input v-model="loginForm.google.client_id" placeholder="Google Client ID" />
-            <Input v-model="loginForm.google.client_secret" placeholder="Google Client Secret" type="password" />
+            <p class="text-xs leading-5 text-slate-500">使用平台统一的 SoloAPI Cloud Google OAuth 配置。</p>
+            <p
+              class="flex items-start gap-1.5 text-xs leading-5"
+              :class="googlePlatformConfigured ? 'text-emerald-600' : 'text-amber-600'"
+            >
+              <CheckCircle2 v-if="googlePlatformConfigured" class="mt-0.5 size-3.5 shrink-0" />
+              <AlertTriangle v-else class="mt-0.5 size-3.5 shrink-0" />
+              <span>{{ googlePlatformStatusText }}</span>
+            </p>
           </div>
           <div class="space-y-3 rounded border border-slate-200 px-3 py-3">
             <label class="flex items-center justify-between gap-3 font-medium text-slate-900">
               GitHub
               <input v-model="loginForm.github.enabled" type="checkbox" class="size-4" />
             </label>
-            <Input v-model="loginForm.github.client_id" placeholder="GitHub Client ID" />
-            <Input v-model="loginForm.github.client_secret" placeholder="GitHub Client Secret" type="password" />
-          </div>
-          <div class="xl:col-span-3 flex flex-col gap-3 rounded border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div class="font-medium text-slate-900">OAuth 回调地址</div>
-              <div class="mt-1 break-all">{{ loginForm.callback_url || '绑定主域名后生成' }}</div>
-            </div>
-            <Button variant="outline" :disabled="!loginForm.callback_url" @click="copyText(loginForm.callback_url, 'OAuth 回调地址')">
-              <Copy class="size-4" />
-              复制
-            </Button>
+            <p class="text-xs leading-5 text-slate-500">使用平台统一的 SoloAPI Cloud GitHub OAuth 配置。</p>
+            <p
+              class="flex items-start gap-1.5 text-xs leading-5"
+              :class="githubPlatformConfigured ? 'text-emerald-600' : 'text-amber-600'"
+            >
+              <CheckCircle2 v-if="githubPlatformConfigured" class="mt-0.5 size-3.5 shrink-0" />
+              <AlertTriangle v-else class="mt-0.5 size-3.5 shrink-0" />
+              <span>{{ githubPlatformStatusText }}</span>
+            </p>
           </div>
           <div class="xl:col-span-3">
             <Button :disabled="saving" @click="saveLoginSettings">
@@ -1735,7 +1772,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'settings'" class="max-w-3xl">
+    <section v-if="activeTab === 'config'" class="max-w-3xl">
       <Card>
         <CardHeader><CardTitle class="text-base">{{ t('products.detail.tabs.settings') }}</CardTitle></CardHeader>
         <CardContent class="grid gap-4 md:grid-cols-2">
@@ -1774,7 +1811,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'resources' && isBuiltinProduct" class="max-w-4xl">
+    <section v-if="activeTab === 'overview' && product?.enabled_capabilities?.database && isBuiltinProduct" class="max-w-4xl">
       <Card>
         <CardHeader>
           <CardTitle class="flex items-center gap-2 text-base">
@@ -1808,7 +1845,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-else-if="activeTab === 'resources'" class="grid gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
+    <section v-if="activeTab === 'overview' && product?.enabled_capabilities?.database && !isBuiltinProduct" class="grid gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
       <div class="space-y-5">
         <Card>
           <CardHeader><CardTitle class="text-base">{{ t('products.resources.databaseTitle') }}</CardTitle></CardHeader>
@@ -1917,7 +1954,7 @@ onMounted(loadAll)
       </Card>
     </section>
 
-    <section v-if="activeTab === 'capabilities'" class="max-w-4xl">
+    <section v-if="activeTab === 'config'" class="max-w-4xl">
       <Card>
         <CardHeader><CardTitle class="text-base">{{ t('products.detail.tabs.capabilities') }}</CardTitle></CardHeader>
         <CardContent class="space-y-4">
@@ -2026,7 +2063,7 @@ onMounted(loadAll)
             <Input v-model="packageForm.name" />
           </div>
           <div class="grid gap-2">
-            <Label>套餐类型</Label>
+            <Label>发放内容</Label>
             <select v-model="packageForm.package_type" class="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">
               <option value="credit">积分</option>
               <option value="request_quota">请求次数</option>

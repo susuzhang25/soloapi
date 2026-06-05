@@ -42,6 +42,11 @@ def get_gateway_settings(request):
         "mbd_enabled": ps.mbd_enabled,
         "mbd_app_id": ps.mbd_app_id or "",
         "mbd_app_key": ("****" + ps.mbd_app_key[-4:]) if ps.mbd_app_key else "",
+        "cdn_enabled": gs.cdn_enabled,
+        "cdn_provider": gs.cdn_provider or "cloudflare",
+        "cdn_origin_host": gs.cdn_origin_host or "",
+        "cdn_primary_domain": gs.cdn_primary_domain or "soloapi.cloud",
+        "cdn_wildcard_domain": gs.cdn_wildcard_domain or "*.soloapi.cloud",
         "updated_at": gs.updated_at.isoformat() if gs.updated_at else "",
     }
 

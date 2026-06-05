@@ -17,7 +17,7 @@ from gateway.models import ApiKey, ModelMapping, RequestLog, VirtualModel
 from gateway.services.quota import expire_stale_quotas
 from ninja.errors import HttpError
 
-from apps.billing.models import UserRequestQuota
+from apps.billing.models import Subscription, UserRequestQuota
 from apps.billing.schemas import RequestQuotaOut
 from apps.products.models import ModelPricing
 from apps.products.services import BootstrapResult, ProductInstallationService, product_enabled_model_ids, resolve_product_domain_context
@@ -65,7 +65,12 @@ def _usage_period_stats(logs):
 @api.get("/user/api-keys", response=list[UserApiKeyOut], tags=["User"])
 @_require_auth
 def list_my_keys(request):
-    keys = request.api_user.api_keys.filter(visibility="user_visible")
+    product_context = _user_product_context_or_403(request)
+    keys = request.api_user.api_keys.filter(
+        visibility="user_visible",
+        workspace_product=product_context.workspace_product,
+        product_user=product_context.product_user,
+    )
     return [
         {
             "id": str(k.id),
@@ -102,7 +107,7 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
     key = ApiKey.objects.create(
         name=name,
         key_hash=key_hash,
-        key_value="",
+        key_value=raw,
         key_prefix=prefix,
         user=request.api_user,
         account=request.api_user,
@@ -133,7 +138,14 @@ def create_my_key(request, name: str, daily_limit_usd: str = ""):
 @api.delete("/user/api-keys/{key_id}", tags=["User"])
 @_require_auth
 def delete_my_key(request, key_id: str):
-    key = ApiKey.objects.filter(pk=key_id, user=request.api_user, visibility="user_visible").first()
+    product_context = _user_product_context_or_403(request)
+    key = ApiKey.objects.filter(
+        pk=key_id,
+        user=request.api_user,
+        visibility="user_visible",
+        workspace_product=product_context.workspace_product,
+        product_user=product_context.product_user,
+    ).first()
     if key:
         key.delete()
     return {"detail": "已删除"}
@@ -238,6 +250,61 @@ def user_dashboard(request):
         "active_api_keys": active_keys,
         "today": _usage_period_stats(today_logs),
         "total": _usage_period_stats(all_logs),
+    }
+
+
+@api.get("/user/membership", tags=["User"])
+@_require_auth
+def user_membership(request):
+    product_context = _user_product_context_or_403(request)
+    subscription = (
+        Subscription.objects.select_related("plan")
+        .filter(
+            workspace_product=product_context.workspace_product,
+            workspace=product_context.workspace,
+            status__in=["active", "trialing"],
+        )
+        .filter(Q(metadata__soloapi_account_id=str(request.api_user.pk)) | Q(metadata__custom_data__soloapi_account_id=str(request.api_user.pk)) | Q(metadata__soloapi_account_id__isnull=True, workspace__owner_account=request.api_user))
+        .order_by("-current_period_ends_at", "-created_at")
+        .first()
+    )
+    if not subscription:
+        return {
+            "status": "free",
+            "tier_code": "free",
+            "tier_name": "Free",
+            "plan_name": "",
+            "billing_interval": "",
+            "current_period_starts_at": None,
+            "current_period_ends_at": None,
+            "period_credits": "0",
+            "period_spent_credits": "0",
+            "period_remaining_credits": "0",
+        }
+
+    period_logs = RequestLog.objects.filter(
+        user=request.api_user,
+        workspace_product=product_context.workspace_product,
+    )
+    if subscription.current_period_starts_at:
+        period_logs = period_logs.filter(created_at__gte=subscription.current_period_starts_at)
+    if subscription.current_period_ends_at:
+        period_logs = period_logs.filter(created_at__lt=subscription.current_period_ends_at)
+    spent = period_logs.aggregate(total=Sum("charged_credits"))["total"] or Decimal("0")
+    credits = subscription.plan.monthly_credits
+    remaining = max(Decimal("0"), credits - spent)
+    metadata = dict(subscription.plan.metadata or {})
+    return {
+        "status": subscription.status,
+        "tier_code": subscription.plan.plan_code or subscription.plan.slug,
+        "tier_name": str(metadata.get("tier_name") or subscription.plan.plan_code or subscription.plan.name),
+        "plan_name": subscription.plan.name,
+        "billing_interval": subscription.plan.billing_interval,
+        "current_period_starts_at": _ts(subscription.current_period_starts_at),
+        "current_period_ends_at": _ts(subscription.current_period_ends_at),
+        "period_credits": str(credits),
+        "period_spent_credits": str(spent),
+        "period_remaining_credits": str(remaining),
     }
 
 

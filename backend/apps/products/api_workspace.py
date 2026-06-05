@@ -2214,7 +2214,7 @@ def create_my_workspace_product_api_key(request, workspace_product_id: str, payl
     key = ApiKey.objects.create(
         name=payload.name,
         key_hash=hashlib.sha256(raw.encode()).hexdigest(),
-        key_value="",
+        key_value=raw,
         key_prefix=raw[:16],
         user=request.api_user,
         account=request.api_user,

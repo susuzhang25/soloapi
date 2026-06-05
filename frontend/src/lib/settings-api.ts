@@ -270,6 +270,11 @@ export interface GatewaySettings {
   log_level: string
   request_trace_enabled: boolean
   log_request_body: boolean
+  cdn_enabled: boolean
+  cdn_provider: 'cloudflare' | 'edgeone'
+  cdn_origin_host: string
+  cdn_primary_domain: string
+  cdn_wildcard_domain: string
   updated_at: string
 }
 
@@ -387,9 +392,12 @@ export interface LoginSettings {
   resend_from_name: string
   google_login_enabled: boolean
   google_client_ids: string
+  google_client_secret: string
   github_login_enabled: boolean
   github_client_id: string
   github_client_secret: string
+  google_redirect_uri: string
+  github_redirect_uri: string
   updated_at: string
 }
 

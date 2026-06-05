@@ -1,0 +1,35 @@
+services:
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: soloapi-web:local
+    pull_policy: build
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi-api:local
+    pull_policy: build
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi-api:local
+    pull_policy: build
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi-api:local
+    pull_policy: build
+
+  init-admin:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soloapi-api:local
+    pull_policy: build

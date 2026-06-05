@@ -17,7 +17,7 @@ auth_api = NinjaAPI(
 )
 
 # Import app routers/endpoints so decorators are executed.
-from gateway.api import admin, admin_backup, admin_deployments, admin_logs, admin_settings, auth, user  # noqa: E402, F401
+from gateway.api import admin, admin_backup, admin_deployments, admin_logs, admin_settings, admin_sites, auth, user  # noqa: E402, F401
 
 from apps.billing.api_admin import router as billing_admin_router  # noqa: E402
 from apps.billing.api_user import router as billing_user_router  # noqa: E402
@@ -40,3 +40,4 @@ api.add_router("", admin_logs.router)
 api.add_router("", admin_settings.router)
 api.add_router("", admin_backup.router)
 api.add_router("", admin_deployments.router)
+api.add_router("", admin_sites.router)

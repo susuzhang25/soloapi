@@ -152,6 +152,12 @@ DJANGO_SUPERUSER_PASSWORD= # admin login password
 docker compose --env-file .env up -d
 ```
 
+For local development with locally rebuilt application images:
+
+```bash
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
+
 First launch auto-migrates the database and creates the admin account.
 
 | Service | Address |
@@ -171,7 +177,7 @@ First launch auto-migrates the database and creates the admin account.
 ### Update
 
 ```bash
-docker compose --env-file .env pull backend
+docker compose --env-file .env pull
 docker compose --env-file .env up -d
 ```
 
@@ -206,7 +212,7 @@ All settings are managed via `.env`. Key configuration groups:
 | `MAX_KEY_ATTEMPTS_PER_PROVIDER` | Max retries per provider key | `3` |
 | `REQUEST_TIMEOUT` | Upstream request timeout (seconds) | `120` |
 | `STREAM_TIMEOUT` | Streaming response timeout (seconds) | `300` |
-| `REQUIRE_AUTH` | Require API key for proxy access | `false` |
+| `REQUIRE_AUTH` | Require API key for proxy access | `true` |
 | `LOG_LEVEL` | Logging verbosity | `INFO` |
 
 ### Provider Key Pool
@@ -386,7 +392,13 @@ print(message.content[0].text)
 docker compose --env-file .env up -d
 ```
 
-Services: `backend` (ASGI), `worker` (task queue + auto-backup), `postgres`, `redis`.
+Production Compose pulls images and starts `caddy`, `web`, `api`, `worker`, `postgres`, and `redis`.
+
+For development, use the override file to rebuild only the application containers locally:
+
+```bash
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
 
 #### One-off operations (profile: ops)
 
@@ -397,20 +409,6 @@ docker compose --env-file .env --profile ops run --rm migrate
 # Create/update admin
 docker compose --env-file .env --profile ops run --rm init-admin
 ```
-
-### Bare-Metal Staging
-
-The [`scripts/install-staging.sh`](scripts/install-staging.sh) script performs full deployment:
-
-```bash
-# Requires: git, npm, uv (Python package manager)
-# Installs: Python deps → runs migrations → builds frontend → starts systemd services
-curl -fsSL https://github.com/JiugeLi/soloapi/raw/dev/scripts/install-staging.sh | bash
-```
-
-Supports two runtimes:
-- **systemd** (default) — Installs 4 systemd services: web, worker, health probe, backup scheduler
-- **container** — Manages background processes via PID files
 
 ### Environment Variables
 
@@ -429,10 +427,12 @@ Full list: [`.env.example`](.env.example)
 
 | Tag | Source |
 |---|---|
-| `ghcr.io/jiugeli/soloapi:latest` | Latest release (main/master branch) |
-| `ghcr.io/jiugeli/soloapi:<commit-sha>` | Specific commit |
-| `ghcr.io/jiugeli/soloapi:<tag>` | Tagged release |
-| `docker.io/jiugeli/soloapi:*` | Mirror on Docker Hub |
+| `ghcr.io/jiugeli/soloapi-api:latest` | Latest API image (main/master branch) |
+| `ghcr.io/jiugeli/soloapi-web:latest` | Latest web image (main/master branch) |
+| `ghcr.io/jiugeli/soloapi-api:dev` | Staging API image from `dev` |
+| `ghcr.io/jiugeli/soloapi-web:dev` | Staging web image from `dev` |
+| `ghcr.io/jiugeli/soloapi-api:<tag>` | Tagged API release |
+| `ghcr.io/jiugeli/soloapi-web:<tag>` | Tagged web release |
 
 ---
 
@@ -461,7 +461,8 @@ GitHub Actions runs on every push:
 
 1. **test** — `makemigrations --check` + pytest (PostgreSQL + Redis service containers)
 2. **hygiene** — `ruff check` + `ruff format --check`
-3. **ghcr-image** — Build & push Docker image to GHCR and Docker Hub
+3. **ghcr-image** — Build & push API and web images
+4. **deploy-staging** — On `dev`, pull images and deploy the Compose stack to staging
 
 ---
 

@@ -187,13 +187,9 @@ def product_login_config(workspace_product: WorkspaceProduct) -> dict:
         "email_code_login_enabled": bool(config.get("email_code_login_enabled", True)),
         "google": {
             "enabled": bool(google.get("enabled", False)),
-            "client_id": str(google.get("client_id") or "").strip(),
-            "client_secret": str(google.get("client_secret") or "").strip(),
         },
         "github": {
             "enabled": bool(github.get("enabled", False)),
-            "client_id": str(github.get("client_id") or "").strip(),
-            "client_secret": str(github.get("client_secret") or "").strip(),
         },
     }
 
@@ -208,13 +204,9 @@ def set_product_login_config(workspace_product: WorkspaceProduct, config: dict) 
             "email_code_login_enabled": bool(config.get("email_code_login_enabled", True)),
             "google": {
                 "enabled": bool((config.get("google") or {}).get("enabled", False)),
-                "client_id": str((config.get("google") or {}).get("client_id") or "").strip(),
-                "client_secret": str((config.get("google") or {}).get("client_secret") or "").strip(),
             },
             "github": {
                 "enabled": bool((config.get("github") or {}).get("enabled", False)),
-                "client_id": str((config.get("github") or {}).get("client_id") or "").strip(),
-                "client_secret": str((config.get("github") or {}).get("client_secret") or "").strip(),
             },
         }
     )

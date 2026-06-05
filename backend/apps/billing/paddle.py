@@ -22,7 +22,7 @@ from apps.billing.models import (
     Plan,
     Subscription,
 )
-from apps.billing.services import PackageGrantService
+from apps.billing.services import PackageGrantService, SubscriptionPurchaseService
 from apps.payment.models import PaymentSettings
 from apps.products.models import WorkspaceProduct
 from apps.products.services import ProductInstallationService
@@ -48,6 +48,15 @@ class PaddleCheckoutPayload:
 
 class PaddleBillingService:
     SIGNATURE_TOLERANCE_SECONDS = 300
+
+    @staticmethod
+    def product_display_name(workspace_product: WorkspaceProduct | None) -> str:
+        if not workspace_product:
+            return "SoloAPI"
+        name = str(workspace_product.instance_name or "").strip()
+        if not name and getattr(workspace_product, "product_definition", None):
+            name = str(workspace_product.product_definition.name or "").strip()
+        return name or "SoloAPI"
 
     @staticmethod
     def api_base_url(*, sandbox: bool) -> str:
@@ -101,6 +110,30 @@ class PaddleBillingService:
     @classmethod
     def get_price(cls, *, api_key: str, sandbox: bool, price_id: str) -> dict:
         return cls._get(api_key=api_key, sandbox=sandbox, path=f"/prices/{price_id}")
+
+    @classmethod
+    def get_transaction(cls, *, api_key: str, sandbox: bool, transaction_id: str) -> dict:
+        return cls._get(api_key=api_key, sandbox=sandbox, path=f"/transactions/{transaction_id}")
+
+    @classmethod
+    def get_transaction_invoice_url(
+        cls,
+        *,
+        api_key: str,
+        sandbox: bool,
+        transaction_id: str,
+        disposition: str = "attachment",
+    ) -> str:
+        payload = cls._get(
+            api_key=api_key,
+            sandbox=sandbox,
+            path=f"/transactions/{transaction_id}/invoice?disposition={disposition}",
+        )
+        data = payload.get("data") if isinstance(payload, dict) else {}
+        url = str((data or {}).get("url") or "")
+        if not url:
+            raise ValueError("Paddle invoice URL is not available")
+        return url
 
     @classmethod
     def _get(cls, *, api_key: str, sandbox: bool, path: str) -> dict:
@@ -179,6 +212,7 @@ class PaddleBillingService:
             raise ValueError("Paddle checkout is not configured")
         expected_amount = cls.amount_to_minor_units(Decimal(credit_pack.price_amount), credit_pack.price_currency)
         expected_currency = credit_pack.price_currency.upper()
+        product_name = cls.product_display_name(workspace_product)
         existing_mappings = list(
             PaymentPriceMapping.objects.filter(
                 provider="paddle",
@@ -202,6 +236,7 @@ class PaddleBillingService:
                 price.get("status") == "active"
                 and str(unit_price.get("amount") or "") == expected_amount
                 and str(unit_price.get("currency_code") or "").upper() == expected_currency
+                and str((mapping.metadata or {}).get("paddle_product_name") or "") == product_name
             ):
                 return mapping
 
@@ -209,8 +244,8 @@ class PaddleBillingService:
             api_key=settings.paddle_api_key,
             sandbox=settings.paddle_sandbox,
             payload={
-                "name": f"SoloAPI {credit_pack.name or 'Credit Pack'}",
-                "description": credit_pack.description or f"SoloAPI credit pack {credit_pack.pk}",
+                "name": product_name,
+                "description": credit_pack.description or f"{product_name} credit pack {credit_pack.pk}",
                 "tax_category": "saas",
                 "custom_data": {
                     "soloapi_item_type": "credit_pack",
@@ -225,7 +260,7 @@ class PaddleBillingService:
             payload={
                 "product_id": product["id"],
                 "name": credit_pack.name or "Credit Pack",
-                "description": credit_pack.description or f"SoloAPI credit pack {credit_pack.pk}",
+                "description": credit_pack.description or f"{product_name} credit pack {credit_pack.pk}",
                 "unit_price": {"amount": expected_amount, "currency_code": expected_currency},
                 "quantity": {"minimum": 1, "maximum": 1},
                 "custom_data": {
@@ -254,6 +289,7 @@ class PaddleBillingService:
                     "is_active": True,
                     "metadata": {
                         "paddle_product_id": product["id"],
+                        "paddle_product_name": product_name,
                         "synced_amount": expected_amount,
                         "synced_currency": expected_currency,
                     },
@@ -270,6 +306,7 @@ class PaddleBillingService:
             raise ValueError("Paddle price is not mapped to a subscription plan")
         desired_currency = str((mapping.metadata or {}).get("desired_currency") or "USD").upper()
         desired_amount = str((mapping.metadata or {}).get("desired_amount") or "")
+        product_name = cls.product_display_name(mapping.workspace_product or mapping.plan.workspace_product)
         try:
             current_price = cls.get_price(
                 api_key=settings.paddle_api_key,
@@ -282,7 +319,8 @@ class PaddleBillingService:
             minimum = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code)
             amount_matches = not desired_amount or str(amount) == desired_amount
             currency_matches = not desired_currency or currency_code == desired_currency
-            if current_price.get("status") == "active" and amount_matches and currency_matches and (
+            product_name_matches = str((mapping.metadata or {}).get("paddle_product_name") or "") == product_name
+            if current_price.get("status") == "active" and amount_matches and currency_matches and product_name_matches and (
                 minimum is None or amount >= minimum
             ):
                 return mapping
@@ -293,29 +331,27 @@ class PaddleBillingService:
 
         minimum_amount = PADDLE_MINIMUM_MINOR_UNITS.get(currency_code, 70)
         price_amount = desired_amount or str(minimum_amount)
-        product_id = str(current_price.get("product_id") or (mapping.metadata or {}).get("paddle_product_id") or "")
-        if not product_id:
-            product = cls.create_product(
-                api_key=settings.paddle_api_key,
-                sandbox=settings.paddle_sandbox,
-                payload={
-                    "name": f"SoloAPI {mapping.plan.name}",
-                    "description": mapping.plan.description or f"SoloAPI subscription plan {mapping.plan.slug}",
-                    "tax_category": "saas",
-                    "custom_data": {
-                        "soloapi_item_type": "subscription",
-                        "soloapi_plan_id": str(mapping.plan_id),
-                    },
+        product = cls.create_product(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            payload={
+                "name": product_name,
+                "description": mapping.plan.description or f"{product_name} subscription plan {mapping.plan.slug}",
+                "tax_category": "saas",
+                "custom_data": {
+                    "soloapi_item_type": "subscription",
+                    "soloapi_plan_id": str(mapping.plan_id),
                 },
-            )["data"]
-            product_id = product["id"]
+            },
+        )["data"]
+        product_id = product["id"]
         price = cls.create_price(
             api_key=settings.paddle_api_key,
             sandbox=settings.paddle_sandbox,
             payload={
                 "product_id": product_id,
                 "name": mapping.plan.name,
-                "description": mapping.plan.description or f"SoloAPI subscription plan {mapping.plan.slug}",
+                "description": mapping.plan.description or f"{product_name} subscription plan {mapping.plan.slug}",
                 "billing_cycle": {"interval": mapping.plan.billing_interval, "frequency": 1},
                 "unit_price": {"amount": price_amount, "currency_code": currency_code},
                 "quantity": {"minimum": 1, "maximum": 1},
@@ -339,12 +375,78 @@ class PaddleBillingService:
                     "is_active": True,
                     "metadata": {
                         "paddle_product_id": product_id,
+                        "paddle_product_name": product_name,
                         "synced_amount": price_amount,
                         "synced_currency": currency_code,
                     },
                 },
             )
         return new_mapping
+
+    @classmethod
+    def create_one_time_subscription_price_mapping(
+        cls,
+        *,
+        base_mapping: PaymentPriceMapping,
+        amount: Decimal,
+        currency: str,
+        metadata: dict,
+    ) -> PaymentPriceMapping:
+        settings = PaymentSettings.load()
+        if not (settings.paddle_enabled and settings.paddle_api_key and settings.paddle_client_token):
+            raise ValueError("Paddle checkout is not configured")
+        if base_mapping.item_type != "subscription" or not base_mapping.plan_id:
+            raise ValueError("Paddle price is not mapped to a subscription plan")
+        minor_amount = cls.amount_to_minor_units(Decimal(amount), currency)
+        product_name = cls.product_display_name(base_mapping.workspace_product or base_mapping.plan.workspace_product)
+        product = cls.create_product(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            payload={
+                "name": product_name,
+                "description": base_mapping.plan.description or f"{product_name} membership purchase {base_mapping.plan.slug}",
+                "tax_category": "saas",
+                "custom_data": {
+                    "soloapi_item_type": "subscription",
+                    "soloapi_plan_id": str(base_mapping.plan_id),
+                    "soloapi_purchase_action": str(metadata.get("purchase_action") or ""),
+                },
+            },
+        )["data"]
+        price = cls.create_price(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            payload={
+                "product_id": product["id"],
+                "name": f"{base_mapping.plan.name} {metadata.get('purchase_action') or 'purchase'}",
+                "description": base_mapping.plan.description or f"{product_name} membership purchase {base_mapping.plan.slug}",
+                "unit_price": {"amount": minor_amount, "currency_code": currency.upper()},
+                "quantity": {"minimum": 1, "maximum": 1},
+                "custom_data": {
+                    "soloapi_item_type": "subscription",
+                    "soloapi_plan_id": str(base_mapping.plan_id),
+                    "soloapi_base_price_mapping_id": str(base_mapping.pk),
+                },
+            },
+        )["data"]
+        return PaymentPriceMapping.objects.create(
+            provider="paddle",
+            price_id=price["id"],
+            item_type="subscription",
+            workspace_product=base_mapping.workspace_product,
+            plan=base_mapping.plan,
+            credit_pack=None,
+            is_active=True,
+            metadata={
+                **metadata,
+                "paddle_product_id": product["id"],
+                "paddle_product_name": product_name,
+                "base_price_mapping_id": str(base_mapping.pk),
+                "temporary_checkout_price": True,
+                "synced_amount": minor_amount,
+                "synced_currency": currency.upper(),
+            },
+        )
 
     @classmethod
     def verify_signature(
@@ -403,6 +505,15 @@ class PaddleBillingService:
                 workspace_product=workspace_product,
                 settings=settings,
             )
+            effective_mapping_id = str((order.metadata or {}).get("paddle_price_mapping_id") or "")
+            if effective_mapping_id and effective_mapping_id != str(mapping.pk):
+                effective_mapping = PaymentPriceMapping.objects.select_related("plan", "credit_pack", "workspace_product").filter(
+                    pk=effective_mapping_id,
+                    provider="paddle",
+                    item_type=mapping.item_type,
+                ).first()
+                if effective_mapping:
+                    mapping = effective_mapping
         else:
             cls._prepare_existing_order_for_checkout(
                 order=order,
@@ -468,17 +579,18 @@ class PaddleBillingService:
         settings: PaymentSettings,
     ) -> CreditRechargeOrder:
         PackageGrantService.expire_pending_orders(user_id=str(account.pk))
-        pending = (
-            CreditRechargeOrder.objects.filter(
-                user=account,
-                status="pending",
-                payment_provider="paddle",
-                metadata__paddle_price_mapping_id=str(mapping.pk),
-                metadata__workspace_product_id=str(workspace_product.pk),
-            )
-            .order_by("-created_at")
-            .first()
-        )
+        pending_filters = {
+            "user": account,
+            "status": "pending",
+            "payment_provider": "paddle",
+            "metadata__workspace_product_id": str(workspace_product.pk),
+        }
+        if mapping.item_type == "subscription" and mapping.plan_id:
+            pending_filters["package_type"] = "subscription"
+            pending_filters["metadata__plan_id"] = str(mapping.plan_id)
+        else:
+            pending_filters["metadata__paddle_price_mapping_id"] = str(mapping.pk)
+        pending = CreditRechargeOrder.objects.filter(**pending_filters).order_by("-created_at").first()
         if pending:
             return pending
 
@@ -518,17 +630,38 @@ class PaddleBillingService:
                 currency = str(unit_price.get("currency_code") or "").upper()
             if not amount_minor or not currency:
                 raise ValueError("Paddle subscription price amount is missing")
-            return PackageGrantService.create_subscription_order(
-                user=account,
+            original_amount = cls.minor_units_to_amount(amount_minor, currency)
+            purchase = SubscriptionPurchaseService.prepare_purchase(
+                account=account,
                 plan=mapping.plan,
                 workspace_product=workspace_product,
-                price_amount=cls.minor_units_to_amount(amount_minor, currency),
+                price_amount=original_amount,
+                price_currency=currency,
+            )
+            checkout_mapping = mapping
+            payable_amount = Decimal(str(purchase["subscription_payable_amount"]))
+            if purchase["purchase_action"] == "upgrade" and payable_amount != original_amount:
+                checkout_mapping = cls.create_one_time_subscription_price_mapping(
+                    base_mapping=mapping,
+                    amount=payable_amount,
+                    currency=currency,
+                    metadata=purchase,
+                )
+            return PackageGrantService.create_subscription_order(
+                user=account,
+                plan=checkout_mapping.plan,
+                workspace_product=workspace_product,
+                price_amount=payable_amount,
                 price_currency=currency,
                 payment_provider="paddle",
                 metadata={
                     **metadata,
-                    "plan_id": str(mapping.plan_id),
+                    **purchase,
+                    "plan_id": str(checkout_mapping.plan_id),
                     "workspace_product_id": str(workspace_product.pk),
+                    "paddle_price_id": checkout_mapping.price_id,
+                    "paddle_price_mapping_id": str(checkout_mapping.pk),
+                    "base_paddle_price_mapping_id": str(mapping.pk),
                 },
             )
 
@@ -603,6 +736,90 @@ class PaddleBillingService:
             return PaymentEvent.objects.get(provider="paddle", provider_event_id=event_id)
 
     @classmethod
+    def sync_order_transaction(cls, *, order: CreditRechargeOrder) -> CreditRechargeOrder:
+        if order.status == "paid" and order.payment_provider == "paddle" and order.package_type == "subscription":
+            return cls.grant_paid_subscription_order(order=order)
+        if order.status != "pending" or order.payment_provider != "paddle":
+            return order
+        transaction_id = str((order.metadata or {}).get("paddle_transaction_id") or "")
+        if not transaction_id:
+            return order
+        settings = PaymentSettings.load()
+        if not (settings.paddle_enabled and settings.paddle_api_key):
+            return order
+        transaction = cls.get_transaction(
+            api_key=settings.paddle_api_key,
+            sandbox=settings.paddle_sandbox,
+            transaction_id=transaction_id,
+        ).get("data") or {}
+        status = str(transaction.get("status") or "").strip().lower()
+        if status not in {"completed", "paid"}:
+            return order
+        event = cls.process_webhook(
+            payload={
+                "event_id": f"paddle_sync_{transaction_id}_{status}",
+                "event_type": "transaction.completed",
+                "data": transaction,
+            }
+        )
+        if event.status == "failed":
+            raise ValueError(event.error or "Paddle transaction sync failed")
+        order.refresh_from_db()
+        return order
+
+    @classmethod
+    def grant_paid_subscription_order(cls, *, order: CreditRechargeOrder) -> CreditRechargeOrder:
+        order.refresh_from_db()
+        if order.status != "paid" or order.payment_provider != "paddle" or order.package_type != "subscription":
+            return order
+        metadata = dict(order.metadata or {})
+        mapping_id = str(metadata.get("paddle_price_mapping_id") or "")
+        mapping = PaymentPriceMapping.objects.select_related("plan", "workspace_product").filter(
+            pk=mapping_id,
+            provider="paddle",
+            item_type="subscription",
+        ).first()
+        if not mapping:
+            return order
+        transaction_id = str(metadata.get("paddle_transaction_id") or order.payment_trade_no or order.pk)
+        event, _created = PaymentEvent.objects.get_or_create(
+            provider="paddle",
+            provider_event_id=f"paddle_subscription_grant_{transaction_id}",
+            defaults={
+                "event_type": "subscription.grant",
+                "payload": {
+                    "data": {
+                        "id": transaction_id,
+                        "custom_data": {
+                            "soloapi_order_id": str(order.pk),
+                            "soloapi_order_no": order.order_no,
+                            "soloapi_account_id": str(order.account_id or order.user_id),
+                            "soloapi_workspace_id": str(order.workspace_product.workspace_id)
+                            if order.workspace_product_id
+                            else "",
+                            "soloapi_workspace_product_id": str(order.workspace_product_id or ""),
+                            "soloapi_price_mapping_id": str(mapping.pk),
+                        },
+                    }
+                },
+            },
+        )
+        try:
+            cls._activate_subscription_from_transaction(event, mapping, event.payload.get("data") or {}, order)
+            event.status = "processed"
+            event.processed_at = timezone.now()
+            event.error = ""
+            event.save(update_fields=["status", "processed_at", "error"])
+        except Exception as exc:
+            event.status = "failed"
+            event.error = str(exc)
+            event.processed_at = timezone.now()
+            event.save(update_fields=["status", "error", "processed_at"])
+            raise
+        order.refresh_from_db()
+        return order
+
+    @classmethod
     def _process_locked_event(cls, event: PaymentEvent) -> None:
         try:
             if event.event_type == "transaction.completed":
@@ -641,6 +858,8 @@ class PaddleBillingService:
                     payment_provider="paddle",
                     payment_trade_no=transaction_id,
                 )
+                order.refresh_from_db()
+                cls._activate_subscription_from_transaction(event, mapping, data, order)
             return
         if mapping.item_type != "credit_pack" or not mapping.credit_pack_id:
             raise ValueError("Paddle price is not mapped to a credit pack")
@@ -707,6 +926,71 @@ class PaddleBillingService:
                 PackageGrantService.mark_granted(order_id=str(order.pk))
 
     @classmethod
+    def _activate_subscription_from_transaction(
+        cls,
+        event: PaymentEvent,
+        mapping: PaymentPriceMapping,
+        data: dict,
+        order: CreditRechargeOrder,
+    ) -> Subscription:
+        if mapping.item_type != "subscription" or not mapping.plan_id:
+            raise ValueError("Paddle price is not mapped to a subscription plan")
+        if not order.workspace_product_id:
+            raise ValueError("Subscription order has no workspace product")
+        workspace_product = order.workspace_product or mapping.workspace_product or cls._workspace_product_from_data(data)
+        workspace = workspace_product.workspace
+        subscription_id = str(data.get("subscription_id") or "").strip()
+        transaction_id = str(data.get("id") or order.payment_trade_no or order.pk)
+        provider_subscription_id = subscription_id or f"txn_{transaction_id}"
+        period = data.get("billing_period") or data.get("current_billing_period") or {}
+        order_metadata = dict(order.metadata or {})
+        purchase_action = str(order_metadata.get("purchase_action") or "new")
+        existing_subscription = None
+        active_subscription_id = str(order_metadata.get("active_subscription_id") or "")
+        if active_subscription_id:
+            existing_subscription = Subscription.objects.filter(pk=active_subscription_id).first()
+        starts_at = cls._parse_dt(period.get("starts_at")) or order.paid_at or timezone.now()
+        ends_at = cls._parse_dt(period.get("ends_at"))
+        if existing_subscription and purchase_action == "renew":
+            starts_at = existing_subscription.current_period_starts_at or starts_at
+            stack_from = existing_subscription.current_period_ends_at
+            if not stack_from or stack_from < timezone.now():
+                stack_from = timezone.now()
+            ends_at = stack_from + SubscriptionPurchaseService.period_delta(mapping.plan.billing_interval)
+            provider_subscription_id = existing_subscription.provider_subscription_id
+        elif existing_subscription and purchase_action == "upgrade":
+            starts_at = timezone.now()
+            ends_at = ends_at or cls._default_period_end(starts_at, mapping.plan.billing_interval)
+            provider_subscription_id = existing_subscription.provider_subscription_id
+        else:
+            ends_at = ends_at or cls._default_period_end(starts_at, mapping.plan.billing_interval)
+        subscription_metadata = {
+            **data,
+            **order_metadata,
+            "soloapi_account_id": str(order.account_id or order.user_id),
+            "soloapi_order_id": str(order.pk),
+            "purchase_action": purchase_action,
+            "last_payment_transaction_id": transaction_id,
+        }
+        subscription, _ = Subscription.objects.update_or_create(
+            provider="paddle",
+            provider_subscription_id=provider_subscription_id,
+            defaults={
+                "workspace": workspace,
+                "workspace_product": workspace_product,
+                "plan": mapping.plan,
+                "status": "active",
+                "current_period_starts_at": starts_at,
+                "current_period_ends_at": ends_at,
+                "metadata": subscription_metadata,
+            },
+        )
+        cls._set_workspace_plan(workspace, mapping.plan)
+        cls._grant_subscription_order_credits(event, subscription, order)
+        PackageGrantService.mark_granted(order_id=str(order.pk))
+        return subscription
+
+    @classmethod
     def _handle_subscription_canceled(cls, event: PaymentEvent) -> None:
         data = event.payload.get("data") or {}
         provider_subscription_id = str(data.get("id") or "")
@@ -748,7 +1032,11 @@ class PaddleBillingService:
         amount = Decimal(subscription.plan.monthly_credits)
         if amount <= 0:
             return
-        account = subscription.workspace.owner_account
+        metadata = dict(subscription.metadata or {})
+        custom = metadata.get("custom_data") if isinstance(metadata.get("custom_data"), dict) else {}
+        account_id = str(metadata.get("soloapi_account_id") or custom.get("soloapi_account_id") or "")
+        account = User.objects.filter(pk=account_id).first() if account_id else None
+        account = account or subscription.workspace.owner_account
         if not account:
             raise ValueError("Workspace has no owner account for subscription credits")
         product_user = ProductInstallationService.ensure_product_user(
@@ -774,6 +1062,44 @@ class PaddleBillingService:
                 "plan_id": str(subscription.plan_id),
                 "workspace_id": str(subscription.workspace_id),
                 "workspace_product_id": str(subscription.workspace_product_id),
+            },
+        )
+
+    @classmethod
+    def _grant_subscription_order_credits(
+        cls,
+        event: PaymentEvent,
+        subscription: Subscription,
+        order: CreditRechargeOrder,
+    ) -> None:
+        amount = Decimal(order.credit_amount or subscription.plan.monthly_credits)
+        if amount <= 0:
+            return
+        account = order.account or order.user or subscription.workspace.owner_account
+        if not account:
+            raise ValueError("Subscription order has no account for credits")
+        product_user = order.product_user or ProductInstallationService.ensure_product_user(
+            workspace_product=subscription.workspace_product,
+            account=account,
+            source="paddle_subscription",
+        )
+        credit_account = order.credit_account or ProductInstallationService.ensure_credit_account(product_user=product_user)
+        CreditAccountLedgerService.apply_credit_change(
+            credit_account_id=str(credit_account.pk),
+            amount=amount,
+            reason="paddle_subscription_period",
+            source_type="paddle_subscription_order",
+            source_id=str(order.pk),
+            idempotency_key=f"paddle_subscription_order:{order.pk}",
+            metadata={
+                "payment_event_id": str(event.pk),
+                "subscription_id": str(subscription.pk),
+                "provider_subscription_id": subscription.provider_subscription_id,
+                "plan_id": str(subscription.plan_id),
+                "workspace_id": str(subscription.workspace_id),
+                "workspace_product_id": str(subscription.workspace_product_id),
+                "order_no": order.order_no,
+                "purchase_action": str((order.metadata or {}).get("purchase_action") or ""),
             },
         )
 
@@ -891,3 +1217,9 @@ class PaddleBillingService:
         if parsed and timezone.is_naive(parsed):
             parsed = timezone.make_aware(parsed, timezone=UTC)
         return parsed
+
+    @staticmethod
+    def _default_period_end(starts_at, interval: str):
+        if str(interval or "").lower() == "year":
+            return starts_at + timezone.timedelta(days=365)
+        return starts_at + timezone.timedelta(days=30)

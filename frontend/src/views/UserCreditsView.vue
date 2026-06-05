@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CircleX,
+  Download,
   LoaderCircle,
   PackageCheck,
   ReceiptText,
@@ -24,12 +25,16 @@ import {
   createMyRechargeOrder,
   getMe,
   getBillingCatalog,
+  getMyRechargeOrderReceipt,
+  getUserMembership,
   listMyRechargeOrders,
   listPaymentMethods,
   type BillingPlan,
   payMyRechargeOrder,
+  syncMyRechargeOrder,
   type CreditPackage,
   type RechargeOrder,
+  type UserMembership,
 } from '@/lib/user-api'
 import { cn } from '@/lib/utils'
 
@@ -64,7 +69,6 @@ declare global {
   }
 }
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const userToken = useStorage('soloapi.user.token', '')
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -73,9 +77,10 @@ const router = useRouter()
 const packages = ref<CreditPackage[]>([])
 const plans = ref<BillingPlan[]>([])
 const orders = ref<RechargeOrder[]>([])
+const membership = ref<UserMembership | null>(null)
 const isLoading = ref(false)
 const packageTab = ref<'subscription' | 'one_off'>('subscription')
-const selectedPlanIntervals = ref<Record<string, 'month' | 'year'>>({})
+const selectedBillingInterval = ref<'month' | 'year'>('month')
 const purchasingPackageId = ref<string | null>(null)
 const orderActionId = ref<string | null>(null)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -88,7 +93,7 @@ const packagePayDialogMethods = ref<string[]>([])
 const packagePayDialogPayway = ref<string>('paddle')
 const packagePayDialogLoading = ref(false)
 const checkoutState = ref<{
-  status: 'creating' | 'opening' | 'waiting' | 'success' | 'error'
+  status: 'creating' | 'opening' | 'waiting' | 'confirmed' | 'success' | 'error'
   title: string
   description: string
   orderId?: string
@@ -98,7 +103,7 @@ let checkoutPollTimer: number | null = null
 let paddleScriptPromise: Promise<void> | null = null
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim(),
+  baseUrl: '',
   token: userToken.value.trim(),
 }))
 
@@ -128,12 +133,24 @@ function planGroupKey(plan: BillingPlan): string {
 }
 
 const planGroups = computed(() => {
-  const groups = new Map<string, { key: string; name: string; description: string; plans: BillingPlan[] }>()
+  const groups = new Map<string, { key: string; name: string; description: string; benefits: string[]; badge: string; highlighted: boolean; plans: BillingPlan[] }>()
   for (const plan of plans.value) {
     const key = planGroupKey(plan)
-    const group = groups.get(key) || { key, name: plan.name, description: plan.description, plans: [] }
+    const group = groups.get(key) || {
+      key,
+      name: plan.tier_name || plan.name,
+      description: plan.description,
+      benefits: plan.benefits || [],
+      badge: plan.badge || '',
+      highlighted: !!plan.highlighted,
+      plans: [],
+    }
     group.plans.push(plan)
+    if (plan.tier_name) group.name = plan.tier_name
     if (!group.description && plan.description) group.description = plan.description
+    if (!group.benefits.length && plan.benefits?.length) group.benefits = plan.benefits
+    if (!group.badge && plan.badge) group.badge = plan.badge
+    if (plan.highlighted) group.highlighted = true
     groups.set(key, group)
   }
   return Array.from(groups.values()).map((group) => ({
@@ -145,11 +162,44 @@ const planGroups = computed(() => {
   }))
 })
 
+function formatMoney(value: string | number | null | undefined): string {
+  const numeric = Number(value || 0)
+  if (!Number.isFinite(numeric)) return '0.00'
+  return numeric.toLocaleString(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
 function formatNumber(value: string | number | null | undefined): string {
   const numeric = Number(value || 0)
   if (numeric >= 1000000) return `${(numeric / 1000000).toFixed(1)}M`
   if (numeric >= 10000) return `${(numeric / 1000).toFixed(1)}K`
   return numeric.toLocaleString(locale.value, { maximumFractionDigits: 4 })
+}
+
+function defaultTierKey(group: { key: string }): 'go' | 'plus' | 'pro' | '' {
+  const key = group.key.trim().toLowerCase()
+  if (key === 'go' || key === 'plus' || key === 'pro') return key
+  return ''
+}
+
+function localizedPlanDescription(group: { key: string; description: string }): string {
+  const tier = defaultTierKey(group)
+  if (tier) return t(`user.credits.defaultTiers.${tier}.description`)
+  return group.description || t('user.credits.subscriptionPlanHint')
+}
+
+function localizedPlanBenefits(group: { key: string; benefits: string[] }): string[] {
+  const tier = defaultTierKey(group)
+  if (!tier) return group.benefits
+  return [
+    t(`user.credits.defaultTiers.${tier}.benefit1`),
+    t(`user.credits.defaultTiers.${tier}.benefit2`),
+  ]
+}
+
+function localizedBadge(badge: string): string {
+  if (!badge) return ''
+  if (badge === '推荐' || badge.toLowerCase() === 'recommended') return t('user.credits.recommendedBadge')
+  return badge
 }
 
 function formatTime(ts: number | null): string {
@@ -332,17 +382,28 @@ function routeToRechargeOrders() {
   }
 }
 
-function handlePaddleCheckoutConfirmed(order?: { id?: string; order_no?: string }) {
+async function handlePaddleCheckoutConfirmed(order?: { id?: string; order_no?: string }) {
   closePaddleCheckout()
   checkoutState.value = {
-    status: 'waiting',
+    status: 'confirmed',
     title: t('user.credits.paymentCompletedTitle'),
     description: t('user.credits.paddleCompletedDescription'),
     orderId: order?.id,
     orderNo: order?.order_no,
   }
   setFeedback('success', checkoutState.value.description)
-  void fetchData()
+  if (order?.id) {
+    try {
+      const synced = await syncMyRechargeOrder(connection.value, order.id)
+      orders.value = [synced, ...orders.value.filter((item) => item.id !== synced.id)]
+      if (synced.status === 'granted') {
+        handlePaddleCheckoutGranted(synced)
+        return
+      }
+    } catch {
+    }
+  }
+  void refreshOrders()
   routeToRechargeOrders()
 }
 
@@ -396,6 +457,15 @@ function startCheckoutPolling(orderId: string) {
       orders.value = updatedOrders
       const updated = updatedOrders.find((order) => order.id === orderId)
       if (!updated) return
+      if (updated.status === 'paid' && checkoutState.value?.status === 'waiting') {
+        checkoutState.value = {
+          status: 'confirmed',
+          title: t('user.credits.paymentCompletedTitle'),
+          description: t('user.credits.paddleCompletedDescription'),
+          orderId: updated.id,
+          orderNo: updated.order_no,
+        }
+      }
       if (updated.status === 'granted') {
         handlePaddleCheckoutGranted(updated)
         return
@@ -410,10 +480,12 @@ function startCheckoutPolling(orderId: string) {
         }
         clearCheckoutPoll()
       }
-      if (attempts >= 60 && checkoutState.value?.status === 'waiting') {
-        checkoutState.value = {
-          ...checkoutState.value,
-          description: t('user.credits.paymentStillWaiting'),
+      if (attempts >= 60) {
+        if (checkoutState.value?.status === 'waiting' || checkoutState.value?.status === 'confirmed') {
+          checkoutState.value = {
+            ...checkoutState.value,
+            description: t('user.credits.paymentStillWaiting'),
+          }
         }
         clearCheckoutPoll()
       }
@@ -467,17 +539,29 @@ async function fetchData() {
   isLoading.value = true
   feedback.value = null
   try {
-    const [catalog, orderRows] = await Promise.all([
+    const [catalog, orderRows, membershipState] = await Promise.all([
       getBillingCatalog(connection.value),
       listMyRechargeOrders(connection.value),
+      getUserMembership(connection.value),
     ])
     packages.value = catalog.credit_packs
     plans.value = catalog.plans
     orders.value = orderRows
+    membership.value = membershipState
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
     isLoading.value = false
+  }
+}
+
+async function refreshOrders(options: { reportErrors?: boolean } = {}) {
+  try {
+    orders.value = await listMyRechargeOrders(connection.value)
+  } catch (error) {
+    if (options.reportErrors) {
+      setFeedback('error', error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -499,7 +583,7 @@ async function openPaddleCheckout(itemType: 'subscription' | 'credit_pack', item
     token: checkout.client_token,
     eventCallback(event) {
       if (event?.name === 'checkout.completed') {
-        handlePaddleCheckoutConfirmed({ id: orderId, order_no: orderNo })
+        void handlePaddleCheckoutConfirmed({ id: orderId, order_no: orderNo })
       }
     },
   })
@@ -546,7 +630,7 @@ async function openPaddleCheckoutForOrder(order: RechargeOrder) {
     token: checkout.client_token,
     eventCallback(event) {
       if (event?.name === 'checkout.completed') {
-        handlePaddleCheckoutConfirmed({ id: order.id, order_no: order.order_no })
+        void handlePaddleCheckoutConfirmed({ id: order.id, order_no: order.order_no })
       }
     },
   })
@@ -680,9 +764,54 @@ async function buyPlan(plan: BillingPlan) {
   }
 }
 
-function selectedPlanForGroup(group: { key: string; plans: BillingPlan[] }): BillingPlan {
-  const preferred = selectedPlanIntervals.value[group.key] || 'month'
+function selectedPlanForGroup(group: { plans: BillingPlan[] }): BillingPlan {
+  const preferred = selectedBillingInterval.value
   return group.plans.find((plan) => plan.billing_interval === preferred) || group.plans[0]
+}
+
+function monthlyPlanForGroup(group: { plans: BillingPlan[] }): BillingPlan | null {
+  return group.plans.find((plan) => plan.billing_interval === 'month') || null
+}
+
+function monthlyCreditsForGroup(group: { plans: BillingPlan[] }): string {
+  return monthlyPlanForGroup(group)?.monthly_credits || selectedPlanForGroup(group).monthly_credits
+}
+
+function yearlyOriginalTotal(group: { plans: BillingPlan[] }): number {
+  const monthly = monthlyPlanForGroup(group)
+  if (!monthly) return 0
+  return Number(monthly.price_amount || 0) * 12
+}
+
+function yearlySavingsPercent(group: { plans: BillingPlan[] }): number {
+  const selected = selectedPlanForGroup(group)
+  const original = yearlyOriginalTotal(group)
+  const current = Number(selected.price_amount || 0)
+  if (selected.billing_interval !== 'year' || original <= 0 || current <= 0) return 0
+  return Math.max(0, Math.round((1 - current / original) * 100))
+}
+
+function planGroupRank(group: { plans: BillingPlan[] }): number {
+  const ranks = group.plans.map((plan) => Number(plan.sort_order || 0)).filter(Number.isFinite)
+  return ranks.length ? Math.min(...ranks) : 0
+}
+
+const activeMembershipRank = computed(() => {
+  const current = membership.value
+  if (!current || !['active', 'trialing'].includes(current.status) || !current.tier_code) return null
+  const group = planGroups.value.find((item) => item.key === current.tier_code)
+  return group ? planGroupRank(group) : null
+})
+
+function isDowngradeBlocked(group: { key: string; plans: BillingPlan[] }): boolean {
+  const current = membership.value
+  const rank = activeMembershipRank.value
+  if (!current || rank === null || group.key === current.tier_code) return false
+  return planGroupRank(group) < rank
+}
+
+function subscriptionButtonLabel(group: { key: string; plans: BillingPlan[] }): string {
+  return isDowngradeBlocked(group) ? t('user.credits.downgradeUnavailable') : t('user.credits.subscribeNow')
 }
 
 async function cancelOrder(order: RechargeOrder) {
@@ -692,6 +821,19 @@ async function cancelOrder(order: RechargeOrder) {
     const updated = await cancelMyRechargeOrder(connection.value, order.id)
     orders.value = orders.value.map((item) => (item.id === updated.id ? updated : item))
     setFeedback('success', t('user.credits.orderCancelled', { order: updated.order_no }))
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    orderActionId.value = null
+  }
+}
+
+async function downloadReceipt(order: RechargeOrder) {
+  orderActionId.value = order.id
+  feedback.value = null
+  try {
+    const url = await getMyRechargeOrderReceipt(connection.value, order.id)
+    window.open(url, '_blank', 'noopener,noreferrer')
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
   } finally {
@@ -809,7 +951,7 @@ onUnmounted(clearCheckoutPoll)
       v-if="checkoutState"
       :class="[
         'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm',
-        checkoutState.status === 'success'
+        checkoutState.status === 'success' || checkoutState.status === 'confirmed'
           ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
           : checkoutState.status === 'error'
             ? 'border-rose-200 bg-rose-50 text-rose-800'
@@ -821,7 +963,7 @@ onUnmounted(clearCheckoutPoll)
           v-if="checkoutState.status === 'creating' || checkoutState.status === 'opening' || checkoutState.status === 'waiting'"
           class="mt-0.5 size-4 shrink-0 animate-spin"
         />
-        <PackageCheck v-else-if="checkoutState.status === 'success'" class="mt-0.5 size-4 shrink-0" />
+        <PackageCheck v-else-if="checkoutState.status === 'success' || checkoutState.status === 'confirmed'" class="mt-0.5 size-4 shrink-0" />
         <CircleX v-else class="mt-0.5 size-4 shrink-0" />
         <div class="min-w-0">
           <div class="font-medium">{{ checkoutState.title }}</div>
@@ -852,7 +994,7 @@ onUnmounted(clearCheckoutPoll)
           )"
           @click="packageTab = 'one_off'"
         >
-          {{ creditText('oneOffPackagesTab', '单独购买套餐', 'One-off Packages') }}
+          {{ creditText('oneOffPackagesTab', '单独购买', 'One-off') }}
         </button>
       </div>
 
@@ -862,57 +1004,102 @@ onUnmounted(clearCheckoutPoll)
       <div v-else-if="packageTab === 'subscription' && !planGroups.length" class="rounded-lg border border-dashed border-slate-200 bg-white py-14 text-center text-sm text-muted-foreground">
         {{ creditText('noActivePlans', '暂无可用会员订阅', 'No active subscriptions') }}
       </div>
-      <div v-else-if="packageTab === 'subscription'" class="grid gap-5 lg:grid-cols-3">
-        <article
-          v-for="group in planGroups"
-          :key="group.key"
-          class="flex min-h-[360px] flex-col rounded-lg border border-slate-200 bg-white p-6 shadow-sm transition-colors hover:border-slate-300"
-        >
-          <div>
-            <div class="text-2xl font-semibold tracking-tight text-slate-950">{{ group.name }}</div>
-            <p class="mt-3 min-h-[48px] text-sm leading-6 text-slate-600">{{ group.description || t('user.credits.subscriptionPlanHint') }}</p>
-          </div>
-
-          <div v-if="group.plans.length > 1" class="mt-5 grid h-9 grid-cols-2 rounded-full bg-slate-100 p-1">
-            <button
-              v-for="plan in group.plans"
-              :key="plan.id"
-              :class="cn(
-                'rounded-full text-xs font-medium transition-all',
-                selectedPlanForGroup(group).id === plan.id ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
-              )"
-              @click="selectedPlanIntervals[group.key] = plan.billing_interval === 'year' ? 'year' : 'month'"
-            >
-              {{ plan.billing_interval === 'year' ? creditText('yearly', '年付', 'Yearly') : creditText('monthly', '月付', 'Monthly') }}
-            </button>
-          </div>
-
-          <div class="mt-7">
-            <div class="flex items-baseline gap-1">
-              <span class="text-lg text-slate-400">{{ selectedPlanForGroup(group).price_currency === 'USD' ? '$' : '¥' }}</span>
-              <span class="text-5xl font-semibold tracking-tight text-slate-950">{{ selectedPlanForGroup(group).price_amount }}</span>
-              <span class="text-xs font-medium text-slate-500">{{ selectedPlanForGroup(group).price_currency }} / {{ selectedPlanForGroup(group).billing_interval === 'year' ? creditText('year', '年', 'year') : creditText('month', '月', 'month') }}</span>
-            </div>
-          </div>
-
-          <div class="mt-6 border-t border-slate-100 pt-5">
-            <div class="text-sm font-semibold text-slate-950">{{ creditText('includedBenefits', '包含内容', 'Included benefits') }}</div>
-            <div class="mt-2 flex items-baseline gap-2">
-              <span class="text-4xl font-semibold tracking-tight text-slate-950">{{ formatNumber(selectedPlanForGroup(group).monthly_credits) }}</span>
-              <span class="text-sm text-slate-500">{{ t('user.credits.monthlyCredits') }}</span>
-            </div>
-          </div>
-
-          <Button
-            class="mt-auto h-10 rounded-full bg-slate-950 text-white hover:bg-slate-800"
-            :disabled="!!purchasingPackageId || !selectedPlanForGroup(group).paddle_price_id"
-            @click="buyPlan(selectedPlanForGroup(group))"
+      <div v-else-if="packageTab === 'subscription'" class="space-y-5">
+        <div class="mx-auto grid h-9 max-w-[260px] grid-cols-2 rounded-full bg-slate-200/70 p-1">
+          <button
+            :class="cn(
+              'rounded-full text-xs font-medium transition-all',
+              selectedBillingInterval === 'month' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
+            )"
+            @click="selectedBillingInterval = 'month'"
           >
-            <LoaderCircle v-if="purchasingPackageId === selectedPlanForGroup(group).id" class="mr-2 size-4 animate-spin" />
-            <ShoppingCart v-else class="mr-2 size-4" />
-            {{ t('user.credits.subscribeNow') }}
-          </Button>
-        </article>
+            {{ creditText('monthly', '月付', 'Monthly') }}
+          </button>
+          <button
+            :class="cn(
+              'rounded-full text-xs font-medium transition-all',
+              selectedBillingInterval === 'year' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800',
+            )"
+            @click="selectedBillingInterval = 'year'"
+          >
+            {{ creditText('yearly', '年付', 'Yearly') }}
+          </button>
+        </div>
+
+        <div class="grid gap-5 lg:grid-cols-3">
+          <article
+            v-for="group in planGroups"
+            :key="group.key"
+            :class="cn(
+              'flex min-h-[420px] flex-col rounded-lg border bg-white p-6 shadow-sm transition-colors',
+              group.highlighted ? 'border-slate-950 ring-1 ring-slate-950' : 'border-slate-200 hover:border-slate-300',
+            )"
+          >
+            <div>
+              <div class="flex items-center gap-2">
+                <div class="text-2xl font-semibold tracking-tight text-slate-950">{{ group.name }}</div>
+                <span v-if="localizedBadge(group.badge)" class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">{{ localizedBadge(group.badge) }}</span>
+              </div>
+              <p class="mt-3 min-h-[48px] text-sm leading-6 text-slate-600">{{ localizedPlanDescription(group) }}</p>
+            </div>
+
+            <div class="mt-7">
+              <div class="flex items-baseline gap-1">
+                <span class="text-lg text-slate-400">{{ selectedPlanForGroup(group).price_currency === 'USD' ? '$' : '¥' }}</span>
+                <span class="text-5xl font-semibold tracking-tight text-slate-950">{{ selectedPlanForGroup(group).price_amount }}</span>
+                <span class="text-xs font-medium text-slate-500">{{ selectedPlanForGroup(group).price_currency }} / {{ selectedPlanForGroup(group).billing_interval === 'year' ? creditText('year', '年', 'year') : creditText('month', '月', 'month') }}</span>
+              </div>
+              <div
+                v-if="selectedPlanForGroup(group).billing_interval === 'year' && yearlyOriginalTotal(group) > 0"
+                class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500"
+              >
+                <span class="line-through">
+                  {{ selectedPlanForGroup(group).price_currency === 'USD' ? '$' : '¥' }}{{ formatMoney(yearlyOriginalTotal(group)) }}
+                </span>
+                <span class="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+                  {{ t('user.credits.yearlySavings', { percent: yearlySavingsPercent(group) }) }}
+                </span>
+              </div>
+            </div>
+
+            <div class="mt-6 border-t border-slate-100 pt-5">
+              <div class="text-sm font-semibold text-slate-950">{{ creditText('includedBenefits', '包含内容', 'Included benefits') }}</div>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-4xl font-semibold tracking-tight text-slate-950">{{ formatNumber(monthlyCreditsForGroup(group)) }}</span>
+                <span class="text-sm text-slate-500">{{ t('common.credits') }} / {{ creditText('month', '月', 'month') }}</span>
+              </div>
+              <p
+                v-if="selectedPlanForGroup(group).billing_interval === 'year'"
+                class="mt-1 text-xs leading-5 text-slate-500"
+              >
+                {{ t('user.credits.monthlyGrantNote') }}
+              </p>
+              <ul v-if="localizedPlanBenefits(group).length" class="mt-4 space-y-2 text-sm text-slate-600">
+                <li v-for="benefit in localizedPlanBenefits(group)" :key="benefit" class="flex items-start gap-2">
+                  <Check class="mt-0.5 size-4 shrink-0 text-emerald-600" />
+                  <span>{{ benefit }}</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="mt-auto pt-8">
+              <Button
+                :class="cn(
+                  'h-10 w-full rounded-full',
+                  isDowngradeBlocked(group)
+                    ? 'cursor-not-allowed bg-slate-200 text-slate-500 hover:bg-slate-200'
+                    : 'bg-slate-950 text-white hover:bg-slate-800',
+                )"
+                :disabled="!!purchasingPackageId || !selectedPlanForGroup(group).paddle_price_id || isDowngradeBlocked(group)"
+                @click="buyPlan(selectedPlanForGroup(group))"
+              >
+                <LoaderCircle v-if="purchasingPackageId === selectedPlanForGroup(group).id" class="mr-2 size-4 animate-spin" />
+                <ShoppingCart v-else class="mr-2 size-4" />
+                {{ subscriptionButtonLabel(group) }}
+              </Button>
+            </div>
+          </article>
+        </div>
       </div>
 
       <div v-else-if="isLoading && !packages.length" class="flex items-center justify-center py-20 text-slate-400">
@@ -1028,14 +1215,26 @@ onUnmounted(clearCheckoutPoll)
                     {{ t('user.credits.continuePay') }}
                   </Button>
                   <Button
+                    v-if="order.status === 'pending'"
                     variant="outline"
                     size="sm"
                     class="text-destructive hover:text-destructive"
-                    :disabled="order.status !== 'pending' || orderActionId === order.id"
+                    :disabled="orderActionId === order.id"
                     @click="cancelOrder(order)"
                   >
                     <CircleX class="mr-2 size-4" />
                     {{ t('user.credits.cancelOrder') }}
+                  </Button>
+                  <Button
+                    v-else-if="order.status === 'granted' && order.payment_provider === 'paddle' && order.payment_trade_no"
+                    variant="outline"
+                    size="sm"
+                    :disabled="orderActionId === order.id"
+                    @click="downloadReceipt(order)"
+                  >
+                    <LoaderCircle v-if="orderActionId === order.id" class="mr-2 size-4 animate-spin" />
+                    <Download v-else class="mr-2 size-4" />
+                    {{ t('user.credits.downloadReceipt') }}
                   </Button>
                 </div>
               </TableCell>

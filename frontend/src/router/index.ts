@@ -24,6 +24,7 @@ import BusinessManagementView from '@/views/BusinessManagementView.vue'
 import DatabaseManagementView from '@/views/DatabaseManagementView.vue'
 import DeploymentManagementView from '@/views/DeploymentManagementView.vue'
 import ForbiddenView from '@/views/ForbiddenView.vue'
+import SiteManagementView from '@/views/SiteManagementView.vue'
 import { validateToken, hasRole, clearAuth, getToken } from '@/utils/auth'
 
 const router = createRouter({
@@ -69,8 +70,10 @@ const router = createRouter({
         { path: '/admin/products/:id', name: 'product-detail', component: ProductDetailView },
         { path: '/admin/agents', name: 'agents', component: AgentManagementView },
         { path: '/admin/platform-ops', redirect: '/admin/platform-ops/deployments' },
+        { path: '/admin/platform-ops/sites', name: 'sites', component: SiteManagementView },
         { path: '/admin/platform-ops/deployments', name: 'deployments', component: DeploymentManagementView },
         { path: '/admin/platform-ops/databases', name: 'databases', component: DatabaseManagementView },
+        { path: '/admin/sites', redirect: '/admin/platform-ops/sites' },
         { path: '/admin/deployments', redirect: '/admin/platform-ops/deployments' },
         { path: '/admin/databases', redirect: '/admin/platform-ops/databases' },
         { path: '/admin/users', name: 'users', component: UserManagementView },

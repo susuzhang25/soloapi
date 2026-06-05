@@ -251,8 +251,8 @@ export interface ProductLoginSettings {
   email_login_enabled: boolean
   email_registration_enabled: boolean
   email_code_login_enabled: boolean
-  google: { enabled: boolean; client_id: string; client_secret: string }
-  github: { enabled: boolean; client_id: string; client_secret: string }
+  google: { enabled: boolean }
+  github: { enabled: boolean }
   callback_url: string
   domains: string[]
 }

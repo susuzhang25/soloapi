@@ -39,9 +39,10 @@ class CreditPackageOut(Schema):
 
 
 class PlanIn(Schema):
-    slug: str
-    name: str
+    slug: str = ""
+    name: str = ""
     description: str = ""
+    plan_code: str = ""
     monthly_credits: str = "0"
     billing_interval: str = "month"
     price_amount: str = "0"
@@ -57,6 +58,13 @@ class PlanOut(Schema):
     name: str
     description: str = ""
     plan_code: str = ""
+    tier_name: str = ""
+    benefits: list[str] = []
+    badge: str = ""
+    highlighted: bool = False
+    annual_discount_percent: str = "0"
+    activity_discount_percent: str = "0"
+    auto_generated: bool = False
     monthly_credits: str
     billing_interval: str
     price_amount: str
@@ -64,6 +72,35 @@ class PlanOut(Schema):
     is_active: bool
     sort_order: int
     paddle_price_id: str = ""
+    created_at: int | None = None
+    updated_at: int | None = None
+
+
+class MembershipTierIn(Schema):
+    code: str
+    name: str
+    description: str = ""
+    benefits: list[str] = []
+    badge: str = ""
+    highlighted: bool = False
+    annual_discount_percent: str = "16.67"
+    activity_discount_percent: str = "0"
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class MembershipTierOut(Schema):
+    id: str
+    code: str
+    name: str
+    description: str = ""
+    benefits: list[str] = []
+    badge: str = ""
+    highlighted: bool = False
+    annual_discount_percent: str
+    activity_discount_percent: str
+    is_active: bool
+    sort_order: int
     created_at: int | None = None
     updated_at: int | None = None
 

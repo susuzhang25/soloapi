@@ -16,6 +16,7 @@ from gateway.models import (
 )
 from ninja.errors import HttpError
 
+from apps.products.services import resolve_product_domain_context
 from apps.products.models import ModelPricing
 from apps.users.models import User
 from apps.workspaces.permissions import is_platform_admin
@@ -24,6 +25,10 @@ from apps.workspaces.permissions import is_platform_admin
 
 
 class AuthError(Exception):
+    pass
+
+
+class AuthForbidden(Exception):
     pass
 
 
@@ -80,12 +85,23 @@ def _get_user_from_store(token: str) -> User:
     return user
 
 
+def _product_domain_blocks_platform_admin(request, user: User) -> bool:
+    try:
+        context = resolve_product_domain_context(request)
+    except Exception:
+        return False
+    return bool(context.kind == "product" and context.workspace_product and is_platform_admin(user))
+
+
 def _api_auth(request):
     """Authenticate request via Bearer token. Attaches request.api_user."""
     token = _resolve_token(request)
     if not token:
         raise AuthError("需要登录认证")
-    request.api_user = _get_user_from_store(token)
+    user = _get_user_from_store(token)
+    if _product_domain_blocks_platform_admin(request, user):
+        raise AuthForbidden("管理员账号不能通过产品域名访问，请使用平台域名登录")
+    request.api_user = user
 
 
 def _require_auth(func):
@@ -97,6 +113,8 @@ def _require_auth(func):
             _api_auth(request)
         except AuthError as e:
             raise HttpError(401, str(e))
+        except AuthForbidden as e:
+            raise HttpError(403, str(e))
         return func(request, *args, **kwargs)
 
     return wrapper
@@ -111,6 +129,8 @@ def _require_admin(func):
             _api_auth(request)
         except AuthError as e:
             raise HttpError(401, str(e))
+        except AuthForbidden as e:
+            raise HttpError(403, str(e))
         if not is_platform_admin(request.api_user):
             raise HttpError(403, "需要管理员权限")
         return func(request, *args, **kwargs)
@@ -124,6 +144,8 @@ def _require_admin_check(request):
         _api_auth(request)
     except AuthError as e:
         raise HttpError(401, str(e))
+    except AuthForbidden as e:
+        raise HttpError(403, str(e))
     if not is_platform_admin(request.api_user):
         raise HttpError(403, "需要管理员权限")
 
@@ -308,6 +330,8 @@ def _user_log_to_dict(log: RequestLog) -> dict:
         "routing_mode": log.routing_mode or None,
         "input_tokens": log.input_tokens,
         "output_tokens": log.output_tokens,
+        "cache_read_tokens": log.cache_read_tokens,
+        "cache_creation_tokens": log.cache_creation_tokens,
         "total_cost_usd": str(log.total_cost_usd),
         "charge_mode": log.charge_mode or None,
         "charged_credits": str(log.charged_credits),

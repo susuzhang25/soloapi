@@ -176,8 +176,6 @@ class ProductDomainPatchIn(Schema):
 
 class ProductLoginProviderIn(Schema):
     enabled: bool = False
-    client_id: str = ""
-    client_secret: str = ""
 
 
 class ProductLoginSettingsIn(Schema):

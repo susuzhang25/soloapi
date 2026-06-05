@@ -1,3 +1,4 @@
+from django.conf import settings as django_settings
 from gateway.api.deps import _require_admin
 from ninja import Router
 from ninja.errors import HttpError
@@ -46,7 +47,21 @@ def payment_settings_to_dict(settings: PaymentSettings) -> dict:
     }
 
 
-def login_settings_to_dict(settings: PaymentSettings) -> dict:
+def _request_origin(request) -> str:
+    scheme = "https" if request.is_secure() else "http"
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
+    if forwarded_proto in {"http", "https"}:
+        scheme = forwarded_proto
+    host = request.headers.get("x-soloapi-entry-host") or request.get_host()
+    return f"{scheme}://{host}"
+
+
+def _auth_origin(request) -> str:
+    return (getattr(django_settings, "PUBLIC_BASE_URL", "") or _request_origin(request)).rstrip("/")
+
+
+def login_settings_to_dict(settings: PaymentSettings, request=None) -> dict:
+    auth_origin = _auth_origin(request) if request is not None else getattr(django_settings, "PUBLIC_BASE_URL", "")
     return {
         "email_login_enabled": settings.email_login_enabled,
         "email_registration_enabled": settings.email_registration_enabled,
@@ -57,9 +72,12 @@ def login_settings_to_dict(settings: PaymentSettings) -> dict:
         "resend_from_name": settings.resend_from_name or "SoloAPI",
         "google_login_enabled": settings.google_login_enabled,
         "google_client_ids": settings.google_client_ids or "",
+        "google_client_secret": mask_secret(settings.google_client_secret),
         "github_login_enabled": settings.github_login_enabled,
         "github_client_id": settings.github_client_id or "",
         "github_client_secret": mask_secret(settings.github_client_secret),
+        "google_redirect_uri": f"{auth_origin}/auth/google-callback" if auth_origin else "",
+        "github_redirect_uri": f"{auth_origin}/auth/github-callback" if auth_origin else "",
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else "",
     }
 
@@ -70,11 +88,13 @@ def mask_secret(value: str) -> str:
 
 def preserve_masked_secret(data: dict, key: str, current_value: str):
     value = data.get(key)
-    if isinstance(value, str) and value.startswith("****"):
-        if current_value and value == mask_secret(current_value):
-            data[key] = current_value
-        else:
-            data.pop(key, None)
+    if not isinstance(value, str):
+        return
+    stripped = value.strip()
+    if current_value and not stripped:
+        data.pop(key, None)
+    elif stripped.startswith("****") or (stripped and set(stripped) <= {"*", "•", "●"}):
+        data.pop(key, None)
 
 
 @router.get("/admin/payment-settings", response=PaymentSettingsOut)
@@ -121,7 +141,7 @@ def update_payment_settings(request, payload: PaymentSettingsIn):
 @router.get("/admin/login-settings", response=LoginSettingsOut)
 @_require_admin
 def get_login_settings(request):
-    return login_settings_to_dict(PaymentSettings.load())
+    return login_settings_to_dict(PaymentSettings.load(), request)
 
 
 @router.put("/admin/login-settings", response=LoginSettingsOut)
@@ -129,12 +149,13 @@ def get_login_settings(request):
 def update_login_settings(request, payload: LoginSettingsIn):
     settings = PaymentSettings.load()
     data = payload.dict(exclude_unset=True)
+    preserve_masked_secret(data, "google_client_secret", settings.google_client_secret)
     preserve_masked_secret(data, "github_client_secret", settings.github_client_secret)
     preserve_masked_secret(data, "resend_api_key", settings.resend_api_key)
     for key, value in data.items():
         setattr(settings, key, value)
     settings.save()
-    return login_settings_to_dict(settings)
+    return login_settings_to_dict(settings, request)
 
 
 @router.post("/admin/login-settings/test-email")

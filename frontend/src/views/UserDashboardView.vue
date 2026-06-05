@@ -9,6 +9,7 @@ import {
   KeyRound,
   LoaderCircle,
   RefreshCw,
+  Sparkles,
   Wallet,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
@@ -16,19 +17,19 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { Button } from '@/components/ui/button'
-import { getUserDashboard, listMyRequestQuotas, type UserDashboardStats, type UserRequestQuota } from '@/lib/user-api'
+import { getUserDashboard, getUserMembership, listMyRequestQuotas, type UserDashboardStats, type UserMembership, type UserRequestQuota } from '@/lib/user-api'
 
-const adminBaseUrl = useStorage('soloapi.admin.base-url', '')
 const userToken = useStorage('soloapi.user.token', '')
 const { t } = useI18n()
 const router = useRouter()
 
 const stats = ref<UserDashboardStats | null>(null)
 const quotas = ref<UserRequestQuota[]>([])
+const membership = ref<UserMembership | null>(null)
 const isLoading = ref(false)
 
 const connection = computed(() => ({
-  baseUrl: adminBaseUrl.value.trim(),
+  baseUrl: '',
   token: userToken.value.trim(),
 }))
 
@@ -39,6 +40,7 @@ async function fetchDashboard() {
       getUserDashboard(connection.value),
       listMyRequestQuotas(connection.value),
     ])
+    membership.value = await getUserMembership(connection.value)
     stats.value = dashboardData
     quotas.value = quotaData
   } catch {
@@ -101,6 +103,16 @@ function quotaStatusKey(status: string): string {
     upcoming: 'user.credits.upcoming',
   }
   return map[status] || status
+}
+
+function membershipProgress(): number {
+  const total = Number(membership.value?.period_credits || 0)
+  if (total <= 0) return 0
+  return Math.min(100, Math.round((Number(membership.value?.period_spent_credits || 0) / total) * 100))
+}
+
+function membershipTier(): string {
+  return membership.value?.tier_name || 'Free'
 }
 
 function quotaPackageName(q: UserRequestQuota): string {
@@ -208,6 +220,42 @@ onMounted(fetchDashboard)
           <div class="mt-4 text-xs leading-5 text-slate-500">
             {{ t('common.input') }} {{ formatTokens(stats.today.input_tokens) }} · {{ t('common.output') }} {{ formatTokens(stats.today.output_tokens) }}
           </div>
+        </div>
+      </section>
+
+      <section class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2 text-sm font-medium text-slate-500">
+              <Sparkles class="size-4 text-amber-500" />
+              {{ t('user.membership.title') }}
+            </div>
+            <div class="mt-3 text-2xl font-semibold text-slate-950">{{ membershipTier() }}</div>
+            <div class="mt-1 text-sm text-slate-500">
+              {{ t('user.membership.expiresAt') }} {{ formatTime(membership?.current_period_ends_at || null) }}
+            </div>
+          </div>
+          <Button size="sm" variant="outline" @click="router.push('/user/credits')">
+            {{ t('user.membership.manage') }}
+            <ArrowRight class="ml-2 size-3.5" />
+          </Button>
+        </div>
+        <div class="mt-5 grid gap-3 sm:grid-cols-3">
+          <div class="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('user.membership.periodCredits') }}</div>
+            <div class="mt-1 text-lg font-semibold text-slate-900">{{ formatCredits(Number(membership?.period_credits || 0)) }}</div>
+          </div>
+          <div class="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('user.membership.periodSpent') }}</div>
+            <div class="mt-1 text-lg font-semibold text-rose-600">{{ formatCredits(Number(membership?.period_spent_credits || 0)) }}</div>
+          </div>
+          <div class="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+            <div class="text-xs text-slate-500">{{ t('user.membership.periodRemaining') }}</div>
+            <div class="mt-1 text-lg font-semibold text-emerald-600">{{ formatCredits(Number(membership?.period_remaining_credits || 0)) }}</div>
+          </div>
+        </div>
+        <div class="mt-4 h-2 overflow-hidden rounded-full bg-slate-100">
+          <div class="h-full rounded-full bg-slate-950" :style="{ width: `${membershipProgress()}%` }" />
         </div>
       </section>
 
