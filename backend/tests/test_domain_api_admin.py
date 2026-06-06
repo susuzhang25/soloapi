@@ -9,6 +9,7 @@ from apps.billing.models import CreditPackage, CreditRechargeOrder
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
 from apps.products.models import ModelPricing
+from apps.products.services import ProductInstallationService
 from apps.users.models import User
 from apps.wallet.models import Transaction
 
@@ -144,6 +145,7 @@ def test_admin_model_pricing_update_uses_products_domain(admin_token):
 @pytest.mark.django_db(transaction=True)
 def test_virtual_model_pricing_lists_soloapi_provider_for_admin_and_user(admin_token):
     user = User.objects.create_user(username="model-list-user", password="pw1234", role="user")
+    ProductInstallationService.bootstrap_account(user)
     ModelPricing.objects.create(model_id="auto", display_name="Auto", is_active=True)
     ModelPricing.objects.create(model_id="random", display_name="Random", is_active=True)
     VirtualModel.objects.create(model_id="auto", display_name="Auto", mode="auto", is_active=True, expose_to_users=True)
