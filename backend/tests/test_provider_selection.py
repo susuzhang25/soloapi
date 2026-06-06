@@ -358,6 +358,78 @@ def test_prepare_upstream_body_respects_caller_thinking_choice():
     assert send_body["thinking"] == {"type": "enabled", "budget_tokens": 1024}
 
 
+def test_prepare_upstream_body_adds_kimi_reasoning_content_for_tool_history():
+    provider = SimpleNamespace(
+        name="Moonshot",
+        base_url="",
+        openai_url="https://api.moonshot.cn/v1/chat/completions",
+        anthropic_url="",
+    )
+    body = {
+        "messages": [
+            {"role": "user", "content": "make slides"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "ardot-ppt", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": "done"},
+        ],
+        "thinking": {"type": "enabled"},
+    }
+
+    send_body = proxy._prepare_upstream_body(
+        body,
+        provider,
+        "https://api.moonshot.cn/v1/chat/completions",
+        "openai",
+        "Kimi/kimi-k2.5",
+    )
+
+    assert send_body["messages"][1]["reasoning_content"] == ""
+    assert "reasoning_content" not in body["messages"][1]
+
+
+def test_prepare_upstream_body_does_not_add_reasoning_content_for_plain_openai():
+    provider = SimpleNamespace(
+        name="OpenAI",
+        base_url="",
+        openai_url="https://api.openai.com/v1/chat/completions",
+        anthropic_url="",
+    )
+    body = {
+        "messages": [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "tool", "arguments": "{}"},
+                    }
+                ],
+            }
+        ]
+    }
+
+    send_body = proxy._prepare_upstream_body(
+        body,
+        provider,
+        "https://api.openai.com/v1/chat/completions",
+        "openai",
+        "gpt-4.1",
+    )
+
+    assert "reasoning_content" not in send_body["messages"][0]
+
+
 def test_detect_client_app_prefers_known_user_agent():
     request = SimpleNamespace(headers={"User-Agent": "claude-code/2.1.140 (sdk-cli)"})
 

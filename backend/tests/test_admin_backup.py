@@ -17,7 +17,7 @@ from gateway.services.backup import (
 
 
 def test_backup_app_labels_include_user_owned_domains():
-    assert BACKUP_APP_LABELS == ("users", "wallet", "products", "billing", "gateway", "payment")
+    assert BACKUP_APP_LABELS == ("users", "workspaces", "wallet", "products", "billing", "gateway", "payment")
 
 
 def test_normalize_restore_data_nulls_missing_nullable_user_refs():
@@ -54,6 +54,32 @@ def test_normalize_restore_data_nulls_missing_nullable_user_refs():
     assert normalized[1]["fields"]["user"] is None
     assert normalized[2]["fields"]["user"] is None
     assert normalized[3]["fields"]["user"] == missing_user_id
+
+
+def test_normalize_restore_data_injects_missing_workspace_refs():
+    workspace_id = "0ac004c2-dd50-4f1c-85b1-b64b0f9d69f7"
+    data = json.dumps(
+        [
+            {
+                "model": "products.productdefinition",
+                "pk": "d779def9-ab72-48b4-b063-828423ef6ab2",
+                "fields": {
+                    "publisher_workspace": workspace_id,
+                    "slug": "tokenrouter",
+                    "name": "TokenRouter",
+                    "is_official": True,
+                },
+            }
+        ]
+    )
+
+    normalized = json.loads(_normalize_restore_data(data, set()))
+
+    assert normalized[0]["model"] == "workspaces.workspace"
+    assert normalized[0]["pk"] == workspace_id
+    assert normalized[0]["fields"]["type"] == "official"
+    assert normalized[0]["fields"]["owner_account"] is None
+    assert normalized[1]["model"] == "products.productdefinition"
 
 
 def test_fixture_user_pks_detects_full_backup_users():

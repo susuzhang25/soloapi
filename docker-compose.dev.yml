@@ -1,4 +1,8 @@
 services:
+  caddy:
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+
   web:
     build:
       context: ./frontend
@@ -12,6 +16,10 @@ services:
       dockerfile: Dockerfile
     image: soloapi-api:local
     pull_policy: build
+    environment:
+      - ENVIRONMENT=development
+      - LOCAL_PRODUCT_BASE_DOMAIN=localhost
+      - REQUIRE_AUTH=${REQUIRE_AUTH:-true}
 
   worker:
     build:
@@ -19,6 +27,10 @@ services:
       dockerfile: Dockerfile
     image: soloapi-api:local
     pull_policy: build
+    environment:
+      - ENVIRONMENT=development
+      - LOCAL_PRODUCT_BASE_DOMAIN=localhost
+      - REQUIRE_AUTH=${REQUIRE_AUTH:-true}
 
   migrate:
     build:
@@ -26,6 +38,10 @@ services:
       dockerfile: Dockerfile
     image: soloapi-api:local
     pull_policy: build
+    environment:
+      - ENVIRONMENT=development
+      - LOCAL_PRODUCT_BASE_DOMAIN=localhost
+      - REQUIRE_AUTH=${REQUIRE_AUTH:-true}
 
   init-admin:
     build:
@@ -33,3 +49,7 @@ services:
       dockerfile: Dockerfile
     image: soloapi-api:local
     pull_policy: build
+    environment:
+      - ENVIRONMENT=development
+      - LOCAL_PRODUCT_BASE_DOMAIN=localhost
+      - REQUIRE_AUTH=${REQUIRE_AUTH:-true}

@@ -1,5 +1,6 @@
 from django.conf import settings as django_settings
 from gateway.api.deps import _require_admin
+from gateway.services.request_origin import public_auth_origin
 from ninja import Router
 from ninja.errors import HttpError
 
@@ -47,17 +48,8 @@ def payment_settings_to_dict(settings: PaymentSettings) -> dict:
     }
 
 
-def _request_origin(request) -> str:
-    scheme = "https" if request.is_secure() else "http"
-    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
-    if forwarded_proto in {"http", "https"}:
-        scheme = forwarded_proto
-    host = request.headers.get("x-soloapi-entry-host") or request.get_host()
-    return f"{scheme}://{host}"
-
-
 def _auth_origin(request) -> str:
-    return (getattr(django_settings, "PUBLIC_BASE_URL", "") or _request_origin(request)).rstrip("/")
+    return public_auth_origin(request)
 
 
 def login_settings_to_dict(settings: PaymentSettings, request=None) -> dict:
@@ -91,9 +83,7 @@ def preserve_masked_secret(data: dict, key: str, current_value: str):
     if not isinstance(value, str):
         return
     stripped = value.strip()
-    if current_value and not stripped:
-        data.pop(key, None)
-    elif stripped.startswith("****") or (stripped and set(stripped) <= {"*", "•", "●"}):
+    if current_value and not stripped or stripped.startswith("****") or (stripped and set(stripped) <= {"*", "•", "●"}):
         data.pop(key, None)
 
 

@@ -247,6 +247,43 @@ def _provider_looks_like_qianfan(provider: Provider, url: str) -> bool:
     return any(marker in text for marker in ("qianfan", "baidu", "baidubce", "百度"))
 
 
+def _provider_looks_like_kimi(provider: Provider, url: str, model: str) -> bool:
+    text = " ".join(
+        [
+            getattr(provider, "name", "") or "",
+            getattr(provider, "base_url", "") or "",
+            getattr(provider, "openai_url", "") or "",
+            getattr(provider, "anthropic_url", "") or "",
+            url or "",
+            model or "",
+        ]
+    ).lower()
+    return any(marker in text for marker in ("kimi", "moonshot"))
+
+
+def _normalize_kimi_reasoning_tool_messages(body: dict) -> dict:
+    """Kimi thinking mode requires reasoning_content on prior assistant tool calls."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return body
+
+    changed = False
+    normalized_messages = []
+    for message in messages:
+        if not isinstance(message, dict):
+            normalized_messages.append(message)
+            continue
+        if message.get("role") == "assistant" and message.get("tool_calls") and "reasoning_content" not in message:
+            normalized_messages.append({**message, "reasoning_content": ""})
+            changed = True
+        else:
+            normalized_messages.append(message)
+
+    if not changed:
+        return body
+    return {**body, "messages": normalized_messages}
+
+
 def _prepare_upstream_body(
     body: dict,
     provider: Provider,
@@ -262,6 +299,8 @@ def _prepare_upstream_body(
         thinking_mode = GatewayConfigService.get_thinking_mode()
         if thinking_mode == "force_disable":
             send_body["thinking"] = {"type": "disabled"}
+    elif protocol == "openai" and _provider_looks_like_kimi(provider, url, model):
+        send_body = _normalize_kimi_reasoning_tool_messages(send_body)
     return send_body
 
 

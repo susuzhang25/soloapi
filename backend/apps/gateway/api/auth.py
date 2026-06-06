@@ -15,10 +15,10 @@ from django.utils import timezone
 from gateway.api import auth_api
 from gateway.api.deps import _store_token
 from gateway.models import PlatformDomain
+from gateway.services.request_origin import public_auth_origin, request_origin
 from jwt import PyJWKClient
 from ninja.errors import HttpError
 
-from apps.products.models import ProductDomain
 from apps.payment.models import PaymentSettings
 from apps.payment.schemas import (
     GithubLoginIn,
@@ -26,8 +26,13 @@ from apps.payment.schemas import (
     PublicGithubLoginSettingsOut,
     PublicGoogleLoginSettingsOut,
 )
-from apps.products.services import ProductInstallationService
-from apps.products.services import normalize_domain, product_login_config, resolve_product_domain_context
+from apps.products.models import ProductDomain
+from apps.products.services import (
+    ProductInstallationService,
+    normalize_domain,
+    product_login_config,
+    resolve_product_domain_context,
+)
 from apps.users.email_auth import (
     EMAIL_CODE_EXPIRES_MINUTES,
     create_verification_code,
@@ -116,30 +121,22 @@ def _login_context(request):
     }
 
 
-def _request_origin(request) -> str:
-    scheme = "https" if request.is_secure() else "http"
-    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
-    if forwarded_proto in {"http", "https"}:
-        scheme = forwarded_proto
-    host = request.headers.get("x-soloapi-entry-host") or request.get_host()
-    return f"{scheme}://{host}"
-
-
 def _login_redirect_uri(request) -> str:
-    return f"{_request_origin(request).rstrip('/')}/login"
+    return f"{request_origin(request).rstrip('/')}/login"
 
 
 def _platform_auth_origin(request) -> str:
-    configured = getattr(django_settings, "PUBLIC_BASE_URL", "")
-    return (configured or _request_origin(request)).rstrip("/")
+    return public_auth_origin(request)
 
 
 def _google_callback_uri(request) -> str:
-    return f"{_platform_auth_origin(request)}/auth/google-callback"
+    origin = _platform_auth_origin(request)
+    return f"{origin}/auth/google-callback" if origin else ""
 
 
 def _github_callback_uri(request) -> str:
-    return f"{_platform_auth_origin(request)}/auth/github-callback"
+    origin = _platform_auth_origin(request)
+    return f"{origin}/auth/github-callback" if origin else ""
 
 
 def _product_workspace_from_request(request):
@@ -219,7 +216,7 @@ def _allowed_oauth_return_uri(uri: str, request) -> str:
             configured_host = ""
     request_host = ""
     try:
-        request_host = normalize_domain(urlparse(_request_origin(request)).netloc)
+        request_host = normalize_domain(urlparse(request_origin(request)).netloc)
     except ValueError:
         request_host = ""
 
@@ -337,25 +334,19 @@ def google_settings(request):
     settings, product_settings = _product_or_platform_login_settings(request)
     client_ids = _google_client_ids(settings)
     redirect_uri = _google_callback_uri(request)
+    platform_enabled = bool(
+        settings.google_login_enabled and settings.google_client_secret and client_ids and redirect_uri
+    )
     if product_settings:
+        enabled = bool(product_settings["google"]["enabled"] and platform_enabled)
         return {
-            "enabled": bool(
-                product_settings["google"]["enabled"]
-                and settings.google_login_enabled
-                and settings.google_client_secret
-                and client_ids
-            ),
-            "client_id": client_ids[0]
-            if product_settings["google"]["enabled"]
-            and settings.google_login_enabled
-            and settings.google_client_secret
-            and client_ids
-            else "",
+            "enabled": enabled,
+            "client_id": client_ids[0] if enabled else "",
             "redirect_uri": redirect_uri,
         }
     return {
-        "enabled": bool(settings.google_login_enabled and settings.google_client_secret and client_ids),
-        "client_id": client_ids[0] if settings.google_login_enabled and settings.google_client_secret and client_ids else "",
+        "enabled": platform_enabled,
+        "client_id": client_ids[0] if platform_enabled else "",
         "redirect_uri": redirect_uri,
     }
 
@@ -372,7 +363,8 @@ def google_callback(request, code: str = "", state: str = "", error: str = ""):
 
     settings = PaymentSettings.load()
     client_ids = _google_client_ids(settings)
-    if not settings.google_login_enabled or not client_ids or not settings.google_client_secret:
+    redirect_uri = _google_callback_uri(request)
+    if not settings.google_login_enabled or not client_ids or not settings.google_client_secret or not redirect_uri:
         return HttpResponseRedirect(f"{return_uri}#error=google_login_disabled&state={quote(frontend_state)}")
 
     try:
@@ -383,7 +375,7 @@ def google_callback(request, code: str = "", state: str = "", error: str = ""):
                 "client_secret": settings.google_client_secret,
                 "code": code,
                 "grant_type": "authorization_code",
-                "redirect_uri": _google_callback_uri(request),
+                "redirect_uri": redirect_uri,
             },
             timeout=10,
         )
@@ -419,20 +411,19 @@ def email_settings(request):
 def github_settings(request):
     settings, product_settings = _product_or_platform_login_settings(request)
     redirect_uri = _github_callback_uri(request)
+    platform_enabled = bool(
+        settings.github_login_enabled and settings.github_client_id and settings.github_client_secret and redirect_uri
+    )
     if product_settings:
+        enabled = bool(product_settings["github"]["enabled"] and platform_enabled)
         return {
-            "enabled": bool(
-                product_settings["github"]["enabled"]
-                and settings.github_login_enabled
-                and settings.github_client_id
-                and settings.github_client_secret
-            ),
-            "client_id": settings.github_client_id if product_settings["github"]["enabled"] and settings.github_login_enabled else "",
+            "enabled": enabled,
+            "client_id": settings.github_client_id if enabled else "",
             "redirect_uri": redirect_uri,
         }
     return {
-        "enabled": bool(settings.github_login_enabled and settings.github_client_id and settings.github_client_secret),
-        "client_id": settings.github_client_id if settings.github_login_enabled else "",
+        "enabled": platform_enabled,
+        "client_id": settings.github_client_id if platform_enabled else "",
         "redirect_uri": redirect_uri,
     }
 
@@ -446,9 +437,7 @@ def github_callback(request, code: str = "", state: str = "", error: str = ""):
     if error:
         return HttpResponseRedirect(f"{return_uri}{sep}error={quote(error)}&state={quote(frontend_state)}")
     if not code or not frontend_state:
-        return HttpResponseRedirect(
-            f"{return_uri}{sep}error=invalid_github_callback&state={quote(frontend_state)}"
-        )
+        return HttpResponseRedirect(f"{return_uri}{sep}error=invalid_github_callback&state={quote(frontend_state)}")
     return HttpResponseRedirect(f"{return_uri}{sep}code={quote(code)}&state={quote(frontend_state)}")
 
 
@@ -461,8 +450,12 @@ def send_email_code(request, payload: EmailCodeRequestIn):
     purpose = (payload.purpose or "register").strip().lower()
     if purpose not in {"register", "login"}:
         raise HttpError(400, "Unsupported email verification purpose")
-    registration_enabled = product_settings["email_registration_enabled"] if product_settings else settings.email_registration_enabled
-    code_login_enabled = product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    registration_enabled = (
+        product_settings["email_registration_enabled"] if product_settings else settings.email_registration_enabled
+    )
+    code_login_enabled = (
+        product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    )
     if purpose == "register" and not registration_enabled:
         raise HttpError(400, "Email registration is not enabled")
     if purpose == "login" and not code_login_enabled:
@@ -522,7 +515,9 @@ def email_register(request, payload: EmailRegisterIn):
 @auth_api.post("/email-login", response=AuthOut, tags=["Auth"])
 def email_code_login(request, payload: EmailCodeLoginIn):
     settings, product_settings = _product_or_platform_login_settings(request)
-    code_login_enabled = product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    code_login_enabled = (
+        product_settings["email_code_login_enabled"] if product_settings else settings.email_code_login_enabled
+    )
     if not code_login_enabled:
         raise HttpError(400, "Email code login is not enabled")
     email = normalize_email(payload.email)
@@ -588,7 +583,9 @@ def github_login(request, payload: GithubLoginIn):
             and settings.github_client_secret
         )
     else:
-        github_enabled = bool(settings.github_login_enabled and settings.github_client_id and settings.github_client_secret)
+        github_enabled = bool(
+            settings.github_login_enabled and settings.github_client_id and settings.github_client_secret
+        )
     if not github_enabled:
         raise HttpError(400, "GitHub login is not enabled")
     try:

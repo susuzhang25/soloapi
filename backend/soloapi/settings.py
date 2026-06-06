@@ -134,6 +134,14 @@ if IS_PRODUCTION:
 else:
     ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,*").split(",")
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+TRUSTED_PROXY_IPS = [
+    ip.strip()
+    for ip in os.getenv(
+        "TRUSTED_PROXY_IPS",
+        "127.0.0.1,::1",
+    ).split(",")
+    if ip.strip()
+]
 MBD_WEBHOOK_ALLOWED_IPS = [
     ip.strip() for ip in os.getenv("MBD_WEBHOOK_ALLOWED_IPS", "49.233.5.148,140.143.158.124").split(",") if ip.strip()
 ]
@@ -282,10 +290,12 @@ else:
     CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = (
-    *default_headers,
-    "x-soloapi-entry-host",
-)
+CORS_ALLOW_HEADERS = (*default_headers,)
+if not IS_PRODUCTION:
+    CORS_ALLOW_HEADERS = (
+        *CORS_ALLOW_HEADERS,
+        "x-soloapi-entry-host",
+    )
 
 # ── 安全配置（生产环境严格配置）────────────────────────────────────────
 if IS_PRODUCTION:

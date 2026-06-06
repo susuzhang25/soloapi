@@ -1573,7 +1573,7 @@ onMounted(loadAll)
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              产品用户请从产品域名访问登录页。开发环境可用 <span class="font-medium text-slate-900">{{ product?.slug }}.soloapi.local</span> 模拟；生产环境只接受这里绑定并启用的真实域名。
+              产品用户请从产品域名访问登录页。本地开发环境使用 <span class="font-medium text-slate-900">https://{{ product?.slug }}.localhost/login</span> 访问；这里列出的 <span class="font-medium text-slate-900">soloapi.cloud</span> 或自定义真实域名只用于线上生产环境，本地不会接管线上域名。
             </div>
             <Table>
               <TableHeader>

@@ -21,6 +21,7 @@ from gateway.api.schemas import (
 from gateway.models import BackupFileRecord, BackupPlan, GatewaySettings
 from gateway.services.backup import (
     backup_dir,
+    backup_file_record_to_dict,
     backup_plan_to_dict,
     backup_r2_settings_to_dict,
     backup_target_settings_to_dict,
@@ -84,9 +85,73 @@ def _normalize_restore_data(data: str, valid_user_pks: set[str]) -> str:
             fields["user"] = None
             changed = True
 
+    changed = _ensure_fixture_workspaces(objects) or changed
     if not changed:
         return data
     return json.dumps(objects, ensure_ascii=False, indent=2)
+
+
+def _ensure_fixture_workspaces(objects: list[dict]) -> bool:
+    existing_workspace_pks = {
+        str(obj.get("pk"))
+        for obj in objects
+        if obj.get("model") == "workspaces.workspace" and obj.get("pk") is not None
+    }
+    referenced_workspace_pks: dict[str, str] = {}
+
+    from django.apps import apps
+    from django.db import models
+
+    workspace_model = apps.get_model("workspaces", "Workspace")
+    for obj in objects:
+        model_label = obj.get("model")
+        fields = obj.get("fields")
+        if not isinstance(model_label, str) or "." not in model_label or not isinstance(fields, dict):
+            continue
+        app_label, model_name = model_label.split(".", 1)
+        try:
+            model = apps.get_model(app_label, model_name)
+        except LookupError:
+            continue
+        for field in model._meta.fields:
+            if not isinstance(field, models.ForeignKey) or field.remote_field.model is not workspace_model:
+                continue
+            workspace_pk = fields.get(field.name)
+            if not workspace_pk:
+                continue
+            workspace_pk = str(workspace_pk)
+            if workspace_pk in existing_workspace_pks:
+                continue
+            workspace_type = "official" if model_label == "products.productdefinition" and fields.get("is_official") else "personal"
+            if referenced_workspace_pks.get(workspace_pk) != "official":
+                referenced_workspace_pks[workspace_pk] = workspace_type
+
+    missing_workspace_pks = [pk for pk in referenced_workspace_pks if pk not in existing_workspace_pks]
+    if not missing_workspace_pks:
+        return False
+
+    now = timezone.now().isoformat()
+    workspace_objects = []
+    for workspace_pk in missing_workspace_pks:
+        short_pk = workspace_pk.replace("-", "")[:12]
+        workspace_objects.append(
+            {
+                "model": "workspaces.workspace",
+                "pk": workspace_pk,
+                "fields": {
+                    "name": f"Restored Workspace {short_pk}",
+                    "slug": f"restored-{short_pk}",
+                    "type": referenced_workspace_pks[workspace_pk],
+                    "owner_account": None,
+                    "status": "active",
+                    "settings": {"restored_placeholder": True},
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            }
+        )
+    objects[:0] = workspace_objects
+    return True
 
 
 def _fixture_table_names(objects: list[dict]) -> list[str]:
@@ -272,7 +337,26 @@ def test_backup_server(request):
 @router.get("/admin/backup/list", response=list[BackupRecordOut])
 @_require_admin
 def list_backups(request):
-    return list_local_backups()
+    records = [backup_file_record_to_dict(record) for record in BackupFileRecord.objects.select_related("plan").all()]
+    recorded_filenames = {record["filename"] for record in records}
+    for backup in list_local_backups():
+        if backup["filename"] in recorded_filenames:
+            continue
+        records.append(
+            {
+                "id": None,
+                "plan_id": "",
+                "filename": backup["filename"],
+                "size_bytes": backup["size_bytes"],
+                "created_at": backup["created_at"],
+                "reason": "",
+                "target": "local",
+                "remote_uploaded": False,
+                "remote_key": "",
+                "remote_error": "",
+            }
+        )
+    return sorted(records, key=lambda item: item.get("created_at") or 0, reverse=True)
 
 
 @router.post("/admin/backup/upload")
@@ -297,8 +381,19 @@ def upload_backup(request, filename: str = "upload"):
 
     dest = backup_dir_path / f"upload_{ts}{ext}"
     dest.write_bytes(body)
+    record = BackupFileRecord.objects.create(
+        plan=None,
+        filename=dest.name,
+        size_bytes=dest.stat().st_size,
+        reason="upload",
+        target="local",
+        remote_uploaded=False,
+        remote_key="",
+        remote_error="",
+    )
 
     return {
+        "id": str(record.id),
         "filename": dest.name,
         "size_bytes": dest.stat().st_size,
         "created_at": int(dest.stat().st_mtime),
@@ -370,6 +465,7 @@ def restore_backup(request, filename: str):
         includes_users = bool(fixture_user_pks)
         valid_user_pks = fixture_user_pks if includes_users else _existing_user_pks()
         data = _normalize_restore_data(data, valid_user_pks)
+        objects = json.loads(data)
 
         tmp.write_text(data, encoding="utf-8")
         if includes_users:

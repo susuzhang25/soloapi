@@ -20,7 +20,7 @@ from django.core import management
 from django.utils import timezone
 from gateway.models import BackupFileRecord, BackupPlan, DeploymentIntegration, GatewaySettings
 
-BACKUP_APP_LABELS = ("users", "wallet", "products", "billing", "gateway", "payment")
+BACKUP_APP_LABELS = ("users", "workspaces", "wallet", "products", "billing", "gateway", "payment")
 BACKUP_FREQUENCIES = {
     "daily": timedelta(days=1),
     "weekly": timedelta(days=7),

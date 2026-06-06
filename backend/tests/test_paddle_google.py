@@ -7,16 +7,24 @@ from types import SimpleNamespace
 
 import pytest
 from django.conf import settings as django_settings
-from django.test import Client
+from django.test import Client, override_settings
 from django.utils import timezone
 from gateway.api.deps import _store_token
 
-from apps.billing.models import CreditPackage, CreditRechargeOrder, MembershipTier, PaymentEvent, PaymentPriceMapping, Plan, Subscription
+from apps.billing.models import (
+    CreditPackage,
+    CreditRechargeOrder,
+    MembershipTier,
+    PaymentEvent,
+    PaymentPriceMapping,
+    Plan,
+    Subscription,
+)
 from apps.billing.paddle import PaddleBillingService
 from apps.billing.services import PackageGrantService
 from apps.payment.models import PaymentSettings
-from apps.payment.schemas import LoginSettingsIn
 from apps.payment.providers.stripe import CHECKOUT_SESSIONS_URL, StripeProvider
+from apps.payment.schemas import LoginSettingsIn
 from apps.payment.services import PaymentService
 from apps.products.models import ProductDomain, ProductUser, WorkspaceProduct
 from apps.products.services import ProductInstallationService, set_product_capability_config
@@ -227,7 +235,9 @@ def test_paddle_upgrade_price_uses_workspace_product_name(monkeypatch):
     settings.paddle_sandbox = True
     settings.save()
 
-    user = User.objects.create_user(username="paddle-upgrade-product-name", email="paddle-upgrade-product-name@example.com")
+    user = User.objects.create_user(
+        username="paddle-upgrade-product-name", email="paddle-upgrade-product-name@example.com"
+    )
     context = ProductInstallationService.bootstrap_account(user)
     context.workspace_product.instance_name = "TokenRouter"
     context.workspace_product.save(update_fields=["instance_name"])
@@ -491,15 +501,17 @@ def test_paddle_granted_order_receipt_url(monkeypatch):
         PaddleBillingService,
         "get_transaction_invoice_url",
         classmethod(
-            lambda cls, *, api_key, sandbox, transaction_id, disposition="attachment": calls.append(
-                {
-                    "api_key": api_key,
-                    "sandbox": sandbox,
-                    "transaction_id": transaction_id,
-                    "disposition": disposition,
-                }
+            lambda cls, *, api_key, sandbox, transaction_id, disposition="attachment": (
+                calls.append(
+                    {
+                        "api_key": api_key,
+                        "sandbox": sandbox,
+                        "transaction_id": transaction_id,
+                        "disposition": disposition,
+                    }
+                )
+                or "https://paddle.example/invoice.pdf"
             )
-            or "https://paddle.example/invoice.pdf"
         ),
     )
     token = "paddle-receipt-token"
@@ -583,7 +595,9 @@ def test_paddle_subscription_transaction_completed_grants_order_and_period_credi
 
 @pytest.mark.django_db(transaction=True)
 def test_paddle_paid_subscription_order_backfill_grants_once():
-    user = User.objects.create_user(username="paddle-sub-backfill", email="paddle-sub-backfill@example.com", balance=Decimal("0"))
+    user = User.objects.create_user(
+        username="paddle-sub-backfill", email="paddle-sub-backfill@example.com", balance=Decimal("0")
+    )
     context = ProductInstallationService.bootstrap_account(user)
     plan = Plan.objects.create(
         workspace_product=context.workspace_product,
@@ -634,7 +648,9 @@ def test_paddle_subscription_renewal_extends_existing_period_and_grants_once():
     settings.paddle_sandbox = True
     settings.save()
 
-    user = User.objects.create_user(username="paddle-sub-renew", email="paddle-sub-renew@example.com", balance=Decimal("0"))
+    user = User.objects.create_user(
+        username="paddle-sub-renew", email="paddle-sub-renew@example.com", balance=Decimal("0")
+    )
     context = ProductInstallationService.bootstrap_account(user)
     MembershipTier.objects.create(code="plus-renew", name="Plus", sort_order=20)
     plan = Plan.objects.create(
@@ -668,7 +684,9 @@ def test_paddle_subscription_renewal_extends_existing_period_and_grants_once():
         metadata={"soloapi_account_id": str(user.pk)},
     )
 
-    checkout = PaddleBillingService.checkout_payload(account=user, mapping=mapping, workspace_product=context.workspace_product)
+    checkout = PaddleBillingService.checkout_payload(
+        account=user, mapping=mapping, workspace_product=context.workspace_product
+    )
     order = CreditRechargeOrder.objects.get(pk=checkout.custom_data["soloapi_order_id"])
     assert order.metadata["purchase_action"] == "renew"
 
@@ -702,7 +720,9 @@ def test_paddle_subscription_order_locks_product_credit_multiplier_for_renewal()
     settings.paddle_sandbox = True
     settings.save()
 
-    user = User.objects.create_user(username="paddle-sub-multiplier", email="paddle-sub-multiplier@example.com", balance=Decimal("0"))
+    user = User.objects.create_user(
+        username="paddle-sub-multiplier", email="paddle-sub-multiplier@example.com", balance=Decimal("0")
+    )
     context = ProductInstallationService.bootstrap_account(user)
     set_product_capability_config(
         context.workspace_product,
@@ -748,7 +768,9 @@ def test_paddle_subscription_order_locks_product_credit_multiplier_for_renewal()
         },
     )
 
-    checkout = PaddleBillingService.checkout_payload(account=user, mapping=mapping, workspace_product=context.workspace_product)
+    checkout = PaddleBillingService.checkout_payload(
+        account=user, mapping=mapping, workspace_product=context.workspace_product
+    )
     order = CreditRechargeOrder.objects.get(pk=checkout.custom_data["soloapi_order_id"])
     assert order.credit_amount == Decimal("1000.000000")
     assert order.metadata["effective_monthly_credits"] == "1000.000000"
@@ -824,7 +846,9 @@ def test_paddle_subscription_blocks_downgrade_while_higher_tier_active():
     )
 
     with pytest.raises(ValueError, match="higher"):
-        PaddleBillingService.checkout_payload(account=user, mapping=mapping, workspace_product=context.workspace_product)
+        PaddleBillingService.checkout_payload(
+            account=user, mapping=mapping, workspace_product=context.workspace_product
+        )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -835,7 +859,9 @@ def test_paddle_subscription_upgrade_creates_discounted_order_and_switches_plan(
     settings.paddle_sandbox = True
     settings.save()
 
-    user = User.objects.create_user(username="paddle-sub-upgrade", email="paddle-sub-upgrade@example.com", balance=Decimal("0"))
+    user = User.objects.create_user(
+        username="paddle-sub-upgrade", email="paddle-sub-upgrade@example.com", balance=Decimal("0")
+    )
     context = ProductInstallationService.bootstrap_account(user)
     MembershipTier.objects.create(code="plus-up", name="Plus", sort_order=20)
     MembershipTier.objects.create(code="pro-up", name="Pro", sort_order=30)
@@ -888,9 +914,13 @@ def test_paddle_subscription_upgrade_creates_discounted_order_and_switches_plan(
             metadata={**metadata, "synced_amount": str(int(amount * Decimal("100"))), "synced_currency": currency},
         )
 
-    monkeypatch.setattr(PaddleBillingService, "create_one_time_subscription_price_mapping", classmethod(fake_one_time_mapping))
+    monkeypatch.setattr(
+        PaddleBillingService, "create_one_time_subscription_price_mapping", classmethod(fake_one_time_mapping)
+    )
 
-    checkout = PaddleBillingService.checkout_payload(account=user, mapping=mapping, workspace_product=context.workspace_product)
+    checkout = PaddleBillingService.checkout_payload(
+        account=user, mapping=mapping, workspace_product=context.workspace_product
+    )
     order = CreditRechargeOrder.objects.get(pk=checkout.custom_data["soloapi_order_id"])
     assert order.metadata["purchase_action"] == "upgrade"
     assert order.price_amount < Decimal("20.00")
@@ -941,7 +971,10 @@ def test_paddle_subscription_lifecycle_grants_monthly_credits_and_cancels():
         "data": {
             "id": "sub_1",
             "status": "active",
-            "custom_data": {"soloapi_price_mapping_id": str(mapping.pk), "soloapi_workspace_id": str(context.workspace.pk)},
+            "custom_data": {
+                "soloapi_price_mapping_id": str(mapping.pk),
+                "soloapi_workspace_id": str(context.workspace.pk),
+            },
             "current_billing_period": {
                 "starts_at": "2026-06-04T00:00:00Z",
                 "ends_at": "2026-07-04T00:00:00Z",
@@ -965,7 +998,10 @@ def test_paddle_subscription_lifecycle_grants_monthly_credits_and_cancels():
         "data": {
             "id": "sub_1",
             "status": "canceled",
-            "custom_data": {"soloapi_price_mapping_id": str(mapping.pk), "soloapi_workspace_id": str(context.workspace.pk)},
+            "custom_data": {
+                "soloapi_price_mapping_id": str(mapping.pk),
+                "soloapi_workspace_id": str(context.workspace.pk),
+            },
         },
     }
 
@@ -1090,6 +1126,29 @@ def test_google_login_settings_and_login(monkeypatch):
     user = User.objects.get(email="new-google@example.com")
     assert user.has_usable_password() is False
     assert user.display_name == "New Google"
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="", IS_PRODUCTION=True)
+def test_google_settings_disabled_in_production_without_public_base_url():
+    settings = PaymentSettings.load()
+    settings.google_login_enabled = True
+    settings.google_client_ids = "client-1"
+    settings.google_client_secret = "google-secret"
+    settings.save()
+
+    response = Client().get(
+        "/auth/google-settings",
+        HTTP_X_FORWARDED_PROTO="https",
+        HTTP_X_SOLOAPI_ENTRY_HOST="tokenrouter.soloapi.cloud",
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "enabled": False,
+        "client_id": "",
+        "redirect_uri": "",
+    }
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1257,9 +1316,7 @@ def test_github_login_settings_and_login(monkeypatch):
 
     def fake_get(url, *, headers, timeout):
         if url.endswith("/user/emails"):
-            return GithubResponse(
-                [{"email": "new-github@example.com", "verified": True, "primary": True}]
-            )
+            return GithubResponse([{"email": "new-github@example.com", "verified": True, "primary": True}])
         return GithubResponse({"login": "octo", "name": "New GitHub", "email": None})
 
     monkeypatch.setattr("gateway.api.auth.httpx.post", fake_post)
@@ -1296,6 +1353,29 @@ def test_github_login_settings_and_login(monkeypatch):
     user = User.objects.get(email="new-github@example.com")
     assert user.has_usable_password() is False
     assert user.display_name == "New GitHub"
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(PUBLIC_BASE_URL="", IS_PRODUCTION=True)
+def test_github_settings_disabled_in_production_without_public_base_url():
+    settings = PaymentSettings.load()
+    settings.github_login_enabled = True
+    settings.github_client_id = "github-client"
+    settings.github_client_secret = "github-secret"
+    settings.save()
+
+    response = Client().get(
+        "/auth/github-settings",
+        HTTP_X_FORWARDED_PROTO="https",
+        HTTP_X_SOLOAPI_ENTRY_HOST="tokenrouter.soloapi.cloud",
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "enabled": False,
+        "client_id": "",
+        "redirect_uri": "",
+    }
 
 
 @pytest.mark.django_db(transaction=True)

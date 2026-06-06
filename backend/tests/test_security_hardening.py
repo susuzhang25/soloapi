@@ -3,6 +3,7 @@ import time
 import pytest
 from django.test import RequestFactory
 from gateway.api.deps import _TOKEN_TTL, AuthError, _fallback_store, _get_user_from_store, _store_token
+from gateway.services.request_origin import request_host, request_origin
 
 from apps.payment.views import _client_ip, _mbd_webhook_ip_allowed
 from apps.users.models import User
@@ -74,3 +75,31 @@ def test_webhook_ip_allowlist_honors_explicit_trusted_proxy(settings):
 
     assert _mbd_webhook_ip_allowed(proxied_request) is True
     assert _mbd_webhook_ip_allowed(direct_request) is False
+
+
+def test_request_origin_ignores_entry_host_from_untrusted_client(settings):
+    settings.TRUSTED_PROXY_IPS = ["127.0.0.1"]
+    request = RequestFactory().get(
+        "/auth/google-settings",
+        HTTP_HOST="api.soloapi.local",
+        HTTP_X_FORWARDED_PROTO="https",
+        HTTP_X_SOLOAPI_ENTRY_HOST="evil.example.com",
+        REMOTE_ADDR="10.0.0.12",
+    )
+
+    assert request_host(request) == "api.soloapi.local"
+    assert request_origin(request) == "http://api.soloapi.local"
+
+
+def test_request_origin_uses_entry_host_from_trusted_proxy(settings):
+    settings.TRUSTED_PROXY_IPS = ["127.0.0.1"]
+    request = RequestFactory().get(
+        "/auth/google-settings",
+        HTTP_HOST="api.internal",
+        HTTP_X_FORWARDED_PROTO="https",
+        HTTP_X_SOLOAPI_ENTRY_HOST="tokenrouter.soloapi.cloud",
+        REMOTE_ADDR="127.0.0.1",
+    )
+
+    assert request_host(request) == "tokenrouter.soloapi.cloud"
+    assert request_origin(request) == "https://tokenrouter.soloapi.cloud"

@@ -11,6 +11,7 @@ import {
   LoaderCircle,
   RotateCcw,
   Trash2,
+  Upload,
   Link,
   LogIn,
   Eye,
@@ -44,15 +45,21 @@ import {
 } from '@/components/ui/select'
 import {
   listBackupPlans,
+  listBackups,
   createBackupPlan,
   updateBackupPlan,
   deleteBackupPlan,
   runBackupPlan,
   testBackupPlan,
   listBackupPlanRecords,
+  deleteBackup,
   deleteBackupRecord,
+  restoreBackup,
   restoreBackupRecord,
+  downloadBackup,
   downloadBackupRecord,
+  downloadCurrentDatabase,
+  uploadDatabaseBackup,
   getGatewaySettings,
   getPaymentSettings,
   getLoginSettings,
@@ -89,6 +96,7 @@ const activeTab = ref<SettingsTab>('backup')
 
 // ── Backup state ──────────────────────────────────────────────────────────────
 const backupPlans = ref<BackupPlan[]>([])
+const localBackupRecords = ref<BackupRecord[]>([])
 const recordsByPlan = ref<Record<string, BackupRecord[]>>({})
 const expandedPlanId = ref<string | null>(null)
 const draftBackupPlan = ref<Partial<BackupPlan>>({
@@ -107,6 +115,9 @@ const testingBackupPlanId = ref<string | null>(null)
 const runningBackupPlanId = ref<string | null>(null)
 const deletingBackupPlanId = ref<string | null>(null)
 const isLoading = ref(false)
+const uploadInputRef = ref<HTMLInputElement | null>(null)
+const isUploadingBackup = ref(false)
+const isDownloadingCurrentDatabase = ref(false)
 const deploymentIntegrations = ref<DeploymentIntegration[]>([])
 const backupPlanTestResults = ref<Record<string, { type: 'success' | 'error'; message: string }>>({})
 const restoringRecordId = ref<string | null>(null)
@@ -159,11 +170,13 @@ async function fetchAll() {
   isLoading.value = true
   feedback.value = null
   try {
-    const [plans, integrations] = await Promise.all([
+    const [plans, localBackups, integrations] = await Promise.all([
       listBackupPlans(connection.value),
+      listBackups(connection.value),
       listDeploymentIntegrations(connection.value),
     ])
     backupPlans.value = plans
+    localBackupRecords.value = localBackups
     deploymentIntegrations.value = integrations
     if (expandedPlanId.value && plans.some((plan) => plan.id === expandedPlanId.value)) {
       await loadPlanRecords(expandedPlanId.value)
@@ -201,11 +214,12 @@ async function togglePlan(planId: string) {
 }
 
 async function handleDownloadRecord(record: BackupRecord) {
-  if (!record.id) return
-  downloadingRecordId.value = record.id
+  downloadingRecordId.value = record.id || record.filename
   feedback.value = null
   try {
-    const blob = await downloadBackupRecord(connection.value, record.id)
+    const blob = record.id
+      ? await downloadBackupRecord(connection.value, record.id)
+      : await downloadBackup(connection.value, record.filename)
     saveBlob(blob, record.filename)
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -215,13 +229,18 @@ async function handleDownloadRecord(record: BackupRecord) {
 }
 
 async function handleDeleteRecord(record: BackupRecord) {
-  if (!record.id) return
   feedback.value = null
   try {
-    await deleteBackupRecord(connection.value, record.id)
+    if (record.id) {
+      await deleteBackupRecord(connection.value, record.id)
+    } else {
+      await deleteBackup(connection.value, record.filename)
+    }
     setFeedback('success', t('settings.deleted'))
     if (record.plan_id) {
       await loadPlanRecords(record.plan_id)
+    } else {
+      localBackupRecords.value = await listBackups(connection.value)
     }
   } catch (error) {
     setFeedback('error', error instanceof Error ? error.message : String(error))
@@ -235,12 +254,13 @@ async function handleRestoreRecord(record: BackupRecord) {
 async function confirmRestore() {
   if (!restoreTarget.value) return
   const record = restoreTarget.value
-  if (!record.id) return
   isRestoring.value = true
-  restoringRecordId.value = record.id
+  restoringRecordId.value = record.id || record.filename
   feedback.value = null
   try {
-    const result = await restoreBackupRecord(connection.value, record.id)
+    const result = record.id
+      ? await restoreBackupRecord(connection.value, record.id)
+      : await restoreBackup(connection.value, record.filename)
     setFeedback('success', t('settings.restoreSuccess', {
       file: result.filename,
       backup: result.safety_backup?.filename || '-',
@@ -252,6 +272,41 @@ async function confirmRestore() {
   } finally {
     isRestoring.value = false
     restoringRecordId.value = null
+  }
+}
+
+async function handleDownloadCurrentDatabase() {
+  isDownloadingCurrentDatabase.value = true
+  feedback.value = null
+  try {
+    const blob = await downloadCurrentDatabase(connection.value)
+    saveBlob(blob, `soloapi_backup_${new Date().toISOString().slice(0, 10)}.json`)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isDownloadingCurrentDatabase.value = false
+  }
+}
+
+function triggerBackupUpload() {
+  uploadInputRef.value?.click()
+}
+
+async function handleUploadBackup(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  isUploadingBackup.value = true
+  feedback.value = null
+  try {
+    const result = await uploadDatabaseBackup(connection.value, file)
+    setFeedback('success', t('settings.uploadSuccess', { file: result.filename }))
+    localBackupRecords.value = await listBackups(connection.value)
+  } catch (error) {
+    setFeedback('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    isUploadingBackup.value = false
+    input.value = ''
   }
 }
 
@@ -763,6 +818,77 @@ function onTabChange(tab: SettingsTab) {
               </Button>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <!-- Local backup files -->
+      <Card class="border-border/60 shadow-sm">
+        <CardHeader>
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle class="text-base font-medium">{{ t('settings.backupList') }}</CardTitle>
+              <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.backupFilesDescription') }}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input
+                ref="uploadInputRef"
+                type="file"
+                class="hidden"
+                accept=".json,.json.gz,.gz"
+                @change="handleUploadBackup"
+              />
+              <Button variant="outline" size="sm" :disabled="isDownloadingCurrentDatabase" @click="handleDownloadCurrentDatabase">
+                <LoaderCircle v-if="isDownloadingCurrentDatabase" class="size-4 animate-spin" />
+                <Download v-else class="size-4" />
+                {{ t('settings.downloadDatabase') }}
+              </Button>
+              <Button variant="outline" size="sm" :disabled="isUploadingBackup" @click="triggerBackupUpload">
+                <LoaderCircle v-if="isUploadingBackup" class="size-4 animate-spin" />
+                <Upload v-else class="size-4" />
+                {{ t('settings.uploadDatabase') }}
+              </Button>
+              <Button variant="outline" size="sm" :disabled="isLoading" @click="fetchAll">{{ t('common.refresh') }}</Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{{ t('settings.filename') }}</TableHead>
+                <TableHead>{{ t('settings.size') }}</TableHead>
+                <TableHead>{{ t('common.createdAt') }}</TableHead>
+                <TableHead>{{ t('settings.backupTarget') }}</TableHead>
+                <TableHead>{{ t('common.actions') }}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="record in localBackupRecords" :key="record.id || record.filename">
+                <TableCell class="font-mono text-sm">{{ record.filename }}</TableCell>
+                <TableCell class="text-sm">{{ formatSize(record.size_bytes) }}</TableCell>
+                <TableCell class="text-sm text-muted-foreground">{{ formatTime(record.created_at) }}</TableCell>
+                <TableCell class="text-sm text-muted-foreground">{{ record.target || 'local' }}</TableCell>
+                <TableCell>
+                  <div class="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" :disabled="downloadingRecordId === (record.id || record.filename) || restoringRecordId === (record.id || record.filename)" @click="handleDownloadRecord(record)">
+                      <LoaderCircle v-if="downloadingRecordId === (record.id || record.filename)" class="size-4 animate-spin" />
+                      <Download v-else class="size-4" />
+                    </Button>
+                    <Button variant="ghost" size="sm" :disabled="restoringRecordId === (record.id || record.filename)" @click="handleRestoreRecord(record)">
+                      <LoaderCircle v-if="restoringRecordId === (record.id || record.filename)" class="size-4 animate-spin" />
+                      <RotateCcw v-else class="size-4" />
+                    </Button>
+                    <Button variant="ghost" size="sm" class="text-rose-600" :disabled="restoringRecordId === (record.id || record.filename)" @click="handleDeleteRecord(record)">
+                      <Trash2 class="size-4" />
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+              <TableRow v-if="!localBackupRecords.length">
+                <TableCell colspan="5" class="py-10 text-center text-sm text-muted-foreground">{{ t('settings.noBackups') }}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
         </CardContent>
       </Card>
 
