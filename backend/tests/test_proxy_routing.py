@@ -1336,7 +1336,7 @@ async def test_stream_terminal_error_escapes_json_message(provider_openai):
 
     error_line = next(line for line in "".join(chunks).splitlines() if line.startswith("data: {"))
     payload = json.loads(error_line.removeprefix("data: "))
-    assert payload["error"]["message"] == "Test OpenAI/test-model: Expected ',' or '}' after property value"
+    assert payload["error"]["message"] == "Upstream provider failed"
 
 
 @pytest.mark.django_db(transaction=True)

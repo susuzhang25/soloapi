@@ -197,7 +197,8 @@ def test_mbd_checkout_renders_qr_cashier():
     assert "countdownText" in body
     assert "refreshBtn" in body
     assert "soloapi-payment-complete" in body
-    assert "<svg" in body
+    assert "data:image/svg+xml;base64," in body
+    assert "qr_svg" not in body
 
 
 @pytest.mark.django_db(transaction=True)
@@ -227,7 +228,8 @@ def test_mbd_checkout_qr_returns_selected_payway_qr():
     payload = response.json()
     assert payload["payway"] == "wx"
     assert payload["expires_in"] == 60
-    assert "<svg" in payload["qr_svg"]
+    assert payload["qr_data_url"].startswith("data:image/svg+xml;base64,")
+    assert "qr_svg" not in payload
     assert payload["mobile_url"].startswith("https://p.mbd.pub/openid?")
     assert "app_id=app" in payload["mobile_url"]
     assert "%2Fapi%2Fmbd%2Fcheckout%3F" in payload["mobile_url"]

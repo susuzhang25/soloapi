@@ -4,6 +4,8 @@ from django.conf import settings
 from django.contrib import admin
 from django.http import FileResponse, JsonResponse
 from django.urls import path, re_path
+from django.urls.resolvers import URLPattern, URLResolver
+from django.views.decorators.csrf import csrf_exempt
 from gateway.api import api, auth_api
 from gateway.models import PlatformDomain
 
@@ -100,14 +102,27 @@ def serve_spa(request, **kwargs):
     return api_root(request)
 
 
+def csrf_exempt_api_urls(api_urls):
+    """Mark Django Ninja JSON APIs as CSRF exempt; they authenticate with tokens."""
+    patterns, app_name, namespace = api_urls
+    for pattern in patterns:
+        if isinstance(pattern, URLPattern):
+            csrf_exempt(pattern.callback)
+        elif isinstance(pattern, URLResolver):
+            for nested_pattern in pattern.url_patterns:
+                if isinstance(nested_pattern, URLPattern):
+                    csrf_exempt(nested_pattern.callback)
+    return patterns, app_name, namespace
+
+
 urlpatterns = [
     path("admin/django/", admin.site.urls),
     path("health", lambda r: JsonResponse({"status": "ok"}), name="health"),
     path("internal/caddy/ask", caddy_ask, name="caddy_ask"),
     # Auth endpoints at root level: /auth/login, /auth/setup-status, etc.
-    path("auth/", auth_api.urls),
+    path("auth/", csrf_exempt_api_urls(auth_api.urls)),
     # Django Ninja API – all /api/admin/*, /api/user/* endpoints
-    path("api/", api.urls),
+    path("api/", csrf_exempt_api_urls(api.urls)),
     # MBD (面包多) payment callback – must be before the SPA catch-all
     path("api/mbd/callback", mbd_payment_callback, name="mbd-callback"),
     path("api/mbd/checkout", mbd_checkout, name="mbd-checkout"),
