@@ -47,8 +47,8 @@ Backend:
 cd backend
 uv run python manage.py makemigrations --check --dry-run
 uv run pytest tests -v
-uv run ruff check gateway/ soloapi/
-uv run ruff format --check gateway/ soloapi/
+uv run ruff check apps/ gateway/ soloapi/ tests/
+uv run ruff format --check apps/ gateway/ soloapi/ tests/
 ```
 
 Frontend:
