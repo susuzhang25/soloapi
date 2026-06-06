@@ -20,6 +20,8 @@ except ImportError:
 
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, JsonResponse
+from django.utils.html import conditional_escape
+from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
@@ -91,7 +93,7 @@ def _json_for_script(value) -> str:
 
 
 def _html_response(content: str, *, status: int = 200) -> HttpResponse:
-    response = HttpResponse(content, status=status, content_type="text/html; charset=utf-8")
+    response = HttpResponse(conditional_escape(content), status=status, content_type="text/html; charset=utf-8")
     response["Content-Security-Policy"] = (
         "default-src 'none'; "
         "img-src data:; "
@@ -585,13 +587,15 @@ def mbd_checkout(request):
         token = request.GET.get("token", "")
         status_url = _checkout_status_url(order, request.GET.get("token", ""))
         return _html_response(
-            _render_qr_cashier(
-                order,
-                payway=payway,
-                qr_payload=_cashier_qr_payload(request, payway=payway),
-                qr_endpoint=_checkout_qr_url(order, token, return_url),
-                status_url=status_url,
-                return_url=return_url,
+            mark_safe(
+                _render_qr_cashier(
+                    order,
+                    payway=payway,
+                    qr_payload=_cashier_qr_payload(request, payway=payway),
+                    qr_endpoint=_checkout_qr_url(order, token, return_url),
+                    status_url=status_url,
+                    return_url=return_url,
+                )
             ),
         )
 
@@ -612,7 +616,7 @@ def mbd_checkout(request):
         return HttpResponseBadRequest("Checkout failed")
 
     if result.pay_html:
-        return _html_response(result.pay_html)
+        return _html_response(mark_safe(result.pay_html))
     if result.pay_url:
         return HttpResponseRedirect(result.pay_url)
     return HttpResponseBadRequest("MBD checkout did not return payment content")
@@ -702,4 +706,4 @@ def mbd_wx_checkout(request):
 
     if not result.pay_html:
         return HttpResponseBadRequest("MBD wx checkout did not return payment html")
-    return _html_response(result.pay_html)
+    return _html_response(mark_safe(result.pay_html))

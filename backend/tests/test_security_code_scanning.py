@@ -3,7 +3,7 @@ import hashlib
 from django.http import QueryDict
 from gateway.services.api_keys import api_key_digest, api_key_digest_candidates, legacy_api_key_digest
 
-from apps.payment.views import _cashier_qr_payload, _json_for_script
+from apps.payment.views import _cashier_qr_payload, _html_response, _json_for_script
 
 
 class DummyRequest:
@@ -40,3 +40,9 @@ def test_checkout_qr_payload_uses_data_url_not_html_fragment(monkeypatch):
 
 def test_json_for_script_escapes_script_end_tag():
     assert "</script>" not in _json_for_script({"value": "</script><script>alert(1)</script>"})
+
+
+def test_html_response_escapes_plain_content():
+    response = _html_response("<script>alert(1)</script>")
+
+    assert response.content.decode() == "&lt;script&gt;alert(1)&lt;/script&gt;"
