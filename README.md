@@ -464,6 +464,9 @@ GitHub Actions runs on every push:
 3. **ghcr-image** — Build & push API and web images
 4. **deploy-staging** — On `dev`, pull images and deploy the Compose stack to staging
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution workflow and
+pull request checklist.
+
 ---
 
 ## License
