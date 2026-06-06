@@ -1,5 +1,4 @@
 """Shared fixtures and test utilities for SoloAPI backend tests."""
-import hashlib
 import os
 from decimal import Decimal
 
@@ -133,6 +132,7 @@ def terminate_test_db_backends_after_session(django_db_setup, django_db_blocker,
 async def api_key_user(transactional_db):
     """Create a test user + API key. Returns (raw_token, api_key_obj)."""
     from gateway.models import ApiKey
+    from gateway.services.api_keys import api_key_digest
 
     from apps.users.models import User
 
@@ -142,7 +142,7 @@ async def api_key_user(transactional_db):
         balance=Decimal("100.00"),
     )
     raw = "sk-test-000000000000000000000000000000000000"
-    key_hash = hashlib.sha256(raw.encode()).hexdigest()
+    key_hash = api_key_digest(raw)
     api_key = await ApiKey.objects.acreate(
         key_hash=key_hash,
         key_prefix="sk-test-0000",

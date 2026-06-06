@@ -550,7 +550,7 @@ def _aliyun_rpc_request(
         hmac.new(
             (access_key_secret + "&").encode("utf-8"),
             string_to_sign.encode("utf-8"),
-            hashlib.sha1,
+            lambda data=b"": hashlib.sha1(data, usedforsecurity=False),
         ).digest()
     ).decode("utf-8")
     response = httpx.get(

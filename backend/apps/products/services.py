@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
@@ -12,6 +11,7 @@ from django.conf import settings as django_settings
 from django.db import transaction as db_transaction
 from django.utils import timezone
 from django.utils.text import slugify
+from gateway.services.api_keys import api_key_digest
 
 from apps.products.capabilities import default_capabilities_for_product_type, validate_capabilities
 from apps.products.models import ModelPricing, ProductDefinition, ProductDomain, ProductUser, WorkspaceProduct
@@ -640,7 +640,7 @@ class ProductInstallationService:
             raw = f"sk-internal-{secrets.token_hex(24)}"
             return ApiKey.objects.create(
                 name=f"{workspace_product} internal key",
-                key_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                key_hash=api_key_digest(raw),
                 key_value="",
                 key_prefix=raw[:20],
                 user=account,

@@ -1,4 +1,3 @@
-import hashlib
 import re
 import secrets
 import uuid
@@ -12,11 +11,17 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from gateway.api.deps import _append_soloapi_provider_refs, _pricing_to_dict, _require_auth, _ts, _user_log_to_dict
 from gateway.models import ApiKey, DeploymentIntegration, ModelMapping, RequestLog, VirtualModel
+from gateway.services.api_keys import api_key_digest
 from gateway.services.deployment_integrations import upsert_managed_domain_cname_record
 from ninja import Body, Router
 from ninja.errors import HttpError
 
-from apps.billing.api_common import credit_package_to_dict, plan_to_dict, recharge_order_to_dict, validate_credit_package_payload
+from apps.billing.api_common import (
+    credit_package_to_dict,
+    plan_to_dict,
+    recharge_order_to_dict,
+    validate_credit_package_payload,
+)
 from apps.billing.models import CreditPackage, CreditRechargeOrder, Plan
 from apps.billing.paddle import PaddleBillingService
 from apps.billing.schemas import CreditPackageIn
@@ -71,8 +76,8 @@ from apps.products.schemas import (
 )
 from apps.products.services import (
     TOKENROUTER_SLUG,
-    ensure_platform_product_domain,
     ProductInstallationService,
+    ensure_platform_product_domain,
     normalize_domain,
     normalize_subdomain_prefix,
     product_base_domain,
@@ -2295,7 +2300,7 @@ def create_my_workspace_product_api_key(request, workspace_product_id: str, payl
     raw = f"sk-solo-{secrets.token_hex(24)}"
     key = ApiKey.objects.create(
         name=payload.name,
-        key_hash=hashlib.sha256(raw.encode()).hexdigest(),
+        key_hash=api_key_digest(raw),
         key_value=raw,
         key_prefix=raw[:16],
         user=request.api_user,

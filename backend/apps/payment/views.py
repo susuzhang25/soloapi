@@ -4,6 +4,7 @@ import io
 import ipaddress
 import json
 import logging
+from base64 import b64encode
 from html import escape
 from urllib.parse import urlencode
 
@@ -65,7 +66,7 @@ def _mbd_webhook_ip_allowed(request) -> bool:
 
 def _qr_svg(url: str) -> str:
     if not QRCODE_AVAILABLE:
-        return f'<svg><text x="10" y="20">QR Code: {url[:50]}</text></svg>'
+        return f'<svg><text x="10" y="20">QR Code: {escape(url[:50])}</text></svg>'
 
     qr = qrcode.QRCode(border=2, box_size=8)
     qr.add_data(url)
@@ -77,6 +78,31 @@ def _qr_svg(url: str) -> str:
     if svg.startswith("<?xml"):
         svg = svg.split("\n", 1)[1]
     return svg
+
+
+def _qr_data_url(url: str) -> str:
+    svg = _qr_svg(url)
+    encoded = b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
+
+
+def _json_for_script(value) -> str:
+    return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+
+
+def _html_response(content: str, *, status: int = 200) -> HttpResponse:
+    response = HttpResponse(content, status=status, content_type="text/html; charset=utf-8")
+    response["Content-Security-Policy"] = (
+        "default-src 'none'; "
+        "img-src data:; "
+        "style-src 'unsafe-inline'; "
+        "script-src 'unsafe-inline'; "
+        "connect-src 'self'; "
+        "form-action 'self'; "
+        "base-uri 'none'; "
+        "frame-ancestors 'none'"
+    )
+    return response
 
 
 def _safe_return_url(request) -> str:
@@ -154,7 +180,7 @@ def _cashier_qr_payload(request, *, payway: str, refresh_nonce: str = "") -> dic
         "payway": payway,
         "mobile_url": open_url,
         "target_url": mobile_url,
-        "qr_svg": _qr_svg(_qr_payment_url(payway, open_url)),
+        "qr_data_url": _qr_data_url(_qr_payment_url(payway, open_url)),
         "expires_in": QR_EXPIRES_SECONDS,
     }
 
@@ -172,8 +198,8 @@ def _render_qr_cashier(
     escaped_amount = escape(f"{order.price_amount} {order.price_currency}")
     escaped_package = escape(order.package_name)
     escaped_return_url = escape(return_url, quote=True)
-    initial_qr_json = json.dumps(qr_payload, ensure_ascii=False)
-    config_json = json.dumps(
+    initial_qr_json = _json_for_script(qr_payload)
+    config_json = _json_for_script(
         {
             "initialPayway": payway,
             "initialQr": qr_payload,
@@ -199,10 +225,9 @@ def _render_qr_cashier(
                 },
             },
         },
-        ensure_ascii=False,
     )
-    status_url_json = json.dumps(status_url, ensure_ascii=False)
-    return_url_json = json.dumps(return_url, ensure_ascii=False)
+    status_url_json = _json_for_script(status_url)
+    return_url_json = _json_for_script(return_url)
     return f"""<!doctype html>
 <html>
 <head>
@@ -242,7 +267,7 @@ def _render_qr_cashier(
     .qr-wrap{{position:relative;display:grid;place-items:center;width:300px;height:300px;border-radius:18px;background:linear-gradient(180deg,#ffffff,#f8fafc);border:1px solid #dbe3ee;box-shadow:inset 0 0 0 8px #fff}}
     .qr{{display:grid;place-items:center;width:244px;height:244px;background:#fff;transition:opacity .15s,filter .15s}}
     .qr.is-loading{{opacity:.42;filter:blur(1px)}}
-    .qr svg{{width:244px;height:244px;display:block}}
+    .qr img{{width:244px;height:244px;display:block}}
     .expired{{position:absolute;inset:18px;border-radius:16px;background:rgba(248,250,252,.92);display:grid;place-items:center;text-align:center;padding:24px;color:#334155;font-weight:700;line-height:1.6;backdrop-filter:blur(4px)}}
     [hidden]{{display:none!important}}
     .pay-copy{{min-width:0}}
@@ -300,7 +325,7 @@ def _render_qr_cashier(
         </div>
         <div class="pay-area">
           <div class="qr-wrap">
-            <div id="qrFrame" class="qr" aria-live="polite">{qr_payload["qr_svg"]}</div>
+            <div class="qr" aria-live="polite"><img id="qrImage" src="{escape(qr_payload["qr_data_url"], quote=True)}" alt="Payment QR code"></div>
             <div id="expiredOverlay" class="expired" hidden>二维码已过期<br>请点击刷新二维码</div>
           </div>
           <div class="pay-copy">
@@ -325,7 +350,7 @@ def _render_qr_cashier(
     const statusUrl = {status_url_json};
     const returnUrl = {return_url_json};
     const statusText = document.getElementById('statusText');
-    const qrFrame = document.getElementById('qrFrame');
+    const qrImage = document.getElementById('qrImage');
     const expiredOverlay = document.getElementById('expiredOverlay');
     const countdownText = document.getElementById('countdownText');
     const refreshBtn = document.getElementById('refreshBtn');
@@ -366,17 +391,17 @@ def _render_qr_cashier(
 
     function renderQr(payload) {{
       setActiveTab(payload.payway);
-      qrFrame.innerHTML = payload.qr_svg;
+      qrImage.src = payload.qr_data_url;
       mobileLink.href = payload.mobile_url;
       expiresAt = Date.now() + Number(payload.expires_in || 60) * 1000;
-      qrFrame.classList.remove('is-loading');
+      qrImage.parentElement.classList.remove('is-loading');
       refreshBtn.disabled = false;
       setStatus('等待支付结果，支付完成后会自动返回 SoloAPI。');
       tickCountdown();
     }}
 
     async function loadQr(payway) {{
-      qrFrame.classList.add('is-loading');
+      qrImage.parentElement.classList.add('is-loading');
       refreshBtn.disabled = true;
       try {{
         const url = new URL(checkoutConfig.qrEndpoint, window.location.origin);
@@ -386,7 +411,7 @@ def _render_qr_cashier(
         if (!response.ok) throw new Error('qr request failed');
         renderQr(await response.json());
       }} catch (error) {{
-        qrFrame.classList.remove('is-loading');
+        qrImage.parentElement.classList.remove('is-loading');
         refreshBtn.disabled = false;
         setStatus('二维码刷新失败，请稍后重试。');
       }}
@@ -468,7 +493,7 @@ def mbd_payment_callback(request):
         return JsonResponse({"status": "ok"})
     except ValueError as exc:
         logger.warning("MBD webhook error for out_trade_no=%s: %s", data.get("out_trade_no", ""), exc)
-        return JsonResponse({"status": "error", "message": str(exc)}, status=400)
+        return JsonResponse({"status": "error", "message": "webhook validation failed"}, status=400)
     except Exception:
         logger.exception("MBD webhook processing error")
         return JsonResponse({"status": "error", "message": "server error"}, status=500)
@@ -492,7 +517,7 @@ def stripe_payment_callback(request):
         return JsonResponse({"status": "ok"})
     except ValueError as exc:
         logger.warning("Stripe webhook error: %s", exc)
-        return JsonResponse({"status": "error", "message": str(exc)}, status=400)
+        return JsonResponse({"status": "error", "message": "webhook validation failed"}, status=400)
     except Exception:
         logger.exception("Stripe webhook processing error")
         return JsonResponse({"status": "error", "message": "server error"}, status=500)
@@ -535,7 +560,7 @@ def wechat_pay_payment_callback(request):
         return JsonResponse({"code": "SUCCESS", "message": "success"})
     except ValueError as exc:
         logger.warning("WeChat Pay webhook error: %s", exc)
-        return JsonResponse({"code": "FAIL", "message": str(exc)}, status=400)
+        return JsonResponse({"code": "FAIL", "message": "webhook validation failed"}, status=400)
     except Exception:
         logger.exception("WeChat Pay webhook processing error")
         return JsonResponse({"code": "FAIL", "message": "server error"}, status=500)
@@ -559,7 +584,7 @@ def mbd_checkout(request):
     if request.GET.get("mobile") != "1":
         token = request.GET.get("token", "")
         status_url = _checkout_status_url(order, request.GET.get("token", ""))
-        return HttpResponse(
+        return _html_response(
             _render_qr_cashier(
                 order,
                 payway=payway,
@@ -568,7 +593,6 @@ def mbd_checkout(request):
                 status_url=status_url,
                 return_url=return_url,
             ),
-            content_type="text/html; charset=utf-8",
         )
 
     openid = request.GET.get("openid", "")
@@ -585,10 +609,10 @@ def mbd_checkout(request):
         )
     except ValueError as exc:
         logger.warning("MBD checkout error: %s", exc)
-        return HttpResponseBadRequest(str(exc))
+        return HttpResponseBadRequest("Checkout failed")
 
     if result.pay_html:
-        return HttpResponse(result.pay_html, content_type="text/html; charset=utf-8")
+        return _html_response(result.pay_html)
     if result.pay_url:
         return HttpResponseRedirect(result.pay_url)
     return HttpResponseBadRequest("MBD checkout did not return payment content")
@@ -674,8 +698,8 @@ def mbd_wx_checkout(request):
         result = PaymentService.create_checkout(order=order, payway="wx", return_url=return_url, openid=openid)
     except ValueError as exc:
         logger.warning("MBD wx checkout error: %s", exc)
-        return HttpResponseBadRequest(str(exc))
+        return HttpResponseBadRequest("Checkout failed")
 
     if not result.pay_html:
         return HttpResponseBadRequest("MBD wx checkout did not return payment html")
-    return HttpResponse(result.pay_html, content_type="text/html; charset=utf-8")
+    return _html_response(result.pay_html)

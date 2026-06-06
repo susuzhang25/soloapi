@@ -470,7 +470,7 @@ async def gemini_generate(request, model: str):
                     str(provider.id), route_model, last_error
                 )
 
-    response = JsonResponse({"error": {"type": "upstream_error", "message": last_error}}, status=503)
+    response = JsonResponse({"error": {"type": "upstream_error", "message": "Upstream provider failed"}}, status=503)
     _emit_request_trace(
         trace_id=trace_id,
         request_id=request_id,

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass
 from decimal import Decimal
@@ -8,6 +7,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.http import JsonResponse
 from gateway.models import ApiKey
+from gateway.services.api_keys import api_key_digest, api_key_digest_candidates
 from gateway.services.auth_state import AuthStateService
 from gateway.services.product_context import GatewayContextService, ProductContextError
 from gateway.services.provider_state import ProviderStateManager
@@ -52,7 +52,7 @@ def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
     if not GATEWAY.get("require_auth", False):
         # Authentication disabled - allow request without API key
         return None, None
-    
+
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
@@ -62,7 +62,7 @@ def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
     if not token:
         return None, JsonResponse({"error": {"type": "auth_error", "message": "Missing API key"}}, status=401)
 
-    key_hash = hashlib.sha256(token.encode()).hexdigest()
+    key_hash = api_key_digest(token)
 
     cached = AuthStateService.get(key_hash)
     if cached is not None:
@@ -82,9 +82,9 @@ def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
                     "workspace_product__product_definition",
                 ).get(pk=cached["api_key_id"], is_active=True)
                 GatewayContextService.resolve(scoped_key, strict=settings.GATEWAY_PRODUCT_CONTEXT_STRICT)
-            except (ApiKey.DoesNotExist, ProductContextError) as exc:
+            except (ApiKey.DoesNotExist, ProductContextError):
                 return None, JsonResponse(
-                    {"error": {"type": "auth_error", "message": str(exc)}},
+                    {"error": {"type": "auth_error", "message": "Invalid API key context"}},
                     status=403,
                 )
         return AuthenticatedApiKeyRef(
@@ -103,13 +103,13 @@ def _authenticate(request) -> tuple[ApiKey | None, JsonResponse | None]:
             "workspace_product",
             "workspace_product__workspace",
             "workspace_product__product_definition",
-        ).get(key_hash=key_hash, is_active=True)
+        ).get(key_hash__in=api_key_digest_candidates(token), is_active=True)
         if settings.GATEWAY_USE_PRODUCT_CONTEXT:
             try:
                 GatewayContextService.resolve(api_key, strict=settings.GATEWAY_PRODUCT_CONTEXT_STRICT)
-            except ProductContextError as exc:
+            except ProductContextError:
                 return None, JsonResponse(
-                    {"error": {"type": "auth_error", "message": str(exc)}},
+                    {"error": {"type": "auth_error", "message": "Invalid API key context"}},
                     status=403,
                 )
         balance = api_key.user.balance if api_key.user else None

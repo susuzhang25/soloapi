@@ -1,6 +1,5 @@
 """User portal endpoints – API keys, models, logs, dashboard, account."""
 
-import hashlib
 import secrets
 from decimal import Decimal
 
@@ -14,6 +13,7 @@ from gateway.api.schemas import (
     UserModelOut,
 )
 from gateway.models import ApiKey, ModelMapping, RequestLog, VirtualModel
+from gateway.services.api_keys import api_key_digest
 from gateway.services.quota import expire_stale_quotas
 from ninja.errors import HttpError
 
@@ -99,7 +99,7 @@ def list_my_keys(request):
 @_require_auth
 def create_my_key(request, name: str, daily_limit_usd: str = ""):
     raw = f"sk-solo-{secrets.token_hex(24)}"
-    key_hash = hashlib.sha256(raw.encode()).hexdigest()
+    key_hash = api_key_digest(raw)
     prefix = raw[:16]
 
     dl = None

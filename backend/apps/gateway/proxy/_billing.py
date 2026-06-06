@@ -247,11 +247,12 @@ def _reserve_credits_for_request(
             )
         return reserve_amount, None
     except ValueError as exc:
+        logger.warning("Credit reservation failed for request_id=%s: %s", request_id, exc)
         return None, JsonResponse(
             {
                 "error": {
                     "type": "insufficient_balance",
-                    "message": str(exc),
+                    "message": "Insufficient balance",
                     "estimated_credits": str(reserve_amount),
                     "balance": str(balance),
                 }

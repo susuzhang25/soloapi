@@ -36,7 +36,7 @@ def paddle_webhook(request):
         event = PaddleBillingService.process_webhook(payload=payload)
     except ValueError as exc:
         logger.warning("Paddle webhook rejected: %s", exc)
-        return JsonResponse({"status": "error", "message": str(exc)}, status=400)
+        return JsonResponse({"status": "error", "message": "webhook validation failed"}, status=400)
     except Exception:
         logger.exception("Paddle webhook processing error")
         return JsonResponse({"status": "error", "message": "server error"}, status=500)

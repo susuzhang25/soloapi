@@ -31,6 +31,7 @@ from apps.products.services import product_enabled_model_ids, product_model_conf
 
 GATEWAY = settings.GATEWAY_SETTINGS
 logger = logging.getLogger(__name__)
+PUBLIC_UPSTREAM_ERROR_MESSAGE = "Upstream provider failed"
 
 from gateway.proxy._routing import _has_configured_provider, _provider_error_message, _select_providers
 from gateway.proxy._sse import (
@@ -644,7 +645,8 @@ async def _stream_with_failover(
         return
 
     # All providers failed
-    yield _stream_error_chunk("upstream_error", last_error)
+    logger.warning("All streaming upstream providers failed: request_id=%s error=%s", request_id, last_error)
+    yield _stream_error_chunk("upstream_error", PUBLIC_UPSTREAM_ERROR_MESSAGE)
     _emit_request_trace(
         trace_id=trace_id,
         request_id=request_id,
@@ -767,7 +769,8 @@ async def _stream_route_attempts_with_failover(
         if yielded:
             return
 
-    yield _stream_error_chunk("upstream_error", last_error)
+    logger.warning("All virtual streaming route attempts failed: request_id=%s error=%s", request_id, last_error)
+    yield _stream_error_chunk("upstream_error", PUBLIC_UPSTREAM_ERROR_MESSAGE)
 
 
 async def _dispatch(
@@ -1308,7 +1311,8 @@ async def _dispatch(
             await AsyncHealthService.record_failure(str(provider.id), last_error)
             await AsyncHealthService.record_model_failure(str(provider.id), route_model, last_error)
 
-    response = JsonResponse({"error": {"type": "upstream_error", "message": last_error}}, status=503)
+    logger.warning("All upstream providers failed: request_id=%s error=%s", request_id, last_error)
+    response = JsonResponse({"error": {"type": "upstream_error", "message": PUBLIC_UPSTREAM_ERROR_MESSAGE}}, status=503)
     _emit_request_trace(
         trace_id=trace_id,
         request_id=request_id,
